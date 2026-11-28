@@ -217,7 +217,6 @@ components:
       x-producer: urbanmove.rides
       x-consumers:
       - availability
-      - telemetry
       - history
       - analytics-ingestion
     RideFinished:
@@ -307,6 +306,7 @@ components:
       x-producer: urbanmove.relocation
       x-consumers:
       - availability
+      - telemetry
       - history
       - notifications
       - analytics-ingestion

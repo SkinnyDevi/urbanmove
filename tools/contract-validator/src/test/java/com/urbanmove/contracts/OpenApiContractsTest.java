@@ -59,6 +59,11 @@ class OpenApiContractsTest {
         return ops;
     }
 
+    private static boolean isNaturallyIdempotent(Operation op) {
+        Object reason = op.getExtensions() == null ? null : op.getExtensions().get("x-naturally-idempotent");
+        return reason instanceof String text && text.length() >= 20;
+    }
+
     private static boolean hasHeader(Operation op, String name) {
         List<Parameter> params = op.getParameters() == null ? List.of() : op.getParameters();
         return params.stream().anyMatch(p -> "header".equals(p.getIn()) && name.equalsIgnoreCase(p.getName()));
@@ -114,8 +119,9 @@ class OpenApiContractsTest {
     @MethodSource("serviceContracts")
     void postOperationsRequireAnIdempotencyKey(Path file) {
         for (Op op : operations(parse(file))) {
-            if (op.method().equals("POST")) {
-                assertTrue(hasHeader(op.operation(), "Idempotency-Key"), op.label() + ": falta Idempotency-Key");
+            if (op.method().equals("POST") && !isNaturallyIdempotent(op.operation())) {
+                assertTrue(hasHeader(op.operation(), "Idempotency-Key"), op.label()
+                        + ": falta Idempotency-Key (o x-naturally-idempotent con el motivo)");
             }
         }
     }

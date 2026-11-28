@@ -41,6 +41,15 @@ curl localhost:8082/health      # servicio availability
 curl localhost:8083/health      # servicio zones
 curl localhost:8084/health      # servicio maintenance
 curl localhost:8085/health      # servicio relocation
+curl localhost:8086/health      # servicio telemetry
+curl localhost:8087/health      # servicio acquisitions
+```
+
+Demo con la flota en movimiento (el simulador manda telemetría y van apareciendo órdenes de mantenimiento):
+
+```bash
+docker compose --profile demo up -d telemetry-simulator
+docker compose logs -f telemetry-simulator
 ```
 
 Tests:

@@ -14,6 +14,8 @@ Ningún servicio puede crear o cambiar un endpoint sin que su contrato esté aqu
 | `zones.yaml` | zones | B | 8083 |
 | `maintenance.yaml` | maintenance | B | 8084 |
 | `relocation.yaml` | relocation | B | 8085 |
+| `telemetry.yaml` | telemetry | B | 8086 |
+| `acquisitions.yaml` | acquisitions | B | 8087 |
 
 Faltan los de los bloques A (identity, profiles, reservations, rides, incidents), C (history, analytics) y D (notifications). Cada uno debe seguir las mismas reglas; los tests lo comprueban solos en cuanto se añade el fichero.
 
@@ -23,7 +25,7 @@ Faltan los de los bloques A (identity, profiles, reservations, rides, incidents)
 - **JWT** obligatorio en todo lo demás (`bearerJwt`). Los roles permitidos de cada operación están en su `description`.
 - **`X-Correlation-Id`** opcional en la petición y devuelto siempre en la respuesta (`AGENTS.md` 6.1).
 - **Errores** en `application/problem+json` (RFC 7807) con `correlationId` obligatorio. Una transición de estado ilegal devuelve `409` con `type: /problems/invalid-state-transition`, `currentState` y `action`. Las acciones también pueden devolver `409` por una edición simultánea (`/problems/concurrent-update`) o por reutilizar una `Idempotency-Key` (`/problems/idempotency-key-reused`).
-- **`Idempotency-Key`** obligatoria en todos los `POST` (`AGENTS.md` 5.5).
+- **`Idempotency-Key`** obligatoria en todos los `POST` (`AGENTS.md` 5.5). Única excepción: un `POST` que sea idempotente por sí mismo, declarado con `x-naturally-idempotent` y su motivo (lo comprueba el contract-validator). Hoy solo `POST /telemetry/readings`: una lectura que no es posterior a la última se ignora.
 - **Mismos tipos que los eventos.** `vehicleId`, `zoneId`, `vehicleType`, `money`… se referencian desde `../asyncapi/schemas/common.schema.json`. Un formato se cambia en un solo sitio. Excepción: los campos que pueden ser `null` se escriben como `type: [string, 'null']` con su `pattern`, porque `oneOf: [$ref, null]` no se resuelve bien al validar.
 - **Acciones como `POST /recurso/{id}/accion`.** En `maintenance` y `relocation`, cada acción del técnico es una operación que aplica una transición de la máquina de estados (`docs/architecture/vehicle-state-machine.md`). Así el contrato refleja el dominio y no se puede escribir un estado arbitrario.
 

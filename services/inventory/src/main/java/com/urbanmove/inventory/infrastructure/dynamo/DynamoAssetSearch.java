@@ -57,25 +57,25 @@ public final class DynamoAssetSearch implements VehicleAssetSearch {
         Map<String, AttributeValue> values = new HashMap<>();
         values.put(":status", s(InventoryTable.adminStatusKey(status.name())));
         String condition = GSI1_PK + " = :status";
-        if (search.vehicleType() != null) {
+        String type = search.vehicleType() == null ? null : search.vehicleType().name();
+        if (type != null && after != null) {
+            condition += " AND " + GSI1_SK + " BETWEEN :after AND :typeEnd";
+            values.put(":after", s(after));
+            values.put(":typeEnd", s(type + "$"));
+        } else if (type != null) {
             condition += " AND begins_with(" + GSI1_SK + ", :type)";
-            values.put(":type", s(search.vehicleType().name() + "#"));
-        }
-        String filter = null;
-        if (after != null) {
-            filter = GSI1_SK + " > :after";
+            values.put(":type", s(type + "#"));
+        } else if (after != null) {
+            condition += " AND " + GSI1_SK + " > :after";
             values.put(":after", s(after));
         }
         List<Map<String, AttributeValue>> items = new ArrayList<>();
         Map<String, AttributeValue> startKey = null;
         do {
-            QueryRequest.Builder request = QueryRequest.builder().tableName(table).indexName(GSI1)
-                    .keyConditionExpression(condition).expressionAttributeValues(values).exclusiveStartKey(startKey);
-            if (filter != null) {
-                request.filterExpression(filter);
-            }
-            QueryResponse response = dynamo.query(request.build());
-            items.addAll(response.items());
+            QueryResponse response = dynamo.query(QueryRequest.builder().tableName(table).indexName(GSI1)
+                    .keyConditionExpression(condition).expressionAttributeValues(values).exclusiveStartKey(startKey)
+                    .build());
+            response.items().stream().filter(item -> !item.get(GSI1_SK).s().equals(after)).forEach(items::add);
             startKey = response.hasLastEvaluatedKey() && !response.lastEvaluatedKey().isEmpty()
                     ? response.lastEvaluatedKey() : null;
         } while (startKey != null && items.size() < wanted);

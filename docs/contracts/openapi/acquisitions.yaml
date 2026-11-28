@@ -1,0 +1,187 @@
+openapi: 3.1.0
+info:
+  title: UrbanMove · acquisitions
+  version: 1.0.0
+  description: >
+    Bloque B. Registro de compras de vehículos nuevos. Una compra son entre 1 y 50 vehículos iguales (mismo tipo y
+    modelo) que entran en servicio en una zona. acquisitions les asigna su vehicleId y publica un VehiclePurchased
+    por cada uno; inventory, availability y telemetry los dan de alta al recibirlo.
+
+    Eventos consumidos: ninguno. Eventos publicados: VehiclePurchased (patrón outbox: la compra y sus eventos se
+    guardan en la misma transacción).
+
+    La zona inicial se comprueba contra el servicio zones (GET /zones/{zoneId}, con el mismo JWT de la petición,
+    timeout de 3 s y reintentos). Si zones no responde, la compra se rechaza con 503 y se puede repetir con la misma
+    Idempotency-Key: registrar vehículos no está en el camino crítico de reservar o viajar.
+servers:
+  - url: http://localhost:8087
+    description: Local (docker-compose)
+security:
+  - bearerJwt: []
+tags:
+  - name: acquisitions
+  - name: health
+
+paths:
+  /health:
+    get:
+      tags: [health]
+      operationId: getHealth
+      security: []
+      responses:
+        '200': { $ref: './common.yaml#/components/responses/Health' }
+        '503': { $ref: './common.yaml#/components/responses/Unhealthy' }
+
+  /acquisitions:
+    post:
+      tags: [acquisitions]
+      operationId: registerAcquisition
+      summary: Registra una compra y publica un VehiclePurchased por vehículo
+      description: 'Roles: admin.'
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - $ref: './common.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AcquisitionRequest' }
+      responses:
+        '201':
+          description: Compra registrada; sus vehículos ya tienen vehicleId.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+            Location:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Acquisition' }
+        '200':
+          description: Repetición con la misma Idempotency-Key; devuelve la compra ya registrada.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Acquisition' }
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+        '409': { $ref: './common.yaml#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
+    get:
+      tags: [acquisitions]
+      operationId: listAcquisitions
+      summary: Compras registradas, las más recientes primero
+      description: 'Roles: admin.'
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - $ref: './common.yaml#/components/parameters/Limit'
+        - $ref: './common.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Página de compras.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: './common.yaml#/components/schemas/PageInfo'
+                  - type: object
+                    required: [items]
+                    properties:
+                      items:
+                        type: array
+                        items: { $ref: '#/components/schemas/Acquisition' }
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+
+  /acquisitions/{acquisitionId}:
+    get:
+      tags: [acquisitions]
+      operationId: getAcquisition
+      description: 'Roles: admin.'
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - name: acquisitionId
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/AcquisitionId' }
+      responses:
+        '200':
+          description: La compra.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Acquisition' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './common.yaml#/components/responses/NotFound' }
+
+components:
+  securitySchemes:
+    bearerJwt: { $ref: './common.yaml#/components/securitySchemes/bearerJwt' }
+  responses:
+    DependencyUnavailable:
+      description: zones no respondió a tiempo; se puede repetir la petición con la misma Idempotency-Key.
+      headers:
+        X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+      content:
+        application/problem+json:
+          schema: { $ref: './common.yaml#/components/schemas/Problem' }
+  schemas:
+    AcquisitionId:
+      type: string
+      pattern: '^acq-[a-z0-9-]+$'
+      examples: ['acq-6f1c2a9e']
+    AcquisitionRequest:
+      type: object
+      additionalProperties: false
+      required: [vehicleType, model, quantity, purchaseDate, initialZoneId]
+      properties:
+        vehicleType: { $ref: './common.yaml#/components/schemas/VehicleType' }
+        model:
+          type: string
+          minLength: 1
+          maxLength: 100
+          examples: ['Segway Ninebot Max G30']
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 50
+        purchaseDate:
+          type: string
+          format: date
+          description: No puede ser futura.
+        unitPrice: { $ref: './common.yaml#/components/schemas/Money' }
+        initialZoneId: { $ref: './common.yaml#/components/schemas/ZoneId' }
+        supplier:
+          type: string
+          minLength: 1
+          maxLength: 100
+    Acquisition:
+      type: object
+      additionalProperties: false
+      required: [acquisitionId, vehicleType, model, quantity, purchaseDate, initialZoneId, vehicleIds, registeredBy,
+                 registeredAt]
+      properties:
+        acquisitionId: { $ref: '#/components/schemas/AcquisitionId' }
+        vehicleType: { $ref: './common.yaml#/components/schemas/VehicleType' }
+        model: { type: string }
+        quantity: { type: integer, minimum: 1, maximum: 50 }
+        purchaseDate: { type: string, format: date }
+        unitPrice: { $ref: './common.yaml#/components/schemas/Money' }
+        initialZoneId: { $ref: './common.yaml#/components/schemas/ZoneId' }
+        supplier: { type: [string, 'null'] }
+        vehicleIds:
+          type: array
+          minItems: 1
+          maxItems: 50
+          uniqueItems: true
+          items: { $ref: './common.yaml#/components/schemas/VehicleId' }
+        registeredBy:
+          type: string
+          description: Usuario (sub del JWT) que registró la compra.
+        registeredAt: { type: string, format: date-time }

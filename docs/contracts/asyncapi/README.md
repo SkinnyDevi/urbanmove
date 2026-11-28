@@ -40,14 +40,14 @@ Todos los eventos llegan a `analytics-ingestion` (Data Lake). El resto de consum
 | `VehicleReserved` | `urbanmove.reservations` | availability, history, notifications, analytics-ingestion | Reserva creada sobre un vehículo disponible; availability lo pasa a RESERVED. |
 | `ReservationCancelled` | `urbanmove.reservations` | availability, history, notifications, analytics-ingestion | Reserva cancelada por el usuario; el vehículo vuelve a AVAILABLE. |
 | `ReservationExpired` | `urbanmove.reservations` | availability, history, notifications, analytics-ingestion | Reserva liberada por timeout. La Lambda reservation-expiration la dispara; ver decisión abierta 1. |
-| `RideStarted` | `urbanmove.rides` | availability, telemetry, history, analytics-ingestion | Inicio de uso; availability pasa el vehículo a IN_USE. |
+| `RideStarted` | `urbanmove.rides` | availability, history, analytics-ingestion | Inicio de uso; availability pasa el vehículo a IN_USE. |
 | `RideFinished` | `urbanmove.rides` | availability, telemetry, history, notifications, analytics-ingestion | Fin del viaje; availability libera el vehículo en la zona de destino. |
 | `VehicleBatteryLow` | `urbanmove.telemetry` | maintenance-detection, availability, history, analytics-ingestion | Batería por debajo del umbral; la Lambda maintenance-detection crea la orden. |
 | `VehicleWithdrawnForMaintenance` | `urbanmove.maintenance` | availability, history, notifications, analytics-ingestion | Vehículo retirado de la calle; availability lo pasa a WITHDRAWN. |
 | `VehicleReturnedToService` | `urbanmove.maintenance` | availability, telemetry, history, analytics-ingestion | Vehículo listo y de vuelta en la calle; telemetry reinicia contadores de uso. |
 | `DemandHotspotDetected` | `urbanmove.relocation-engine` | relocation, notifications, analytics-ingestion | La Lambda relocation-engine detecta déficit con dm_demand y propone origen y cantidad. |
 | `RelocationOrderCreated` | `urbanmove.relocation` | notifications, history, analytics-ingestion | El servicio relocation crea la orden a partir del hotspot. |
-| `RelocationOrderCompleted` | `urbanmove.relocation` | availability, history, notifications, analytics-ingestion | Orden completada; availability actualiza la zona de los vehículos movidos. |
+| `RelocationOrderCompleted` | `urbanmove.relocation` | availability, telemetry, history, notifications, analytics-ingestion | Orden completada; availability actualiza la zona de los vehículos movidos. |
 | `VehicleRetired` | `urbanmove.inventory` | availability, history, analytics-ingestion | **Evento 14, pendiente de aprobación del equipo** (ADR-006). Baja definitiva; availability lo pasa a RETIRED. |
 
 ## Cómo validar

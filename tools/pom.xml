@@ -21,6 +21,7 @@
   <modules>
     <module>contract-validator</module>
     <module>synthetic-generator</module>
+    <module>telemetry-simulator</module>
   </modules>
 
   <properties>

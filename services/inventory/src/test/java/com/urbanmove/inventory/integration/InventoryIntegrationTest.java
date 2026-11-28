@@ -113,6 +113,26 @@ class InventoryIntegrationTest extends InventoryTestSupport {
     }
 
     @Test
+    void listingByTypeIsPaginatedWithoutRepeatsOrGaps() {
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        String cursor = "";
+        int pages = 0;
+        do {
+            JsonNode page = json(get("/vehicles?vehicleType=BIKE&adminStatus=ACTIVE&limit=7" + cursor, ADMIN));
+            for (JsonNode item : page.get("items")) {
+                assertEquals("BIKE", item.get("vehicleType").asText());
+                assertTrue(seen.add(item.get("vehicleId").asText()), "repetido: " + item.get("vehicleId"));
+            }
+            cursor = page.get("nextCursor").isNull() ? null : "&cursor=" + page.get("nextCursor").asText();
+            pages++;
+        } while (cursor != null && pages < 50);
+
+        JsonNode all = json(get("/vehicles?vehicleType=BIKE&adminStatus=ACTIVE&limit=200", ADMIN));
+        assertEquals(all.get("items").size(), seen.size());
+        assertTrue(pages > 1);
+    }
+
+    @Test
     void aMalformedEventEndsInTheDlq() {
         String marker = "malformed-" + UUID.randomUUID();
 

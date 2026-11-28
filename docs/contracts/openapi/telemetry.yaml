@@ -1,0 +1,216 @@
+openapi: 3.1.0
+info:
+  title: UrbanMove · telemetry
+  version: 1.0.0
+  description: >
+    Bloque B. Último estado conocido de cada vehículo: batería, posición, kilómetros y usos desde el último
+    mantenimiento. Las lecturas llegan por lotes desde los vehículos (en local, desde tools/telemetry-simulator).
+
+    Eventos consumidos: VehiclePurchased (alta), RideFinished (zona de destino y un uso más),
+    RelocationOrderCompleted (nueva zona) y VehicleReturnedToService (reinicia los contadores de uso).
+    Eventos publicados: VehicleBatteryLow, una sola vez al cruzar el umbral. Vuelve a avisar cuando la batería
+    se recupera (umbral + 10 puntos) o cuando el vehículo vuelve del taller.
+
+    Las lecturas no llevan Idempotency-Key: son idempotentes por sí mismas. Una lectura con un recordedAt
+    igual o anterior a la última guardada se ignora (OUT_OF_ORDER), así que repetir un lote no cambia nada.
+servers:
+  - url: http://localhost:8086
+    description: Local (docker-compose)
+security:
+  - bearerJwt: []
+tags:
+  - name: readings
+  - name: vehicles
+  - name: health
+
+paths:
+  /health:
+    get:
+      tags: [health]
+      operationId: getHealth
+      security: []
+      responses:
+        '200': { $ref: './common.yaml#/components/responses/Health' }
+        '503': { $ref: './common.yaml#/components/responses/Unhealthy' }
+
+  /telemetry/readings:
+    post:
+      tags: [readings]
+      operationId: ingestReadings
+      x-naturally-idempotent: >
+        Cada lectura lleva su recordedAt y se ignora si no es posterior a la última guardada del vehículo,
+        así que reenviar el mismo lote no repite ningún efecto ni publica otro VehicleBatteryLow.
+      summary: Recibe un lote de lecturas de telemetría
+      description: >
+        Roles: admin. Provisional: es la identidad de la pasarela de dispositivos y del simulador, hasta que el
+        bloque A defina las identidades de servicio. Cada lectura se procesa por separado y el resultado indica
+        qué pasó con cada una.
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [readings]
+              properties:
+                readings:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items: { $ref: '#/components/schemas/Reading' }
+      responses:
+        '200':
+          description: Resultado de cada lectura, en el mismo orden en que se enviaron.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items: { $ref: '#/components/schemas/ReadingResult' }
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+
+  /telemetry/vehicles:
+    get:
+      tags: [vehicles]
+      operationId: listVehicleTelemetry
+      summary: Vehículos de una zona, los de menos batería primero
+      description: 'Roles: maintenance, admin.'
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - name: zoneId
+          in: query
+          required: true
+          schema: { $ref: './common.yaml#/components/schemas/ZoneId' }
+        - name: batteryBelow
+          in: query
+          required: false
+          description: Solo vehículos con batería estrictamente por debajo de este valor.
+          schema: { type: integer, minimum: 1, maximum: 101 }
+        - $ref: './common.yaml#/components/parameters/Limit'
+        - $ref: './common.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Página de vehículos.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: './common.yaml#/components/schemas/PageInfo'
+                  - type: object
+                    required: [items]
+                    properties:
+                      items:
+                        type: array
+                        items: { $ref: '#/components/schemas/VehicleTelemetry' }
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+
+  /telemetry/vehicles/{vehicleId}:
+    get:
+      tags: [vehicles]
+      operationId: getVehicleTelemetry
+      description: 'Roles: maintenance, admin.'
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - $ref: './common.yaml#/components/parameters/VehicleIdPath'
+      responses:
+        '200':
+          description: Último estado conocido del vehículo.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VehicleTelemetry' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './common.yaml#/components/responses/NotFound' }
+
+components:
+  securitySchemes:
+    bearerJwt: { $ref: './common.yaml#/components/securitySchemes/bearerJwt' }
+  schemas:
+    Reading:
+      type: object
+      additionalProperties: false
+      required: [vehicleId, recordedAt, batteryLevel, location, odometerKm]
+      properties:
+        vehicleId: { $ref: './common.yaml#/components/schemas/VehicleId' }
+        recordedAt:
+          type: string
+          format: date-time
+          description: Cuándo tomó el vehículo la lectura (UTC).
+        batteryLevel:
+          type: integer
+          minimum: 0
+          maximum: 100
+        location: { $ref: './common.yaml#/components/schemas/Location' }
+        odometerKm:
+          type: number
+          minimum: 0
+          description: Kilómetros totales del vehículo. No puede bajar.
+    ReadingResult:
+      type: object
+      additionalProperties: false
+      required: [vehicleId, recordedAt, outcome]
+      properties:
+        vehicleId: { $ref: './common.yaml#/components/schemas/VehicleId' }
+        recordedAt:
+          type: string
+          format: date-time
+        outcome:
+          type: string
+          enum: [APPLIED, BATTERY_LOW_REPORTED, OUT_OF_ORDER, UNKNOWN_VEHICLE, INVALID_ODOMETER]
+          description: >
+            APPLIED: guardada. BATTERY_LOW_REPORTED: guardada y además se publicó VehicleBatteryLow.
+            OUT_OF_ORDER: más antigua que la última (o repetida), se ignora. UNKNOWN_VEHICLE: aún no ha llegado su
+            VehiclePurchased. INVALID_ODOMETER: los kilómetros bajan respecto a la última lectura.
+    BatteryAlert:
+      type: string
+      enum: [NORMAL, LOW_REPORTED]
+      description: LOW_REPORTED desde que se publica VehicleBatteryLow hasta que la batería se recupera o vuelve del taller.
+    VehicleTelemetry:
+      type: object
+      additionalProperties: false
+      required: [vehicleId, vehicleType, zoneId, odometerKm, kmSinceService, ridesSinceService, batteryAlert]
+      properties:
+        vehicleId: { $ref: './common.yaml#/components/schemas/VehicleId' }
+        vehicleType: { $ref: './common.yaml#/components/schemas/VehicleType' }
+        zoneId:
+          $ref: './common.yaml#/components/schemas/ZoneId'
+        batteryLevel:
+          type: [integer, 'null']
+          minimum: 0
+          maximum: 100
+          description: null hasta la primera lectura.
+        location:
+          $ref: './common.yaml#/components/schemas/Location'
+        odometerKm:
+          type: number
+          minimum: 0
+        kmSinceService:
+          type: number
+          minimum: 0
+        ridesSinceService:
+          type: integer
+          minimum: 0
+        batteryAlert: { $ref: '#/components/schemas/BatteryAlert' }
+        lastReadingAt:
+          type: [string, 'null']
+          format: date-time
+        lastServiceAt:
+          type: [string, 'null']
+          format: date-time

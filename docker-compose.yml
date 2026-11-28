@@ -172,6 +172,73 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  telemetry:
+    build:
+      context: ./services
+      dockerfile: telemetry/Dockerfile
+    environment:
+      AWS_REGION: us-east-1
+      AWS_ENDPOINT_URL: http://localstack:4566
+      # Credenciales ficticias que acepta LocalStack (no son secretos). En ECS se usa el rol LabRole.
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      DYNAMODB_TABLE: urbanmove-telemetry
+      DYNAMODB_CREATE_TABLE: "true"      # en AWS la tabla la crea Terraform
+      EVENTS_TOPIC_ARN: arn:aws:sns:us-east-1:000000000000:urbanmove-domain-events
+      EVENTS_QUEUE_URL: http://localstack:4566/000000000000/telemetry-queue
+      BATTERY_LOW_THRESHOLD: "15"
+      FLEET_SEED_FILE: classpath:seed/vehicles.json   # los mismos 100 vehículos que availability
+      JWT_SECRET: ${JWT_SECRET:?Define JWT_SECRET en .env}
+    ports:
+      - "8086:8080"
+    depends_on:
+      localstack:
+        condition: service_healthy
+    restart: unless-stopped
+
+  acquisitions:
+    build:
+      context: ./services
+      dockerfile: acquisitions/Dockerfile
+    environment:
+      AWS_REGION: us-east-1
+      AWS_ENDPOINT_URL: http://localstack:4566
+      # Credenciales ficticias que acepta LocalStack (no son secretos). En ECS se usa el rol LabRole.
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      DYNAMODB_TABLE: urbanmove-acquisitions
+      DYNAMODB_CREATE_TABLE: "true"      # en AWS la tabla la crea Terraform
+      EVENTS_TOPIC_ARN: arn:aws:sns:us-east-1:000000000000:urbanmove-domain-events
+      ZONES_URL: http://zones:8080       # para comprobar la zona inicial de cada compra
+      JWT_SECRET: ${JWT_SECRET:?Define JWT_SECRET en .env}
+    ports:
+      - "8087:8080"
+    depends_on:
+      localstack:
+        condition: service_healthy
+      zones:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Simulador de telemetría para la demo: no arranca con "docker compose up", solo con
+  #   docker compose --profile demo up -d telemetry-simulator      (y "docker compose logs -f telemetry-simulator")
+  telemetry-simulator:
+    profiles: ["demo"]
+    build:
+      context: ./tools
+      dockerfile: telemetry-simulator/Dockerfile
+    environment:
+      TELEMETRY_URL: http://telemetry:8080
+      JWT_SECRET: ${JWT_SECRET:?Define JWT_SECRET en .env}
+      INTERVAL_MS: "5000"         # una lectura de cada vehículo cada 5 s
+      MINUTES_PER_TICK: "10"      # cada paso equivale a 10 minutos de uso
+      RIDING_SHARE: "0.3"         # el 30 % de la flota circula en cada paso
+      ANOMALY_RATE: "0.002"       # probabilidad de fallo de batería por vehículo y paso
+    depends_on:
+      telemetry:
+        condition: service_healthy
+    restart: unless-stopped
+
 networks:
   default:
     name: urbanmove-net
