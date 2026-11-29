@@ -16,8 +16,10 @@ Ningún servicio puede crear o cambiar un endpoint sin que su contrato esté aqu
 | `relocation.yaml` | relocation | B | 8085 |
 | `telemetry.yaml` | telemetry | B | 8086 |
 | `acquisitions.yaml` | acquisitions | B | 8087 |
+| `history.yaml` | history | C | 8088 |
+| `analytics.yaml` | analytics | C | 8089 |
 
-Faltan los de los bloques A (identity, profiles, reservations, rides, incidents), C (history, analytics) y D (notifications). Cada uno debe seguir las mismas reglas; los tests lo comprueban solos en cuanto se añade el fichero.
+Faltan los de los bloques A (identity, profiles, reservations, rides, incidents) y D (notifications). Cada uno debe seguir las mismas reglas; los tests lo comprueban solos en cuanto se añade el fichero.
 
 ## Reglas que cumplen todos
 
