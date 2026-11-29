@@ -182,7 +182,7 @@ class IngestEventUseCaseTest {
 
     @Test
     void invalidJsonMissingTimestampAndSourceFallsBackToIngestedDateAndUnknownSourceInRaw() {
-        IngestEventUseCase uc = useCase(node -> List.of("<raíz>: missing required fields"));
+        IngestEventUseCase uc = useCase(node -> List.of("<root>: missing required fields"));
 
         IngestionResult result = uc.execute(new RawMessage("msg-99", "{\"foo\":\"bar\"}"));
 

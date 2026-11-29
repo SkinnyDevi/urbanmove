@@ -21,6 +21,7 @@
 
   <modules>
     <module>maintenance-detection</module>
+    <module>analytics-ingestion</module>
   </modules>
 
   <properties>
