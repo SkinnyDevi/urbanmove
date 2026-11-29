@@ -1,0 +1,89 @@
+openapi: 3.1.0
+info:
+  title: UrbanMove · analytics · dm_maintenance
+  version: 1.0.0
+  description: Contrato del Data Mart de mantenimiento (`dm_maintenance`) expuesto por `analytics`.
+
+paths:
+  /analytics/datamarts/maintenance:
+    get:
+      tags: [datamarts]
+      operationId: getMaintenanceDataMart
+      summary: Consulta dm_maintenance (pendientes de recarga/reparación y MTTR)
+      description: 'Roles: maintenance, admin.'
+      parameters:
+        - $ref: '../common.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/PeriodTypeQuery'
+        - $ref: './shared.yaml#/components/parameters/PeriodQuery'
+        - $ref: '../common.yaml#/components/parameters/ZoneIdQuery'
+        - $ref: '../common.yaml#/components/parameters/VehicleTypeQuery'
+      responses:
+        '200':
+          description: Métricas de mantenimiento y MTTR por zona y tipo.
+          headers:
+            X-Correlation-Id: { $ref: '../common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MaintenanceDataMartResponse' }
+        '400': { $ref: '../common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: '../common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: '../common.yaml#/components/responses/Forbidden' }
+
+components:
+  schemas:
+    MaintenanceDataMartResponse:
+      type: object
+      additionalProperties: false
+      required: [mart, periodType, period, generatedAt, items]
+      properties:
+        mart: { const: dm_maintenance }
+        periodType: { $ref: './shared.yaml#/components/schemas/PeriodType' }
+        period: { type: string, minLength: 3 }
+        generatedAt: { type: string, format: date-time }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/MaintenanceMetrics' }
+
+    MaintenanceMetrics:
+      type: object
+      additionalProperties: false
+      required:
+        - zoneId
+        - vehicleType
+        - lowBatteryAlertsCount
+        - lowBatteryPendingCount
+        - withdrawnPendingCount
+        - withdrawalsByReason
+        - completedOrdersCount
+        - completedByWork
+        - totalOutOfServiceSeconds
+        - mttrSeconds
+        - mttrHours
+      properties:
+        zoneId: { $ref: '../common.yaml#/components/schemas/ZoneId' }
+        vehicleType: { $ref: '../common.yaml#/components/schemas/VehicleType' }
+        lowBatteryAlertsCount: { type: integer, minimum: 0 }
+        lowBatteryPendingCount: { type: integer, minimum: 0 }
+        withdrawnPendingCount: { type: integer, minimum: 0 }
+        withdrawalsByReason:
+          type: object
+          additionalProperties: false
+          required: [LOW_BATTERY, BREAKDOWN, EXCESS_USAGE, INSPECTION, VANDALISM]
+          properties:
+            LOW_BATTERY: { type: integer, minimum: 0 }
+            BREAKDOWN: { type: integer, minimum: 0 }
+            EXCESS_USAGE: { type: integer, minimum: 0 }
+            INSPECTION: { type: integer, minimum: 0 }
+            VANDALISM: { type: integer, minimum: 0 }
+        completedOrdersCount: { type: integer, minimum: 0 }
+        completedByWork:
+          type: object
+          additionalProperties: false
+          required: [RECHARGE, REPAIR, INSPECTION]
+          properties:
+            RECHARGE: { type: integer, minimum: 0 }
+            REPAIR: { type: integer, minimum: 0 }
+            INSPECTION: { type: integer, minimum: 0 }
+        totalOutOfServiceSeconds: { type: integer, minimum: 0 }
+        mttrSeconds: { type: number, minimum: 0 }
+        mttrHours: { type: number, minimum: 0 }

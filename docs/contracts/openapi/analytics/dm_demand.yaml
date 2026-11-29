@@ -1,0 +1,100 @@
+openapi: 3.1.0
+info:
+  title: UrbanMove · analytics · dm_demand
+  version: 1.0.0
+  description: Contrato del Data Mart de demanda (`dm_demand`) expuesto por `analytics`.
+
+paths:
+  /analytics/datamarts/demand:
+    get:
+      tags: [datamarts]
+      operationId: getDemandDataMart
+      summary: Consulta dm_demand (déficit o superávit por zona, franja horaria y tipo)
+      description: >
+        Roles: maintenance, admin. Con `grain=ZONE_HOUR` devuelve el rollup por zona y hora alineado
+        con `ground_truth_zone_hours.csv` de `synthetic-generator`.
+      parameters:
+        - $ref: '../common.yaml#/components/parameters/CorrelationId'
+        - name: grain
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [ZONE_HOUR_TYPE, ZONE_HOUR]
+            default: ZONE_HOUR_TYPE
+        - $ref: '../common.yaml#/components/parameters/ZoneIdQuery'
+        - $ref: '../common.yaml#/components/parameters/VehicleTypeQuery'
+        - $ref: './shared.yaml#/components/parameters/FromQuery'
+        - $ref: './shared.yaml#/components/parameters/ToQuery'
+        - name: onlyHotspots
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: Series horarias de demanda, disponibilidad y hotspots.
+          headers:
+            X-Correlation-Id: { $ref: '../common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DemandDataMartResponse' }
+        '400': { $ref: '../common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: '../common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: '../common.yaml#/components/responses/Forbidden' }
+
+components:
+  schemas:
+    DemandDataMartResponse:
+      type: object
+      additionalProperties: false
+      required: [mart, grain, generatedAt, thresholds, items]
+      properties:
+        mart: { const: dm_demand }
+        grain:
+          type: string
+          enum: [ZONE_HOUR_TYPE, ZONE_HOUR]
+        generatedAt: { type: string, format: date-time }
+        thresholds:
+          type: object
+          additionalProperties: false
+          required: [hotspotMaxAvailable, hotspotMinSignals, surplusMinAvailable]
+          properties:
+            hotspotMaxAvailable: { type: integer, const: 3 }
+            hotspotMinSignals: { type: integer, const: 10 }
+            surplusMinAvailable: { type: integer, minimum: 4 }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/DemandSlot' }
+
+    DemandSlot:
+      type: object
+      additionalProperties: false
+      required:
+        - timeSlot
+        - zoneId
+        - vehicleType
+        - availableAtEnd
+        - demandSignals
+        - reservationsCount
+        - directRidesCount
+        - hotspot
+        - balanceStatus
+      properties:
+        timeSlot: { $ref: '../../asyncapi/schemas/common.schema.json#/$defs/timeSlot' }
+        zoneId: { $ref: '../common.yaml#/components/schemas/ZoneId' }
+        vehicleType:
+          type: [string, 'null']
+          enum: [BIKE, SCOOTER, null]
+          description: BIKE o SCOOTER en grano ZONE_HOUR_TYPE; null en rollup ZONE_HOUR.
+        availableAtEnd: { type: integer, minimum: 0 }
+        demandSignals: { type: integer, minimum: 0 }
+        reservationsCount: { type: integer, minimum: 0 }
+        directRidesCount: { type: integer, minimum: 0 }
+        hotspot: { type: boolean }
+        balanceStatus:
+          type: string
+          enum: [DEFICIT, BALANCED, SURPLUS]
+        deficitAmount: { type: integer, minimum: 0 }
+        surplusAmount: { type: integer, minimum: 0 }

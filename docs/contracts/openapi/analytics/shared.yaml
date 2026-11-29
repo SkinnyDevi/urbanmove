@@ -1,0 +1,43 @@
+# Componentes compartidos entre los contratos de los 7 Data Marts de analytics.
+openapi: 3.1.0
+info:
+  title: UrbanMove · analytics · componentes compartidos
+  version: 1.0.0
+paths: {}
+
+components:
+  parameters:
+    PeriodTypeQuery:
+      name: periodType
+      in: query
+      required: false
+      schema:
+        $ref: '#/components/schemas/PeriodType'
+        default: DAY
+    PeriodQuery:
+      name: period
+      in: query
+      required: false
+      description: Valor del periodo (`YYYY-MM-DD`, `YYYY-Www`, `YYYY-MM` o `ALL`). Si se omite, usa el último disponible.
+      schema:
+        type: string
+        minLength: 3
+    FromQuery:
+      name: from
+      in: query
+      required: false
+      schema:
+        type: string
+        format: date-time
+    ToQuery:
+      name: to
+      in: query
+      required: false
+      schema:
+        type: string
+        format: date-time
+
+  schemas:
+    PeriodType:
+      type: string
+      enum: [DAY, WEEK, MONTH, ALL]

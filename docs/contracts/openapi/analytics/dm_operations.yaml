@@ -1,0 +1,94 @@
+openapi: 3.1.0
+info:
+  title: UrbanMove · analytics · dm_operations
+  version: 1.0.0
+  description: Contrato del Data Mart de operaciones (`dm_operations`) expuesto por `analytics`.
+
+paths:
+  /analytics/datamarts/operations:
+    get:
+      tags: [datamarts]
+      operationId: getOperationsDataMart
+      summary: Consulta dm_operations (órdenes de recolocación creadas vs completadas y demora media)
+      description: 'Roles: maintenance, admin.'
+      parameters:
+        - $ref: '../common.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/PeriodTypeQuery'
+        - $ref: './shared.yaml#/components/parameters/PeriodQuery'
+        - name: sourceZoneId
+          in: query
+          required: false
+          schema: { $ref: '../common.yaml#/components/schemas/ZoneId' }
+        - name: targetZoneId
+          in: query
+          required: false
+          schema: { $ref: '../common.yaml#/components/schemas/ZoneId' }
+        - $ref: '../common.yaml#/components/parameters/VehicleTypeQuery'
+        - name: strategy
+          in: query
+          required: false
+          schema: { $ref: '../../asyncapi/schemas/common.schema.json#/$defs/relocationStrategy' }
+      responses:
+        '200':
+          description: Métricas operacionales de recolocación.
+          headers:
+            X-Correlation-Id: { $ref: '../common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperationsDataMartResponse' }
+        '400': { $ref: '../common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: '../common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: '../common.yaml#/components/responses/Forbidden' }
+
+components:
+  schemas:
+    OperationsDataMartResponse:
+      type: object
+      additionalProperties: false
+      required: [mart, periodType, period, generatedAt, items]
+      properties:
+        mart: { const: dm_operations }
+        periodType: { $ref: './shared.yaml#/components/schemas/PeriodType' }
+        period: { type: string, minLength: 3 }
+        generatedAt: { type: string, format: date-time }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/OperationsMetrics' }
+
+    OperationsMetrics:
+      type: object
+      additionalProperties: false
+      required:
+        - sourceZoneId
+        - targetZoneId
+        - vehicleType
+        - strategy
+        - ordersCreatedCount
+        - ordersCompletedCount
+        - ordersPendingCount
+        - completionRate
+        - plannedVehiclesCount
+        - movedVehiclesCount
+        - totalExecutionSeconds
+        - avgExecutionSeconds
+        - totalDelaySeconds
+        - avgDelaySeconds
+        - onTimeOrdersCount
+        - onTimeRate
+      properties:
+        sourceZoneId: { $ref: '../common.yaml#/components/schemas/ZoneId' }
+        targetZoneId: { $ref: '../common.yaml#/components/schemas/ZoneId' }
+        vehicleType: { $ref: '../common.yaml#/components/schemas/VehicleType' }
+        strategy: { $ref: '../../asyncapi/schemas/common.schema.json#/$defs/relocationStrategy' }
+        ordersCreatedCount: { type: integer, minimum: 0 }
+        ordersCompletedCount: { type: integer, minimum: 0 }
+        ordersPendingCount: { type: integer, minimum: 0 }
+        completionRate: { type: number, minimum: 0, maximum: 1 }
+        plannedVehiclesCount: { type: integer, minimum: 0 }
+        movedVehiclesCount: { type: integer, minimum: 0 }
+        totalExecutionSeconds: { type: integer, minimum: 0 }
+        avgExecutionSeconds: { type: number, minimum: 0 }
+        totalDelaySeconds: { type: integer, minimum: 0 }
+        avgDelaySeconds: { type: number, minimum: 0 }
+        onTimeOrdersCount: { type: integer, minimum: 0 }
+        onTimeRate: { type: number, minimum: 0, maximum: 1 }
