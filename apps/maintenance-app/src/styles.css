@@ -1,0 +1,107 @@
+/* App del técnico: pensada primero para el móvil, con tema claro y oscuro. */
+:root {
+  --bg: #f4f6f8;
+  --surface: #ffffff;
+  --text: #1c2430;
+  --muted: #5d6b7a;
+  --border: #d9dee4;
+  --primary: #0f6e5c;
+  --primary-text: #ffffff;
+  --danger: #b42318;
+  --ok-bg: #e5f4ee;
+  --error-bg: #fdecea;
+  --warn: #b25e09;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  color: var(--text);
+  background: var(--bg);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #11161c;
+    --surface: #1a2129;
+    --text: #e6eaee;
+    --muted: #9aa6b2;
+    --border: #2c3640;
+    --primary: #3fb59a;
+    --primary-text: #0b1512;
+    --danger: #f97066;
+    --ok-bg: #173229;
+    --error-bg: #3a1a17;
+    --warn: #f5a524;
+  }
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); }
+button, input, select, textarea { font: inherit; }
+
+.topbar {
+  display: flex; align-items: center; gap: 12px;
+  padding: 12px 16px; background: var(--surface); border-bottom: 1px solid var(--border);
+}
+.topbar h1 { font-size: 1.05rem; margin: 0; flex: 1; }
+.who { color: var(--muted); font-size: 0.9rem; overflow: hidden; text-overflow: ellipsis; }
+
+.tabs { display: flex; gap: 4px; padding: 8px 16px 0; overflow-x: auto; }
+.tabs button {
+  border: 0; background: none; padding: 10px 14px; color: var(--muted); cursor: pointer;
+  border-bottom: 3px solid transparent;
+}
+.tabs button[aria-selected='true'] { color: var(--text); border-bottom-color: var(--primary); font-weight: 600; }
+
+.content { padding: 12px 16px 32px; max-width: 960px; margin: 0 auto; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+.toolbar select, .toolbar input[type='number'] { padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); }
+.toolbar input[type='number'] { width: 5em; margin: 0 4px; }
+
+.list { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); margin-bottom: 12px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+.card header { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+.card dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0 0 10px; font-size: 0.92rem; }
+.card dt { color: var(--muted); }
+.card dd { margin: 0; overflow-wrap: anywhere; }
+.notes { font-size: 0.9rem; color: var(--muted); margin: 0 0 10px; }
+.overdue { color: var(--warn); font-weight: 600; }
+
+.badge { font-size: 0.8rem; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); white-space: nowrap; }
+.status-pending .badge, .status-created .badge { border-color: var(--warn); color: var(--warn); }
+.status-ready_for_service .badge, .status-in_progress .badge { border-color: var(--primary); color: var(--primary); }
+
+.battery { font-weight: 600; }
+.battery-critical { color: var(--danger); }
+.battery-low { color: var(--warn); }
+.battery-ok { color: var(--primary); }
+meter { width: 100%; height: 10px; margin-bottom: 8px; }
+
+.actions, .inline-form { display: flex; flex-wrap: wrap; gap: 8px; }
+.inline-form { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border); }
+.inline-form label { width: 100%; font-size: 0.9rem; color: var(--muted); }
+.inline-form select, .inline-form textarea { width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); }
+.choices { display: grid; gap: 4px; width: 100%; max-height: 180px; overflow-y: auto; }
+
+button.primary, button.secondary, button.danger {
+  padding: 9px 14px; border-radius: 8px; cursor: pointer; border: 1px solid transparent; min-height: 40px;
+}
+button.primary { background: var(--primary); color: var(--primary-text); }
+button.secondary { background: transparent; color: var(--text); border-color: var(--border); }
+button.danger { background: transparent; color: var(--danger); border-color: var(--danger); }
+button:disabled { opacity: 0.55; cursor: progress; }
+button.link { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 4px 8px; }
+.check { display: inline-flex; align-items: center; gap: 6px; }
+.empty { color: var(--muted); }
+
+.notices { position: sticky; top: 0; z-index: 10; display: grid; gap: 6px; padding: 0 16px; max-width: 960px; margin: 8px auto 0; }
+.notice { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 10px 12px; border-radius: 8px; }
+.notice span { flex: 1; }
+.notice small { width: 100%; order: 3; color: var(--muted); overflow-wrap: anywhere; }
+.notice-ok { background: var(--ok-bg); }
+.notice-error { background: var(--error-bg); }
+
+.login { display: grid; place-items: center; min-height: 100vh; padding: 16px; }
+.login form { width: min(480px, 100%); display: grid; gap: 10px; }
+.login h1 { font-size: 1.2rem; margin: 0 0 6px; }
+.login textarea { width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); font-family: ui-monospace, monospace; font-size: 0.8rem; }
+.form-error { color: var(--danger); margin: 0; min-height: 1.2em; }
+.hint { font-size: 0.85rem; color: var(--muted); margin: 0; }
+.hint code { overflow-wrap: anywhere; }

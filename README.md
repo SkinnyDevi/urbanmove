@@ -14,7 +14,7 @@ Las reglas de arquitectura y de código están en [`AGENTS.md`](AGENTS.md).
 |---|---|
 | [`services/`](services/README.md) | 15 microservicios Java (Javalin). `zones` es la plantilla que copian los demás. |
 | `lambdas/` | 5 funciones AWS Lambda en Java. |
-| `apps/` | App de usuario, app de mantenimiento y dashboard operativo. |
+| `apps/` | App de usuario, [app de mantenimiento](apps/maintenance-app/README.md) (TypeScript) y dashboard operativo. |
 | [`tools/`](tools/README.md) | Validador de contratos, generador de datos sintéticos, visor de mapa, simulador de telemetría, Locust. |
 | `infra/terraform/` | Infraestructura como código para LocalStack (*dev*) y AWS Academy (*prod*). |
 | `infra/local/` | Scripts del entorno local: bus de eventos en LocalStack (tópico SNS y colas SQS con DLQ) y despliegue de las Lambdas. |
@@ -43,6 +43,7 @@ curl localhost:8084/health      # servicio maintenance
 curl localhost:8085/health      # servicio relocation
 curl localhost:8086/health      # servicio telemetry
 curl localhost:8087/health      # servicio acquisitions
+# App del técnico (maintenance-app): abre http://localhost:8090 en el navegador
 ```
 
 Demo con la flota en movimiento (el simulador manda telemetría y van apareciendo órdenes de mantenimiento):

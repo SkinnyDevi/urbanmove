@@ -224,6 +224,26 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # App del técnico (bloque B): http://localhost:8090
+  # nginx sirve la app y reenvía /api/<servicio>/ a cada servicio, así el navegador no necesita CORS.
+  maintenance-app:
+    build:
+      context: ./apps/maintenance-app
+    ports:
+      - "8090:80"
+    depends_on:
+      maintenance:
+        condition: service_healthy
+      relocation:
+        condition: service_healthy
+      telemetry:
+        condition: service_healthy
+      availability:
+        condition: service_healthy
+      zones:
+        condition: service_healthy
+    restart: unless-stopped
+
 networks:
   default:
     name: urbanmove-net
