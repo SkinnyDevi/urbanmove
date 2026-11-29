@@ -19,6 +19,7 @@ services:
     command: ["mvn", "-q", "-B", "-DskipTests", "package"]
     volumes:
       - ./lambdas:/build
+      - ./docs/contracts/asyncapi/schemas:/docs/contracts/asyncapi/schemas:ro
       - maven-cache:/root/.m2
 
   localstack:
@@ -36,6 +37,7 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./infra/local/localstack/init-aws.sh:/etc/localstack/init/ready.d/init-aws.sh:ro
       - ./lambdas/maintenance-detection/target:/opt/lambdas/maintenance-detection:ro
+      - ./lambdas/analytics-ingestion/target:/opt/lambdas/analytics-ingestion:ro
     depends_on:
       lambda-build:
         condition: service_completed_successfully

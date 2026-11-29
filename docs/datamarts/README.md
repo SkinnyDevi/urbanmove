@@ -16,10 +16,11 @@ flowchart LR
     SQS_AI --> AI["Lambda analytics-ingestion"]
     AI -->|"1. Copia inmutable JSONL"| RAW["S3 raw/\nyear=YYYY/month=MM/day=DD/source=&lt;service&gt;/"]
     AI -->|"2. Valida AsyncAPI + dedup eventId\n+ SHA-256 PII"| TRUSTED["S3 trusted/\nevent_type=&lt;EventType&gt;/year=YYYY/month=MM/day=DD/"]
+    AI -->|"3. Eventos enriquecidos JSONL"| CURATED_EVENTS["S3 curated/\ndomain=&lt;domain&gt;/events/"]
     AI -.->|"Dedup: PROCESSED#eventId"| DEDUP["DynamoDB\nurbanmove-analytics-dedup"]
 
     TRUSTED -->|"S3 ObjectCreated / ventana"| DMB["Lambda datamarts-builder"]
-    DMB -->|"3. Agregaciones JSON"| CURATED["S3 curated/\ndomain=&lt;domain&gt;/"]
+    DMB -->|"4. Agregaciones JSON (7 marts)"| CURATED["S3 curated/\ndomain=&lt;domain&gt;/"]
     DMB -->|"Proyección de lectura rápida"| DDB["DynamoDB\nurbanmove-analytics"]
 
     DDB --> AN["Microservicio analytics\n(GET /analytics/...)"]
@@ -73,16 +74,17 @@ Contiene eventos validados, deduplicados, normalizados y libres de PII en claro.
      - `userId` (`usr-...`) y `role` (`user`, `maintenance`, `admin`) permanecen intactos para los cruces con `dm_users` sin exponer datos personales.
 
 ### 2.3. Capa Curated (`curated/`) y tabla de servicio DynamoDB
-Almacena los **7 Data Marts** listos para consulta analítica (`AGENTS.md` 7.1 y 7.2).
+Almacena tanto los **eventos enriquecidos por dominio** ingeridos en vivo por `analytics-ingestion` como los **7 Data Marts** agregados por `datamarts-builder` (`AGENTS.md` 7.1 y 7.2).
 
 - **Ruta de partición en S3 (`AGENTS.md` 7.1):**
   ```text
+  s3://urbanmove-datalake/curated/domain=<domain>/events/year=YYYY/month=MM/day=DD/<ts>-<eventId>.jsonl
   s3://urbanmove-datalake/curated/domain=<domain>/latest.json
   s3://urbanmove-datalake/curated/domain=<domain>/year=YYYY/month=MM/day=DD/<mart>.json
   ```
-  donde `<domain>` toma uno de los 7 valores: `users`, `reservations`, `rides`, `fleet`, `maintenance`, `operations`, `demand`.
-- **Doble materialización (S3 Curated + DynamoDB `urbanmove-analytics`):**
-  - **S3 (`curated/`):** conserva la foto histórica por día/ventana e instantánea `latest.json` en formato JSON validado contra `docs/datamarts/schemas/<mart>.schema.json`, apto para auditoría, reprocesado y consultas SQL/Athena.
+  donde `<domain>` toma uno de los 7 valores: `users`, `reservations`, `rides`, `fleet`, `maintenance`, `operations`, `demand`:
+  - **`events/` (`analytics-ingestion`):** registros JSONL enriquecidos con `domain`, dimensiones temporales (`eventDate`, `hourStart`, `timeSlotLabel`, `periodWeek`, `periodMonth`, `dayOfWeek`), `zoneId` (`ZoneRef`), `vehicleId`, `vehicleType`, `userId` y `demandSignal`.
+  - **`latest.json` y `<mart>.json` (`datamarts-builder`):** instantáneas y cierres agregados validados contra `docs/datamarts/schemas/<mart>.schema.json`, aptos para auditoría, reprocesado y consultas SQL/Athena.
   - **DynamoDB (`urbanmove-analytics`):** tabla única en modo `PAY_PER_REQUEST` (ADR-005) donde `datamarts-builder` proyecta las vistas preagregadas para que `services/analytics` (puerto `8089`) y la Lambda `relocation-engine` respondan en milisegundos sin escanear S3 en cada petición REST.
 
 ---
