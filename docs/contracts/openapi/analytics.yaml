@@ -1,0 +1,749 @@
+openapi: 3.1.0
+info:
+  title: UrbanMove · analytics
+  version: 1.0.0
+  description: >
+    Bloque C. API analítica de solo lectura sobre los 7 Data Marts definidos en
+    `docs/datamarts/README.md` (`dm_users`, `dm_reservations`, `dm_rides`, `dm_fleet`,
+    `dm_maintenance`, `dm_operations`, `dm_demand`).
+
+    Lee las proyecciones materializadas por `datamarts-builder` en DynamoDB (`urbanmove-analytics`)
+    a partir de la capa `curated/` de S3. Alimenta al `operational-dashboard` sin bloquear ningún
+    flujo operacional (AGENTS.md 1.1.4 y 7.2). Eventos publicados/consumidos: ninguno.
+servers:
+  - url: http://localhost:8089
+    description: Local (docker-compose)
+security:
+  - bearerJwt: []
+tags:
+  - name: summary
+  - name: datamarts
+  - name: health
+
+paths:
+  /health:
+    get:
+      tags: [health]
+      operationId: getHealth
+      security: []
+      responses:
+        '200': { $ref: './common.yaml#/components/responses/Health' }
+        '503': { $ref: './common.yaml#/components/responses/Unhealthy' }
+
+  /analytics/summary:
+    get:
+      tags: [summary]
+      operationId: getAnalyticsSummary
+      summary: Resumen consolidado de KPIs para el dashboard operativo
+      description: 'Roles: maintenance, admin. Agrega indicadores clave de los 7 Data Marts para el periodo indicado.'
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - $ref: '#/components/parameters/PeriodTypeQuery'
+        - $ref: '#/components/parameters/PeriodQuery'
+      responses:
+        '200':
+          description: Resumen ejecutivo de métricas operacionales y de negocio.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AnalyticsSummary' }
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+
+  /analytics/datamarts/users:
+    get:
+      tags: [datamarts]
+      operationId: getUsersDataMart
+      summary: Consulta dm_users (usuarios activos y ranking sin PII)
+      description: 'Roles: admin.'
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - $ref: '#/components/parameters/PeriodTypeQuery'
+        - $ref: '#/components/parameters/PeriodQuery'
+        - name: sortBy
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [ridesCount, cancellationsCount, expirationsCount, totalSpendEur]
+            default: ridesCount
+        - $ref: './common.yaml#/components/parameters/Limit'
+        - $ref: './common.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Métricas de usuarios por periodo.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UsersDataMartResponse' }
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+
+  /analytics/datamarts/reservations:
+    get:
+      tags: [datamarts]
+      operationId: getReservationsDataMart
+      summary: Consulta dm_reservations (tasa de expiración y reservas no usadas)
+      description: 'Roles: maintenance, admin.'
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - $ref: '#/components/parameters/PeriodTypeQuery'
+        - $ref: '#/components/parameters/PeriodQuery'
+        - $ref: './common.yaml#/components/parameters/ZoneIdQuery'
+        - $ref: './common.yaml#/components/parameters/VehicleTypeQuery'
+      responses:
+        '200':
+          description: Métricas de reservas por zona y tipo de vehículo.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReservationsDataMartResponse' }
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+
+  /analytics/datamarts/rides:
+    get:
+      tags: [datamarts]
+      operationId: getRidesDataMart
+      summary: Consulta dm_rides (matriz origen-destino, duración y coste medio por franja)
+      description: 'Roles: maintenance, admin.'
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - $ref: '#/components/parameters/PeriodTypeQuery'
+        - $ref: '#/components/parameters/PeriodQuery'
+        - name: originZoneId
+          in: query
+          required: false
+          schema: { $ref: './common.yaml#/components/schemas/ZoneId' }
+        - name: destinationZoneId
+          in: query
+          required: false
+          schema: { $ref: './common.yaml#/components/schemas/ZoneId' }
+        - $ref: './common.yaml#/components/parameters/VehicleTypeQuery'
+        - name: timeSlot
+          in: query
+          required: false
+          schema:
+            type: string
+            pattern: '^\d{2}-\d{2}$|^\d{2}:00-\d{2}:00$'
+      responses:
+        '200':
+          description: Matriz origen-destino y medias de duración/coste.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RidesDataMartResponse' }
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+
+  /analytics/datamarts/fleet:
+    get:
+      tags: [datamarts]
+      operationId: getFleetDataMart
+      summary: Consulta dm_fleet (distribución casi en tiempo real de los 9 estados)
+      description: >
+        Roles: maintenance, admin. Los estados internos de taller (CHARGING, REPAIRING,
+        READY_FOR_SERVICE) figuran dentro de WITHDRAWN en la vista de eventos del Data Lake (ADR-004).
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - $ref: './common.yaml#/components/parameters/ZoneIdQuery'
+        - $ref: './common.yaml#/components/parameters/VehicleTypeQuery'
+      responses:
+        '200':
+          description: Distribución actual de flota por zona, tipo y estado.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FleetDataMartResponse' }
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+
+  /analytics/datamarts/maintenance:
+    get:
+      tags: [datamarts]
+      operationId: getMaintenanceDataMart
+      summary: Consulta dm_maintenance (pendientes de recarga/reparación y MTTR)
+      description: 'Roles: maintenance, admin.'
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - $ref: '#/components/parameters/PeriodTypeQuery'
+        - $ref: '#/components/parameters/PeriodQuery'
+        - $ref: './common.yaml#/components/parameters/ZoneIdQuery'
+        - $ref: './common.yaml#/components/parameters/VehicleTypeQuery'
+      responses:
+        '200':
+          description: Métricas de mantenimiento y MTTR por zona y tipo.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MaintenanceDataMartResponse' }
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+
+  /analytics/datamarts/operations:
+    get:
+      tags: [datamarts]
+      operationId: getOperationsDataMart
+      summary: Consulta dm_operations (órdenes de recolocación creadas vs completadas y demora media)
+      description: 'Roles: maintenance, admin.'
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - $ref: '#/components/parameters/PeriodTypeQuery'
+        - $ref: '#/components/parameters/PeriodQuery'
+        - name: sourceZoneId
+          in: query
+          required: false
+          schema: { $ref: './common.yaml#/components/schemas/ZoneId' }
+        - name: targetZoneId
+          in: query
+          required: false
+          schema: { $ref: './common.yaml#/components/schemas/ZoneId' }
+        - $ref: './common.yaml#/components/parameters/VehicleTypeQuery'
+        - name: strategy
+          in: query
+          required: false
+          schema: { $ref: '../asyncapi/schemas/common.schema.json#/$defs/relocationStrategy' }
+      responses:
+        '200':
+          description: Métricas operacionales de recolocación.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperationsDataMartResponse' }
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+
+  /analytics/datamarts/demand:
+    get:
+      tags: [datamarts]
+      operationId: getDemandDataMart
+      summary: Consulta dm_demand (déficit o superávit por zona, franja horaria y tipo)
+      description: >
+        Roles: maintenance, admin. Con `grain=ZONE_HOUR` devuelve el rollup por zona y hora alineado
+        con `ground_truth_zone_hours.csv` de `synthetic-generator`.
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - name: grain
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [ZONE_HOUR_TYPE, ZONE_HOUR]
+            default: ZONE_HOUR_TYPE
+        - $ref: './common.yaml#/components/parameters/ZoneIdQuery'
+        - $ref: './common.yaml#/components/parameters/VehicleTypeQuery'
+        - $ref: '#/components/parameters/FromQuery'
+        - $ref: '#/components/parameters/ToQuery'
+        - name: onlyHotspots
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: Series horarias de demanda, disponibilidad y hotspots.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DemandDataMartResponse' }
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+
+components:
+  securitySchemes:
+    bearerJwt: { $ref: './common.yaml#/components/securitySchemes/bearerJwt' }
+
+  parameters:
+    PeriodTypeQuery:
+      name: periodType
+      in: query
+      required: false
+      schema:
+        $ref: '#/components/schemas/PeriodType'
+        default: DAY
+    PeriodQuery:
+      name: period
+      in: query
+      required: false
+      description: Valor del periodo (`YYYY-MM-DD`, `YYYY-Www`, `YYYY-MM` o `ALL`). Si se omite, usa el último disponible.
+      schema:
+        type: string
+        minLength: 3
+    FromQuery:
+      name: from
+      in: query
+      required: false
+      schema:
+        type: string
+        format: date-time
+    ToQuery:
+      name: to
+      in: query
+      required: false
+      schema:
+        type: string
+        format: date-time
+
+  schemas:
+    PeriodType:
+      type: string
+      enum: [DAY, WEEK, MONTH, ALL]
+
+    AnalyticsSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - periodType
+        - period
+        - generatedAt
+        - fleet
+        - users
+        - reservations
+        - rides
+        - maintenance
+        - operations
+        - demand
+      properties:
+        periodType: { $ref: '#/components/schemas/PeriodType' }
+        period:
+          type: string
+          minLength: 3
+        generatedAt:
+          type: string
+          format: date-time
+        fleet:
+          type: object
+          additionalProperties: false
+          required: [totalVehicles, available, reserved, inUse, lowBattery, withdrawn, retired]
+          properties:
+            totalVehicles: { type: integer, minimum: 0 }
+            available: { type: integer, minimum: 0 }
+            reserved: { type: integer, minimum: 0 }
+            inUse: { type: integer, minimum: 0 }
+            lowBattery: { type: integer, minimum: 0 }
+            withdrawn: { type: integer, minimum: 0 }
+            retired: { type: integer, minimum: 0 }
+        users:
+          type: object
+          additionalProperties: false
+          required: [registeredUsersCount, activeUsersCount]
+          properties:
+            registeredUsersCount: { type: integer, minimum: 0 }
+            activeUsersCount: { type: integer, minimum: 0 }
+        reservations:
+          type: object
+          additionalProperties: false
+          required: [createdCount, expiredCount, cancelledCount, expirationRate, unusedRate]
+          properties:
+            createdCount: { type: integer, minimum: 0 }
+            expiredCount: { type: integer, minimum: 0 }
+            cancelledCount: { type: integer, minimum: 0 }
+            expirationRate: { type: number, minimum: 0, maximum: 1 }
+            unusedRate: { type: number, minimum: 0, maximum: 1 }
+        rides:
+          type: object
+          additionalProperties: false
+          required: [totalRidesCount, avgDurationMinutes, avgCostEur, totalRevenueEur]
+          properties:
+            totalRidesCount: { type: integer, minimum: 0 }
+            avgDurationMinutes: { type: number, minimum: 0 }
+            avgCostEur: { type: number, minimum: 0 }
+            totalRevenueEur: { type: number, minimum: 0 }
+        maintenance:
+          type: object
+          additionalProperties: false
+          required: [lowBatteryPendingCount, withdrawnPendingCount, completedOrdersCount, mttrHours]
+          properties:
+            lowBatteryPendingCount: { type: integer, minimum: 0 }
+            withdrawnPendingCount: { type: integer, minimum: 0 }
+            completedOrdersCount: { type: integer, minimum: 0 }
+            mttrHours: { type: number, minimum: 0 }
+        operations:
+          type: object
+          additionalProperties: false
+          required: [ordersCreatedCount, ordersCompletedCount, ordersPendingCount, avgDelaySeconds]
+          properties:
+            ordersCreatedCount: { type: integer, minimum: 0 }
+            ordersCompletedCount: { type: integer, minimum: 0 }
+            ordersPendingCount: { type: integer, minimum: 0 }
+            avgDelaySeconds: { type: number, minimum: 0 }
+        demand:
+          type: object
+          additionalProperties: false
+          required: [activeHotspotsCount, totalDemandSignals]
+          properties:
+            activeHotspotsCount: { type: integer, minimum: 0 }
+            totalDemandSignals: { type: integer, minimum: 0 }
+
+    UsersDataMartResponse:
+      allOf:
+        - $ref: './common.yaml#/components/schemas/PageInfo'
+        - type: object
+          additionalProperties: false
+          required: [mart, periodType, period, generatedAt, summary, items]
+          properties:
+            mart: { const: dm_users }
+            periodType: { $ref: '#/components/schemas/PeriodType' }
+            period: { type: string, minLength: 3 }
+            generatedAt: { type: string, format: date-time }
+            summary:
+              type: object
+              additionalProperties: false
+              required:
+                - registeredUsersCount
+                - activeUsersCount
+                - totalRidesCount
+                - totalCancellationsCount
+                - totalExpirationsCount
+              properties:
+                registeredUsersCount: { type: integer, minimum: 0 }
+                activeUsersCount: { type: integer, minimum: 0 }
+                totalRidesCount: { type: integer, minimum: 0 }
+                totalCancellationsCount: { type: integer, minimum: 0 }
+                totalExpirationsCount: { type: integer, minimum: 0 }
+            items:
+              type: array
+              items: { $ref: '#/components/schemas/UserMetrics' }
+
+    UserMetrics:
+      type: object
+      additionalProperties: false
+      required:
+        - userId
+        - role
+        - reservationsCount
+        - cancellationsCount
+        - expirationsCount
+        - ridesCount
+        - totalDurationSeconds
+        - totalDistanceKm
+        - totalSpendEur
+        - isActive
+      properties:
+        userId: { $ref: './common.yaml#/components/schemas/UserId' }
+        role: { $ref: '../asyncapi/schemas/common.schema.json#/$defs/role' }
+        reservationsCount: { type: integer, minimum: 0 }
+        cancellationsCount: { type: integer, minimum: 0 }
+        expirationsCount: { type: integer, minimum: 0 }
+        ridesCount: { type: integer, minimum: 0 }
+        totalDurationSeconds: { type: integer, minimum: 0 }
+        totalDistanceKm: { type: number, minimum: 0 }
+        totalSpendEur: { type: number, minimum: 0 }
+        isActive: { type: boolean }
+        lastActivityAt:
+          type: [string, 'null']
+          format: date-time
+
+    ReservationsDataMartResponse:
+      type: object
+      additionalProperties: false
+      required: [mart, periodType, period, generatedAt, items]
+      properties:
+        mart: { const: dm_reservations }
+        periodType: { $ref: '#/components/schemas/PeriodType' }
+        period: { type: string, minLength: 3 }
+        generatedAt: { type: string, format: date-time }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ReservationMetrics' }
+
+    ReservationMetrics:
+      type: object
+      additionalProperties: false
+      required:
+        - zoneId
+        - vehicleType
+        - createdCount
+        - convertedCount
+        - cancelledCount
+        - expiredCount
+        - unusedCount
+        - expirationRate
+        - cancellationRate
+        - unusedRate
+        - conversionRate
+      properties:
+        zoneId: { $ref: './common.yaml#/components/schemas/ZoneId' }
+        vehicleType: { $ref: './common.yaml#/components/schemas/VehicleType' }
+        createdCount: { type: integer, minimum: 0 }
+        convertedCount: { type: integer, minimum: 0 }
+        cancelledCount: { type: integer, minimum: 0 }
+        expiredCount: { type: integer, minimum: 0 }
+        unusedCount: { type: integer, minimum: 0 }
+        expirationRate: { type: number, minimum: 0, maximum: 1 }
+        cancellationRate: { type: number, minimum: 0, maximum: 1 }
+        unusedRate: { type: number, minimum: 0, maximum: 1 }
+        conversionRate: { type: number, minimum: 0, maximum: 1 }
+        avgReservationLeadSeconds:
+          type: [number, 'null']
+          minimum: 0
+
+    RidesDataMartResponse:
+      type: object
+      additionalProperties: false
+      required: [mart, periodType, period, generatedAt, items]
+      properties:
+        mart: { const: dm_rides }
+        periodType: { $ref: '#/components/schemas/PeriodType' }
+        period: { type: string, minLength: 3 }
+        generatedAt: { type: string, format: date-time }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/RideMetrics' }
+
+    RideMetrics:
+      type: object
+      additionalProperties: false
+      required:
+        - originZoneId
+        - destinationZoneId
+        - vehicleType
+        - timeSlotLabel
+        - ridesCount
+        - totalDurationSeconds
+        - avgDurationSeconds
+        - avgDurationMinutes
+        - totalRevenueEur
+        - avgCostEur
+      properties:
+        originZoneId: { $ref: './common.yaml#/components/schemas/ZoneId' }
+        destinationZoneId: { $ref: './common.yaml#/components/schemas/ZoneId' }
+        vehicleType: { $ref: './common.yaml#/components/schemas/VehicleType' }
+        timeSlotLabel:
+          type: string
+          pattern: '^\d{2}-\d{2}$|^\d{2}:00-\d{2}:00$'
+        ridesCount: { type: integer, minimum: 0 }
+        totalDurationSeconds: { type: integer, minimum: 0 }
+        avgDurationSeconds: { type: number, minimum: 0 }
+        avgDurationMinutes: { type: number, minimum: 0 }
+        totalDistanceKm: { type: number, minimum: 0 }
+        avgDistanceKm:
+          type: [number, 'null']
+          minimum: 0
+        totalRevenueEur: { type: number, minimum: 0 }
+        avgCostEur: { type: number, minimum: 0 }
+
+    FleetDataMartResponse:
+      type: object
+      additionalProperties: false
+      required: [mart, snapshotAt, generatedAt, items]
+      properties:
+        mart: { const: dm_fleet }
+        snapshotAt: { type: string, format: date-time }
+        generatedAt: { type: string, format: date-time }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/FleetStateBreakdown' }
+
+    FleetStateBreakdown:
+      type: object
+      additionalProperties: false
+      required:
+        - zoneId
+        - vehicleType
+        - availableCount
+        - reservedCount
+        - inUseCount
+        - lowBatteryCount
+        - withdrawnCount
+        - chargingCount
+        - repairingCount
+        - readyForServiceCount
+        - retiredCount
+        - totalCount
+        - activeFleetCount
+      properties:
+        zoneId:
+          type: [string, 'null']
+          pattern: '^[a-z0-9-]+$'
+          description: zoneId (common.schema.json#/$defs/zoneId); null cuando aplica ZoneRef.NONE en un evento sin zona previo.
+        vehicleType: { $ref: './common.yaml#/components/schemas/VehicleType' }
+        availableCount: { type: integer, minimum: 0 }
+        reservedCount: { type: integer, minimum: 0 }
+        inUseCount: { type: integer, minimum: 0 }
+        lowBatteryCount: { type: integer, minimum: 0 }
+        withdrawnCount: { type: integer, minimum: 0 }
+        chargingCount: { type: integer, minimum: 0 }
+        repairingCount: { type: integer, minimum: 0 }
+        readyForServiceCount: { type: integer, minimum: 0 }
+        retiredCount: { type: integer, minimum: 0 }
+        totalCount: { type: integer, minimum: 0 }
+        activeFleetCount: { type: integer, minimum: 0 }
+
+    MaintenanceDataMartResponse:
+      type: object
+      additionalProperties: false
+      required: [mart, periodType, period, generatedAt, items]
+      properties:
+        mart: { const: dm_maintenance }
+        periodType: { $ref: '#/components/schemas/PeriodType' }
+        period: { type: string, minLength: 3 }
+        generatedAt: { type: string, format: date-time }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/MaintenanceMetrics' }
+
+    MaintenanceMetrics:
+      type: object
+      additionalProperties: false
+      required:
+        - zoneId
+        - vehicleType
+        - lowBatteryAlertsCount
+        - lowBatteryPendingCount
+        - withdrawnPendingCount
+        - withdrawalsByReason
+        - completedOrdersCount
+        - completedByWork
+        - totalOutOfServiceSeconds
+        - mttrSeconds
+        - mttrHours
+      properties:
+        zoneId: { $ref: './common.yaml#/components/schemas/ZoneId' }
+        vehicleType: { $ref: './common.yaml#/components/schemas/VehicleType' }
+        lowBatteryAlertsCount: { type: integer, minimum: 0 }
+        lowBatteryPendingCount: { type: integer, minimum: 0 }
+        withdrawnPendingCount: { type: integer, minimum: 0 }
+        withdrawalsByReason:
+          type: object
+          additionalProperties: false
+          required: [LOW_BATTERY, BREAKDOWN, EXCESS_USAGE, INSPECTION, VANDALISM]
+          properties:
+            LOW_BATTERY: { type: integer, minimum: 0 }
+            BREAKDOWN: { type: integer, minimum: 0 }
+            EXCESS_USAGE: { type: integer, minimum: 0 }
+            INSPECTION: { type: integer, minimum: 0 }
+            VANDALISM: { type: integer, minimum: 0 }
+        completedOrdersCount: { type: integer, minimum: 0 }
+        completedByWork:
+          type: object
+          additionalProperties: false
+          required: [RECHARGE, REPAIR, INSPECTION]
+          properties:
+            RECHARGE: { type: integer, minimum: 0 }
+            REPAIR: { type: integer, minimum: 0 }
+            INSPECTION: { type: integer, minimum: 0 }
+        totalOutOfServiceSeconds: { type: integer, minimum: 0 }
+        mttrSeconds: { type: number, minimum: 0 }
+        mttrHours: { type: number, minimum: 0 }
+
+    OperationsDataMartResponse:
+      type: object
+      additionalProperties: false
+      required: [mart, periodType, period, generatedAt, items]
+      properties:
+        mart: { const: dm_operations }
+        periodType: { $ref: '#/components/schemas/PeriodType' }
+        period: { type: string, minLength: 3 }
+        generatedAt: { type: string, format: date-time }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/OperationsMetrics' }
+
+    OperationsMetrics:
+      type: object
+      additionalProperties: false
+      required:
+        - sourceZoneId
+        - targetZoneId
+        - vehicleType
+        - strategy
+        - ordersCreatedCount
+        - ordersCompletedCount
+        - ordersPendingCount
+        - completionRate
+        - plannedVehiclesCount
+        - movedVehiclesCount
+        - totalExecutionSeconds
+        - avgExecutionSeconds
+        - totalDelaySeconds
+        - avgDelaySeconds
+        - onTimeOrdersCount
+        - onTimeRate
+      properties:
+        sourceZoneId: { $ref: './common.yaml#/components/schemas/ZoneId' }
+        targetZoneId: { $ref: './common.yaml#/components/schemas/ZoneId' }
+        vehicleType: { $ref: './common.yaml#/components/schemas/VehicleType' }
+        strategy: { $ref: '../asyncapi/schemas/common.schema.json#/$defs/relocationStrategy' }
+        ordersCreatedCount: { type: integer, minimum: 0 }
+        ordersCompletedCount: { type: integer, minimum: 0 }
+        ordersPendingCount: { type: integer, minimum: 0 }
+        completionRate: { type: number, minimum: 0, maximum: 1 }
+        plannedVehiclesCount: { type: integer, minimum: 0 }
+        movedVehiclesCount: { type: integer, minimum: 0 }
+        totalExecutionSeconds: { type: integer, minimum: 0 }
+        avgExecutionSeconds: { type: number, minimum: 0 }
+        totalDelaySeconds: { type: integer, minimum: 0 }
+        avgDelaySeconds: { type: number, minimum: 0 }
+        onTimeOrdersCount: { type: integer, minimum: 0 }
+        onTimeRate: { type: number, minimum: 0, maximum: 1 }
+
+    DemandDataMartResponse:
+      type: object
+      additionalProperties: false
+      required: [mart, grain, generatedAt, thresholds, items]
+      properties:
+        mart: { const: dm_demand }
+        grain:
+          type: string
+          enum: [ZONE_HOUR_TYPE, ZONE_HOUR]
+        generatedAt: { type: string, format: date-time }
+        thresholds:
+          type: object
+          additionalProperties: false
+          required: [hotspotMaxAvailable, hotspotMinSignals, surplusMinAvailable]
+          properties:
+            hotspotMaxAvailable: { type: integer, const: 3 }
+            hotspotMinSignals: { type: integer, const: 10 }
+            surplusMinAvailable: { type: integer, minimum: 4 }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/DemandSlot' }
+
+    DemandSlot:
+      type: object
+      additionalProperties: false
+      required:
+        - timeSlot
+        - zoneId
+        - vehicleType
+        - availableAtEnd
+        - demandSignals
+        - reservationsCount
+        - directRidesCount
+        - hotspot
+        - balanceStatus
+      properties:
+        timeSlot: { $ref: '../asyncapi/schemas/common.schema.json#/$defs/timeSlot' }
+        zoneId: { $ref: './common.yaml#/components/schemas/ZoneId' }
+        vehicleType:
+          type: [string, 'null']
+          enum: [BIKE, SCOOTER, null]
+          description: BIKE o SCOOTER en grano ZONE_HOUR_TYPE; null en rollup ZONE_HOUR.
+        availableAtEnd: { type: integer, minimum: 0 }
+        demandSignals: { type: integer, minimum: 0 }
+        reservationsCount: { type: integer, minimum: 0 }
+        directRidesCount: { type: integer, minimum: 0 }
+        hotspot: { type: boolean }
+        balanceStatus:
+          type: string
+          enum: [DEFICIT, BALANCED, SURPLUS]
+        deficitAmount: { type: integer, minimum: 0 }
+        surplusAmount: { type: integer, minimum: 0 }
