@@ -12,7 +12,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** Repositorio en memoria con el mismo comportamiento que JdbcZoneRepository. */
+/** Repositorio en memoria con el mismo comportamiento que DynamoZoneRepository. */
 final class InMemoryZoneRepository implements ZoneReader, ZoneWriter {
     private final Map<ZoneId, Zone> zones = new ConcurrentHashMap<>();
 

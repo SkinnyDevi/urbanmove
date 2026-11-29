@@ -8,6 +8,7 @@ import com.urbanmove.acquisitions.domain.AcquisitionId;
 import com.urbanmove.acquisitions.domain.VehicleId;
 import com.urbanmove.acquisitions.infrastructure.ServiceConfig;
 import com.urbanmove.acquisitions.infrastructure.aws.AwsClients;
+import com.urbanmove.acquisitions.infrastructure.aws.StartupWait;
 import com.urbanmove.acquisitions.infrastructure.dynamo.AcquisitionTable;
 import com.urbanmove.acquisitions.infrastructure.dynamo.DynamoAcquisitionRepository;
 import com.urbanmove.acquisitions.infrastructure.dynamo.DynamoAcquisitionSearch;
@@ -64,6 +65,7 @@ public final class AcquisitionsApplication implements AutoCloseable {
 
         SdkHttpClient awsHttp = AwsClients.httpClient();
         DynamoDbClient dynamo = AwsClients.dynamoDb(config, awsHttp);
+        StartupWait.untilDynamoDbAnswers(dynamo);
         SnsClient sns = AwsClients.sns(config, awsHttp);
         if (config.createTable()) {
             AcquisitionTable.createIfMissing(dynamo, config.tableName());

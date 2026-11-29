@@ -38,5 +38,5 @@ En contra:
 
 ## Alternativas descartadas
 
-- **PostgreSQL en RDS**: más flexible para consultar, pero con coste fijo por hora y una instancia que gestionar. Se mantiene en local para `zones` hasta que el equipo decida migrarlo.
+- **PostgreSQL en RDS**: más flexible para consultar, pero con coste fijo por hora y una instancia que gestionar. `zones` lo usó al principio y se migró a DynamoDB (un item por zona, `ZONE#zoneId`) para no necesitar RDS en AWS Academy.
 - **Publicar directamente en SNS después de guardar** (sin outbox): más simple, pero un fallo entre las dos operaciones pierde el evento.

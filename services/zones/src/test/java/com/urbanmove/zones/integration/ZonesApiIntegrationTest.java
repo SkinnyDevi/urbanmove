@@ -6,18 +6,19 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.urbanmove.zones.application.SeedZonesUseCase;
 import com.urbanmove.zones.infrastructure.ServiceConfig;
-import com.urbanmove.zones.infrastructure.persistence.Database;
-import com.urbanmove.zones.infrastructure.persistence.JdbcZoneRepository;
+import com.urbanmove.zones.infrastructure.aws.AwsClients;
+import com.urbanmove.zones.infrastructure.dynamo.DynamoZoneRepository;
 import com.urbanmove.zones.infrastructure.seed.JsonZoneSeedSource;
-import com.zaxxer.hikari.HikariDataSource;
 import java.io.InputStream;
 import java.net.http.HttpResponse;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import org.junit.jupiter.api.Test;
 
-/** El servicio completo contra PostgreSQL real: semilla, seguridad, errores y correlationId. */
+/** El servicio completo contra DynamoDB en LocalStack: semilla, seguridad, errores y correlationId. */
 class ZonesApiIntegrationTest extends ZonesApiTestSupport {
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -47,7 +48,7 @@ class ZonesApiIntegrationTest extends ZonesApiTestSupport {
         JsonNode health = body(response);
         assertEquals("UP", health.get("status").asText());
         assertEquals("zones-service", health.get("service").asText());
-        assertEquals("UP", health.get("checks").get("database").asText());
+        assertEquals("UP", health.get("checks").get("dynamodb").asText());
     }
 
     @Test
@@ -60,13 +61,26 @@ class ZonesApiIntegrationTest extends ZonesApiTestSupport {
 
     @Test
     void runningTheSeedAgainAgainstTheRealDatabaseInsertsNothing() {
-        ServiceConfig config = databaseConfig();
-        try (HikariDataSource db = Database.connect(config.dbUrl(), config.dbUser(), config.dbPassword())) {
-            JdbcZoneRepository repository = new JdbcZoneRepository(db, JSON);
+        ServiceConfig config = serviceConfig();
+        try (DynamoDbClient dynamo = AwsClients.dynamoDb(config)) {
+            DynamoZoneRepository repository = new DynamoZoneRepository(dynamo, config.tableName(), Clock.systemUTC());
             SeedZonesUseCase seed = new SeedZonesUseCase(JsonZoneSeedSource.fromLocation(config.seedFile(), JSON), repository);
 
             assertEquals(0, seed.execute());
         }
+    }
+
+    @Test
+    void theListIsSortedByZoneIdAndKeepsEveryField() {
+        JsonNode items = body(get("/zones", token("user"))).get("items");
+
+        for (int i = 1; i < items.size(); i++) {
+            assertTrue(items.get(i - 1).get("zoneId").asText().compareTo(items.get(i).get("zoneId").asText()) < 0);
+        }
+        JsonNode tafira = body(get("/zones/tafira", token("user")));
+        assertTrue(tafira.get("radiusMeters").asInt() > 0);
+        assertTrue(tafira.get("capacity").asInt() >= 0);
+        assertTrue(tafira.get("parkingRestrictions").isArray());
     }
 
     @Test

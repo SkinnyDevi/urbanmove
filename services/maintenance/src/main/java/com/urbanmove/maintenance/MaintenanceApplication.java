@@ -8,6 +8,7 @@ import com.urbanmove.maintenance.application.PerformOrderActionUseCase;
 import com.urbanmove.maintenance.domain.Identifiers.MaintenanceOrderId;
 import com.urbanmove.maintenance.infrastructure.ServiceConfig;
 import com.urbanmove.maintenance.infrastructure.aws.AwsClients;
+import com.urbanmove.maintenance.infrastructure.aws.StartupWait;
 import com.urbanmove.maintenance.infrastructure.dynamo.DynamoMaintenanceRepository;
 import com.urbanmove.maintenance.infrastructure.dynamo.MaintenanceTable;
 import com.urbanmove.maintenance.infrastructure.events.EventEnvelopes;
@@ -63,6 +64,7 @@ public final class MaintenanceApplication implements AutoCloseable {
 
         SdkHttpClient awsHttp = AwsClients.httpClient();
         DynamoDbClient dynamo = AwsClients.dynamoDb(config, awsHttp);
+        StartupWait.untilDynamoDbAnswers(dynamo);
         SnsClient sns = AwsClients.sns(config, awsHttp);
         if (config.createTable()) {
             MaintenanceTable.createIfMissing(dynamo, config.tableName());

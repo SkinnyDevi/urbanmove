@@ -5,29 +5,32 @@ import com.urbanmove.zones.application.GetZoneUseCase;
 import com.urbanmove.zones.application.ListZonesUseCase;
 import com.urbanmove.zones.application.SeedZonesUseCase;
 import com.urbanmove.zones.infrastructure.ServiceConfig;
-import com.urbanmove.zones.infrastructure.health.DatabaseHealthCheck;
-import com.urbanmove.zones.infrastructure.persistence.Database;
-import com.urbanmove.zones.infrastructure.persistence.JdbcZoneRepository;
+import com.urbanmove.zones.infrastructure.aws.AwsClients;
+import com.urbanmove.zones.infrastructure.aws.StartupWait;
+import com.urbanmove.zones.infrastructure.dynamo.DynamoZoneRepository;
+import com.urbanmove.zones.infrastructure.dynamo.ZonesTable;
+import com.urbanmove.zones.infrastructure.health.DynamoDbHealthCheck;
 import com.urbanmove.zones.infrastructure.seed.JsonZoneSeedSource;
 import com.urbanmove.zones.interfaces.http.HealthCheckHandler;
 import com.urbanmove.zones.interfaces.http.JwtVerifier;
 import com.urbanmove.zones.interfaces.http.ZoneHandlers;
 import com.urbanmove.zones.interfaces.http.ZonesHttpApi;
-import com.zaxxer.hikari.HikariDataSource;
 import io.javalin.Javalin;
+import java.time.Clock;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 
 /** Punto de entrada y composición del servicio. */
 public final class ZonesApplication implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(ZonesApplication.class);
 
-    private final HikariDataSource dataSource;
+    private final DynamoDbClient dynamo;
     private final Javalin http;
 
-    private ZonesApplication(HikariDataSource dataSource, Javalin http) {
-        this.dataSource = dataSource;
+    private ZonesApplication(DynamoDbClient dynamo, Javalin http) {
+        this.dynamo = dynamo;
         this.http = http;
     }
 
@@ -40,10 +43,13 @@ public final class ZonesApplication implements AutoCloseable {
         log.atInfo().addKeyValue("config", config.toString()).log("Starting");
         ObjectMapper json = new ObjectMapper();
 
-        HikariDataSource dataSource = Database.connect(config.dbUrl(), config.dbUser(), config.dbPassword());
+        DynamoDbClient dynamo = AwsClients.dynamoDb(config);
+        StartupWait.untilDynamoDbAnswers(dynamo);
         try {
-            Database.migrate(dataSource);
-            JdbcZoneRepository repository = new JdbcZoneRepository(dataSource, json);
+            if (config.createTable()) {
+                ZonesTable.createIfMissing(dynamo, config.tableName());
+            }
+            DynamoZoneRepository repository = new DynamoZoneRepository(dynamo, config.tableName(), Clock.systemUTC());
 
             new SeedZonesUseCase(JsonZoneSeedSource.fromLocation(config.seedFile(), json), repository).execute();
             ListZonesUseCase listZones = new ListZonesUseCase(repository);
@@ -52,13 +58,14 @@ public final class ZonesApplication implements AutoCloseable {
             Javalin http = ZonesHttpApi.create(
                     json,
                     new JwtVerifier(config.jwtSecret()),
-                    new HealthCheckHandler(config.serviceName(), List.of(new DatabaseHealthCheck(dataSource))),
+                    new HealthCheckHandler(config.serviceName(),
+                            List.of(new DynamoDbHealthCheck(dynamo, config.tableName()))),
                     new ZoneHandlers(listZones, getZone));
             http.start(config.port());
             log.atInfo().addKeyValue("port", http.port()).log("Zones service started");
-            return new ZonesApplication(dataSource, http);
+            return new ZonesApplication(dynamo, http);
         } catch (RuntimeException e) {
-            dataSource.close();
+            dynamo.close();
             throw e;
         }
     }
@@ -70,7 +77,7 @@ public final class ZonesApplication implements AutoCloseable {
     @Override
     public void close() {
         http.stop();
-        dataSource.close();
+        dynamo.close();
         log.info("Zones service stopped");
     }
 }

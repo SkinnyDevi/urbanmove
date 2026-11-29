@@ -8,6 +8,7 @@ import com.urbanmove.inventory.application.RetireVehicleUseCase;
 import com.urbanmove.inventory.application.SeedFleetUseCase;
 import com.urbanmove.inventory.infrastructure.ServiceConfig;
 import com.urbanmove.inventory.infrastructure.aws.AwsClients;
+import com.urbanmove.inventory.infrastructure.aws.StartupWait;
 import com.urbanmove.inventory.infrastructure.dynamo.DynamoAssetEventWriter;
 import com.urbanmove.inventory.infrastructure.dynamo.DynamoAssetSearch;
 import com.urbanmove.inventory.infrastructure.dynamo.DynamoInventoryReader;
@@ -74,6 +75,7 @@ public final class InventoryApplication implements AutoCloseable {
         SdkHttpClient awsHttp = AwsClients.httpClient();
         SdkHttpClient sqsHttp = AwsClients.longPollingHttpClient(config.pollWaitSeconds());
         DynamoDbClient dynamo = AwsClients.dynamoDb(config, awsHttp);
+        StartupWait.untilDynamoDbAnswers(dynamo);
         SnsClient sns = AwsClients.sns(config, awsHttp);
         SqsClient sqs = AwsClients.sqs(config, sqsHttp);
         if (config.createTable()) {

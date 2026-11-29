@@ -8,6 +8,7 @@ import com.urbanmove.availability.application.SeedFleetUseCase;
 import com.urbanmove.availability.application.ZoneSummaryUseCase;
 import com.urbanmove.availability.infrastructure.ServiceConfig;
 import com.urbanmove.availability.infrastructure.aws.AwsClients;
+import com.urbanmove.availability.infrastructure.aws.StartupWait;
 import com.urbanmove.availability.infrastructure.dynamo.AvailabilityTable;
 import com.urbanmove.availability.infrastructure.dynamo.DynamoVehicleRepository;
 import com.urbanmove.availability.infrastructure.events.EventTranslator;
@@ -63,6 +64,7 @@ public final class AvailabilityApplication implements AutoCloseable {
 
         SdkHttpClient awsHttp = AwsClients.httpClient();
         DynamoDbClient dynamo = AwsClients.dynamoDb(config, awsHttp);
+        StartupWait.untilDynamoDbAnswers(dynamo);
 
         SdkHttpClient sqsHttp = AwsClients.longPollingHttpClient(config.pollWaitSeconds());
         SqsClient sqs = AwsClients.sqs(config, sqsHttp);

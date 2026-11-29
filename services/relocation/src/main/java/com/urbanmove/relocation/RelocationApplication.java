@@ -8,6 +8,7 @@ import com.urbanmove.relocation.application.PerformRelocationActionUseCase;
 import com.urbanmove.relocation.domain.Identifiers.RelocationOrderId;
 import com.urbanmove.relocation.infrastructure.ServiceConfig;
 import com.urbanmove.relocation.infrastructure.aws.AwsClients;
+import com.urbanmove.relocation.infrastructure.aws.StartupWait;
 import com.urbanmove.relocation.infrastructure.dynamo.DynamoRelocationRepository;
 import com.urbanmove.relocation.infrastructure.dynamo.DynamoRelocationSearch;
 import com.urbanmove.relocation.infrastructure.dynamo.RelocationTable;
@@ -71,6 +72,7 @@ public final class RelocationApplication implements AutoCloseable {
         SdkHttpClient awsHttp = AwsClients.httpClient();
         SdkHttpClient sqsHttp = AwsClients.longPollingHttpClient(config.pollWaitSeconds());
         DynamoDbClient dynamo = AwsClients.dynamoDb(config, awsHttp);
+        StartupWait.untilDynamoDbAnswers(dynamo);
         SnsClient sns = AwsClients.sns(config, awsHttp);
         SqsClient sqs = AwsClients.sqs(config, sqsHttp);
         if (config.createTable()) {

@@ -9,6 +9,7 @@ import com.urbanmove.telemetry.application.SeedFleetUseCase;
 import com.urbanmove.telemetry.domain.BatteryPolicy;
 import com.urbanmove.telemetry.infrastructure.ServiceConfig;
 import com.urbanmove.telemetry.infrastructure.aws.AwsClients;
+import com.urbanmove.telemetry.infrastructure.aws.StartupWait;
 import com.urbanmove.telemetry.infrastructure.dynamo.DynamoReadingWriter;
 import com.urbanmove.telemetry.infrastructure.dynamo.DynamoTelemetryEventWriter;
 import com.urbanmove.telemetry.infrastructure.dynamo.DynamoTelemetryReader;
@@ -75,6 +76,7 @@ public final class TelemetryApplication implements AutoCloseable {
         SdkHttpClient awsHttp = AwsClients.httpClient();
         SdkHttpClient sqsHttp = AwsClients.longPollingHttpClient(config.pollWaitSeconds());
         DynamoDbClient dynamo = AwsClients.dynamoDb(config, awsHttp);
+        StartupWait.untilDynamoDbAnswers(dynamo);
         SnsClient sns = AwsClients.sns(config, awsHttp);
         SqsClient sqs = AwsClients.sqs(config, sqsHttp);
         if (config.createTable()) {

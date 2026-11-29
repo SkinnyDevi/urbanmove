@@ -18,25 +18,31 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Date;
 import java.util.List;
-import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.wait.strategy.Wait;
 
-/** Base de los tests: PostgreSQL en Docker y el servicio arrancado. */
+/** Base de los tests: DynamoDB en LocalStack y el servicio arrancado. */
 public abstract class ZonesApiTestSupport {
     protected static final String TEST_JWT_SECRET = "test-only-secret-with-at-least-32-bytes!!";
 
-    private static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine");
+    private static final GenericContainer<?> LOCALSTACK = new GenericContainer<>("localstack/localstack:4.14.0")
+            .withEnv("SERVICES", "dynamodb")
+            .withExposedPorts(4566)
+            .waitingFor(Wait.forLogMessage(".*Ready\\.\\n", 1).withStartupTimeout(Duration.ofMinutes(2)));
     protected static final ZonesApplication APP;
 
     static {
-        POSTGRES.start();
-        APP = ZonesApplication.start(new ServiceConfig("zones-service", 0, POSTGRES.getJdbcUrl(),
-                POSTGRES.getUsername(), POSTGRES.getPassword(), TEST_JWT_SECRET, "classpath:seed/zones.json"));
+        LOCALSTACK.start();
+        System.setProperty("aws.accessKeyId", "test");
+        System.setProperty("aws.secretAccessKey", "test");
+        APP = ZonesApplication.start(serviceConfig());
         Runtime.getRuntime().addShutdownHook(new Thread(APP::close));
     }
 
-    protected static ServiceConfig databaseConfig() {
-        return new ServiceConfig("zones-service", 0, POSTGRES.getJdbcUrl(), POSTGRES.getUsername(),
-                POSTGRES.getPassword(), TEST_JWT_SECRET, "classpath:seed/zones.json");
+    protected static ServiceConfig serviceConfig() {
+        return new ServiceConfig("zones-service", 0, "us-east-1",
+                "http://" + LOCALSTACK.getHost() + ":" + LOCALSTACK.getMappedPort(4566), "urbanmove-zones", true,
+                TEST_JWT_SECRET, "classpath:seed/zones.json");
     }
 
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
