@@ -256,6 +256,7 @@ components:
       x-producer: urbanmove.maintenance
       x-consumers:
       - availability
+      - inventory
       - history
       - notifications
       - analytics-ingestion
@@ -269,6 +270,7 @@ components:
       x-producer: urbanmove.maintenance
       x-consumers:
       - availability
+      - inventory
       - telemetry
       - history
       - analytics-ingestion

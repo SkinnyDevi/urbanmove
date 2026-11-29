@@ -1,6 +1,6 @@
 # ADR-006 · Evento 14: `VehicleRetired`
 
-- **Estado:** propuesto por el bloque B, **pendiente de aprobación del equipo** (sobre todo del bloque C, responsable de los contratos de eventos).
+- **Estado:** propuesto por el bloque B, **aprobado por el bloque C** (responsable de los contratos de eventos); pendiente de aprobación final de los bloques A y D para actualizar `AGENTS.md`.
 - **Cierra:** la decisión abierta 1 de [`docs/architecture/vehicle-state-machine.md`](../architecture/vehicle-state-machine.md) y la consecuencia pendiente de [ADR-004](ADR-004-propiedad-estado-vehiculo.md).
 
 ## Contexto
@@ -34,6 +34,9 @@ Para saber si un vehículo está retirado de la calle (condición de la baja), i
 
 - Los 9 estados oficiales tienen todos un camino real en el sistema.
 - `dm_fleet` puede contar los `RETIRED` a partir de los eventos del Data Lake.
+- `dm_fleet` conserva la última `zoneId` conocida del vehículo al pasar de `WITHDRAWN` a `RETIRED` (igual que `availability`), ya que `VehicleRetired` no transporta `zoneId`.
+- `dm_maintenance` debe dar por cerrada la espera de mantenimiento del vehículo retirado sin computarlo en el MTTR.
+- La implementación inicial del bloque C prioriza los 13 eventos base mientras mantiene el contrato de 14 eventos válido para facilitar la integración posterior de `VehicleRetired`.
 - availability acepta `VehicleRetired` solo desde `WITHDRAWN`. En cualquier otro estado lo rechaza (`REJECTED`) y lo confirma, igual que el resto de eventos ilegales.
 - **Pendiente para el equipo:** actualizar `AGENTS.md` (secciones 1.1 y 3.3, "13 eventos" → "14") cuando se apruebe. No se ha cambiado aquí porque es el documento común de todos los bloques.
 - Si el equipo rechaza la propuesta, basta con quitar el evento del contrato y la llamada a publicar en inventory. La baja seguiría existiendo dentro de inventory, pero availability no se enteraría (opción C).
