@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "UrbanMove · Data Lake Trusted Event",
+  "description": "Esquema de eventos en la capa trusted (s3://urbanmove-datalake/trusted/event_type=<EventType>/year=YYYY/month=MM/day=DD/). Deduplicados por eventId y con PII de UserRegistered seudonimizada mediante SHA-256.",
+  "allOf": [
+    {
+      "$ref": "../../contracts/asyncapi/schemas/envelope.schema.json"
+    },
+    {
+      "type": "object",
+      "required": [
+        "ingestedAt",
+        "piiPseudonymized"
+      ],
+      "properties": {
+        "ingestedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Instante UTC en que analytics-ingestion promovió el evento a trusted"
+        },
+        "piiPseudonymized": {
+          "type": "boolean",
+          "description": "true si el evento contenía PII (UserRegistered) y fue seudonimizada con SHA-256"
+        },
+        "payload": {
+          "type": "object"
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "sha256Hex": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "description": "Resumen SHA-256 hexadecimal en minúsculas tras normalizar el valor"
+    },
+    "pseudonymizedUserRegisteredPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "userId",
+        "emailHash",
+        "fullNameHash",
+        "role"
+      ],
+      "properties": {
+        "userId": {
+          "$ref": "../../contracts/asyncapi/schemas/common.schema.json#/$defs/userId"
+        },
+        "emailHash": {
+          "$ref": "#/$defs/sha256Hex",
+          "description": "SHA-256 de email normalizado (trim + lowercase)"
+        },
+        "fullNameHash": {
+          "$ref": "#/$defs/sha256Hex",
+          "description": "SHA-256 de fullName normalizado (trim)"
+        },
+        "role": {
+          "$ref": "../../contracts/asyncapi/schemas/common.schema.json#/$defs/role"
+        }
+      }
+    }
+  }
+}

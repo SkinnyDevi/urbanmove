@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "dm_demand · Data Mart de Demanda",
+  "description": "Déficit o superávit por zona, ventana horaria UTC y tipo de vehículo. Alimenta a relocation-engine y verifica contra ground_truth_zone_hours.csv.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "mart",
+    "grain",
+    "generatedAt",
+    "thresholds",
+    "items"
+  ],
+  "properties": {
+    "mart": {
+      "const": "dm_demand"
+    },
+    "grain": {
+      "$ref": "#/$defs/demandGrain"
+    },
+    "generatedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "thresholds": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "hotspotMaxAvailable",
+        "hotspotMinSignals",
+        "surplusMinAvailable"
+      ],
+      "properties": {
+        "hotspotMaxAvailable": {
+          "type": "integer",
+          "const": 3,
+          "description": "Déficit si availableAtEnd < 3 (AGENTS.md 5.4 y Rules.hotspotMaxAvailable)"
+        },
+        "hotspotMinSignals": {
+          "type": "integer",
+          "const": 10,
+          "description": "Déficit si demandSignals > 10 (AGENTS.md 5.4 y Rules.hotspotMinSignals)"
+        },
+        "surplusMinAvailable": {
+          "type": "integer",
+          "minimum": 4,
+          "description": "Mínimo de vehículos disponibles para considerar una zona como origen con superávit"
+        }
+      }
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/demandSlot"
+      }
+    }
+  },
+  "$defs": {
+    "demandGrain": {
+      "type": "string",
+      "enum": [
+        "ZONE_HOUR_TYPE",
+        "ZONE_HOUR"
+      ]
+    },
+    "balanceStatus": {
+      "type": "string",
+      "enum": [
+        "DEFICIT",
+        "BALANCED",
+        "SURPLUS"
+      ]
+    },
+    "demandSlot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "timeSlot",
+        "zoneId",
+        "vehicleType",
+        "availableAtEnd",
+        "demandSignals",
+        "reservationsCount",
+        "directRidesCount",
+        "hotspot",
+        "balanceStatus"
+      ],
+      "properties": {
+        "timeSlot": {
+          "$ref": "../../contracts/asyncapi/schemas/common.schema.json#/$defs/timeSlot"
+        },
+        "zoneId": {
+          "$ref": "../../contracts/asyncapi/schemas/common.schema.json#/$defs/zoneId"
+        },
+        "vehicleType": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "BIKE",
+            "SCOOTER",
+            null
+          ],
+          "description": "BIKE|SCOOTER en grano ZONE_HOUR_TYPE; null en el rollup ZONE_HOUR (alineado con ground_truth_zone_hours.csv)"
+        },
+        "availableAtEnd": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "demandSignals": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "reservationsCount + directRidesCount (sin doble conteo)"
+        },
+        "reservationsCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Eventos VehicleReserved en la ventana"
+        },
+        "directRidesCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Eventos RideStarted con reservationId = null en la ventana"
+        },
+        "hotspot": {
+          "type": "boolean",
+          "description": "true cuando availableAtEnd < 3 y demandSignals > 10"
+        },
+        "balanceStatus": {
+          "$ref": "#/$defs/balanceStatus"
+        },
+        "deficitAmount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "surplusAmount": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

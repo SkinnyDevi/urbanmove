@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "dm_fleet · Data Mart de Flota",
+  "description": "Distribución casi en tiempo real de los 9 estados oficiales de vehículo por zona y tipo.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "mart",
+    "snapshotAt",
+    "generatedAt",
+    "items"
+  ],
+  "properties": {
+    "mart": {
+      "const": "dm_fleet"
+    },
+    "snapshotAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "generatedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/fleetStateBreakdown"
+      }
+    }
+  },
+  "$defs": {
+    "fleetStateBreakdown": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "zoneId",
+        "vehicleType",
+        "availableCount",
+        "reservedCount",
+        "inUseCount",
+        "lowBatteryCount",
+        "withdrawnCount",
+        "chargingCount",
+        "repairingCount",
+        "readyForServiceCount",
+        "retiredCount",
+        "totalCount",
+        "activeFleetCount"
+      ],
+      "properties": {
+        "zoneId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[a-z0-9-]+$",
+          "description": "zoneId (common.schema.json#/$defs/zoneId) o null cuando ZoneRef.NONE aplica tras un evento huérfano sin zona"
+        },
+        "vehicleType": {
+          "$ref": "../../contracts/asyncapi/schemas/common.schema.json#/$defs/vehicleType"
+        },
+        "availableCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reservedCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "inUseCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lowBatteryCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "withdrawnCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "chargingCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "0 desde eventos del Data Lake (ADR-004); los vehículos en taller figuran en withdrawnCount"
+        },
+        "repairingCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "0 desde eventos del Data Lake (ADR-004); los vehículos en taller figuran en withdrawnCount"
+        },
+        "readyForServiceCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "0 desde eventos del Data Lake (ADR-004); los vehículos en taller figuran en withdrawnCount"
+        },
+        "retiredCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "totalCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "activeFleetCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "totalCount - retiredCount"
+        }
+      }
+    }
+  }
+}
