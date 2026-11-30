@@ -1,0 +1,79 @@
+openapi: 3.1.0
+info:
+  title: UrbanMove · analytics · dm_fleet
+  version: 1.0.0
+  description: Contrato del Data Mart de flota (`dm_fleet`) expuesto por `analytics`.
+
+paths:
+  /analytics/datamarts/fleet:
+    get:
+      tags: [datamarts]
+      operationId: getFleetDataMart
+      summary: Consulta dm_fleet (distribución casi en tiempo real de los 9 estados)
+      description: >
+        Roles: maintenance, admin. Los estados internos de taller (CHARGING, REPAIRING,
+        READY_FOR_SERVICE) figuran dentro de WITHDRAWN en la vista de eventos del Data Lake (ADR-004).
+      parameters:
+        - $ref: '../common.yaml#/components/parameters/CorrelationId'
+        - $ref: '../common.yaml#/components/parameters/ZoneIdQuery'
+        - $ref: '../common.yaml#/components/parameters/VehicleTypeQuery'
+      responses:
+        '200':
+          description: Distribución actual de flota por zona, tipo y estado.
+          headers:
+            X-Correlation-Id: { $ref: '../common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FleetDataMartResponse' }
+        '400': { $ref: '../common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: '../common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: '../common.yaml#/components/responses/Forbidden' }
+
+components:
+  schemas:
+    FleetDataMartResponse:
+      type: object
+      additionalProperties: false
+      required: [mart, snapshotAt, generatedAt, items]
+      properties:
+        mart: { const: dm_fleet }
+        snapshotAt: { type: string, format: date-time }
+        generatedAt: { type: string, format: date-time }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/FleetStateBreakdown' }
+
+    FleetStateBreakdown:
+      type: object
+      additionalProperties: false
+      required:
+        - zoneId
+        - vehicleType
+        - availableCount
+        - reservedCount
+        - inUseCount
+        - lowBatteryCount
+        - withdrawnCount
+        - chargingCount
+        - repairingCount
+        - readyForServiceCount
+        - retiredCount
+        - totalCount
+        - activeFleetCount
+      properties:
+        zoneId:
+          type: [string, 'null']
+          pattern: '^[a-z0-9-]+$'
+          description: zoneId (common.schema.json#/$defs/zoneId); null cuando aplica ZoneRef.NONE en un evento sin zona previo.
+        vehicleType: { $ref: '../common.yaml#/components/schemas/VehicleType' }
+        availableCount: { type: integer, minimum: 0 }
+        reservedCount: { type: integer, minimum: 0 }
+        inUseCount: { type: integer, minimum: 0 }
+        lowBatteryCount: { type: integer, minimum: 0 }
+        withdrawnCount: { type: integer, minimum: 0 }
+        chargingCount: { type: integer, minimum: 0 }
+        repairingCount: { type: integer, minimum: 0 }
+        readyForServiceCount: { type: integer, minimum: 0 }
+        retiredCount: { type: integer, minimum: 0 }
+        totalCount: { type: integer, minimum: 0 }
+        activeFleetCount: { type: integer, minimum: 0 }

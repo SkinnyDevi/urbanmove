@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "dm_maintenance · Data Mart de Mantenimiento",
+  "description": "Vehículos pendientes de recarga/reparación y tiempo medio fuera de servicio (MTTR) por zona y tipo.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "mart",
+    "periodType",
+    "period",
+    "generatedAt",
+    "items"
+  ],
+  "properties": {
+    "mart": {
+      "const": "dm_maintenance"
+    },
+    "periodType": {
+      "type": "string",
+      "enum": [
+        "DAY",
+        "WEEK",
+        "MONTH",
+        "ALL"
+      ]
+    },
+    "period": {
+      "type": "string",
+      "minLength": 3
+    },
+    "generatedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/maintenanceMetrics"
+      }
+    }
+  },
+  "$defs": {
+    "maintenanceMetrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "zoneId",
+        "vehicleType",
+        "lowBatteryAlertsCount",
+        "lowBatteryPendingCount",
+        "withdrawnPendingCount",
+        "withdrawalsByReason",
+        "completedOrdersCount",
+        "completedByWork",
+        "totalOutOfServiceSeconds",
+        "mttrSeconds",
+        "mttrHours"
+      ],
+      "properties": {
+        "zoneId": {
+          "$ref": "../../contracts/asyncapi/schemas/common.schema.json#/$defs/zoneId"
+        },
+        "vehicleType": {
+          "$ref": "../../contracts/asyncapi/schemas/common.schema.json#/$defs/vehicleType"
+        },
+        "lowBatteryAlertsCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lowBatteryPendingCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "withdrawnPendingCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "withdrawalsByReason": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "LOW_BATTERY",
+            "BREAKDOWN",
+            "EXCESS_USAGE",
+            "INSPECTION",
+            "VANDALISM"
+          ],
+          "properties": {
+            "LOW_BATTERY": { "type": "integer", "minimum": 0 },
+            "BREAKDOWN": { "type": "integer", "minimum": 0 },
+            "EXCESS_USAGE": { "type": "integer", "minimum": 0 },
+            "INSPECTION": { "type": "integer", "minimum": 0 },
+            "VANDALISM": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "completedOrdersCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "completedByWork": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "RECHARGE",
+            "REPAIR",
+            "INSPECTION"
+          ],
+          "properties": {
+            "RECHARGE": { "type": "integer", "minimum": 0 },
+            "REPAIR": { "type": "integer", "minimum": 0 },
+            "INSPECTION": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "totalOutOfServiceSeconds": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "mttrSeconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "mttrHours": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,272 @@
+openapi: 3.1.0
+info:
+  title: UrbanMove · history
+  version: 1.0.0
+  description: >
+    Bloque C. Proyección histórica independiente de los eventos de dominio de vehículos, reservas,
+    viajes, mantenimiento y recolocaciones (AGENTS.md 1.1.3).
+
+    Es una API estrictamente de solo lectura por REST: el historial se construye de forma asíncrona
+    consumiendo los 12 eventos suscritos en `history-queue` (idempotente por `eventId` en DynamoDB
+    `urbanmove-history`). Eventos publicados: ninguno.
+
+    Convención `ZoneRef.NONE`: en eventos sin zona operativa única (p. ej. `VehicleRetired`), el
+    campo `zoneId` se serializa como `null` JSON en las respuestas REST (ver `docs/datamarts/README.md`).
+servers:
+  - url: http://localhost:8088
+    description: Local (docker-compose)
+security:
+  - bearerJwt: []
+tags:
+  - name: events
+  - name: vehicles
+  - name: users
+  - name: health
+
+paths:
+  /health:
+    get:
+      tags: [health]
+      operationId: getHealth
+      security: []
+      responses:
+        '200': { $ref: './common.yaml#/components/responses/Health' }
+        '503': { $ref: './common.yaml#/components/responses/Unhealthy' }
+
+  /history/events:
+    get:
+      tags: [events]
+      operationId: listHistoryEvents
+      summary: Consulta global de eventos históricos con filtros
+      description: 'Roles: maintenance, admin. Orden cronológico inverso por defecto.'
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - name: userId
+          in: query
+          required: false
+          schema: { $ref: './common.yaml#/components/schemas/UserId' }
+        - name: vehicleId
+          in: query
+          required: false
+          schema: { $ref: './common.yaml#/components/schemas/VehicleId' }
+        - $ref: './common.yaml#/components/parameters/ZoneIdQuery'
+        - name: eventType
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/HistoryEventType' }
+        - name: correlationId
+          in: query
+          required: false
+          description: Filtra todos los eventos de un flujo completo por su correlationId.
+          schema:
+            type: string
+            format: uuid
+        - name: from
+          in: query
+          required: false
+          description: Límite inferior inclusivo del timestamp del evento (UTC ISO-8601).
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: false
+          description: Límite superior inclusivo del timestamp del evento (UTC ISO-8601).
+          schema:
+            type: string
+            format: date-time
+        - $ref: './common.yaml#/components/parameters/Limit'
+        - $ref: './common.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Página de eventos históricos que cumplen los filtros.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HistoryEventPage' }
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+
+  /history/vehicles/{vehicleId}:
+    get:
+      tags: [vehicles]
+      operationId: getVehicleHistory
+      summary: Línea temporal de eventos de un vehículo
+      description: 'Roles: maintenance, admin.'
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - $ref: './common.yaml#/components/parameters/VehicleIdPath'
+        - name: eventType
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/HistoryEventType' }
+        - name: from
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - $ref: './common.yaml#/components/parameters/Limit'
+        - $ref: './common.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Página de eventos históricos del vehículo.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/HistoryEventPage'
+                  - type: object
+                    required: [vehicleId]
+                    properties:
+                      vehicleId: { $ref: './common.yaml#/components/schemas/VehicleId' }
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './common.yaml#/components/responses/NotFound' }
+
+  /history/users/{userId}:
+    get:
+      tags: [users]
+      operationId: getUserHistory
+      summary: Historial de reservas y viajes de un usuario
+      description: >
+        Roles: user (solo su propio `userId`, es decir `sub == userId`; consultar otro usuario
+        devuelve 403), admin.
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - name: userId
+          in: path
+          required: true
+          schema: { $ref: './common.yaml#/components/schemas/UserId' }
+        - name: eventType
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/HistoryEventType' }
+        - name: from
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - $ref: './common.yaml#/components/parameters/Limit'
+        - $ref: './common.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Página de eventos históricos del usuario.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/HistoryEventPage'
+                  - type: object
+                    required: [userId]
+                    properties:
+                      userId: { $ref: './common.yaml#/components/schemas/UserId' }
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './common.yaml#/components/responses/NotFound' }
+
+components:
+  securitySchemes:
+    bearerJwt: { $ref: './common.yaml#/components/securitySchemes/bearerJwt' }
+
+  schemas:
+    HistoryEventType:
+      type: string
+      enum:
+        - VehiclePurchased
+        - VehicleReserved
+        - ReservationCancelled
+        - ReservationExpired
+        - RideStarted
+        - RideFinished
+        - VehicleBatteryLow
+        - VehicleWithdrawnForMaintenance
+        - VehicleReturnedToService
+        - RelocationOrderCreated
+        - RelocationOrderCompleted
+        - VehicleRetired
+      description: Los 12 eventos de dominio suscritos en history-queue.
+
+    HistoryEvent:
+      type: object
+      additionalProperties: false
+      required:
+        - eventId
+        - timestamp
+        - source
+        - eventType
+        - schemaVersion
+        - correlationId
+        - vehicleId
+        - userId
+        - zoneId
+        - recordedAt
+        - payload
+      properties:
+        eventId:
+          type: string
+          format: uuid
+        timestamp:
+          type: string
+          format: date-time
+          description: Momento en que ocurrió el evento (del envelope).
+        source:
+          type: string
+          pattern: '^urbanmove\.[a-z-]+$'
+        eventType: { $ref: '#/components/schemas/HistoryEventType' }
+        schemaVersion:
+          type: string
+          pattern: '^\d+\.\d+\.\d+$'
+        correlationId:
+          type: string
+          format: uuid
+        vehicleId:
+          type: [string, 'null']
+          pattern: '^veh-[a-z0-9-]+$'
+          description: vehicleId (common.schema.json#/$defs/vehicleId); null si el evento afecta a varios vehículos (p. ej. RelocationOrderCreated).
+        userId:
+          type: [string, 'null']
+          pattern: '^usr-[a-z0-9-]+$'
+          description: userId (common.schema.json#/$defs/userId); null si el evento no pertenece a un usuario final.
+        zoneId:
+          type: [string, 'null']
+          pattern: '^[a-z0-9-]+$'
+          description: zoneId (common.schema.json#/$defs/zoneId); null cuando aplica ZoneRef.NONE (p. ej. VehicleRetired).
+        recordedAt:
+          type: string
+          format: date-time
+          description: Instante UTC en que el servicio history proyectó el evento.
+        payload:
+          type: object
+          description: Payload original del evento conforme a su esquema AsyncAPI.
+
+    HistoryEventPage:
+      allOf:
+        - $ref: './common.yaml#/components/schemas/PageInfo'
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items: { $ref: '#/components/schemas/HistoryEvent' }

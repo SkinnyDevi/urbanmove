@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "dm_reservations · Data Mart de Reservas",
+  "description": "Tasa de reservas expiradas, canceladas y no utilizadas por zona y tipo de vehículo.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "mart",
+    "periodType",
+    "period",
+    "generatedAt",
+    "items"
+  ],
+  "properties": {
+    "mart": {
+      "const": "dm_reservations"
+    },
+    "periodType": {
+      "type": "string",
+      "enum": [
+        "DAY",
+        "WEEK",
+        "MONTH",
+        "ALL"
+      ]
+    },
+    "period": {
+      "type": "string",
+      "minLength": 3
+    },
+    "generatedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/reservationMetrics"
+      }
+    }
+  },
+  "$defs": {
+    "reservationMetrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "zoneId",
+        "vehicleType",
+        "createdCount",
+        "convertedCount",
+        "cancelledCount",
+        "expiredCount",
+        "unusedCount",
+        "expirationRate",
+        "cancellationRate",
+        "unusedRate",
+        "conversionRate"
+      ],
+      "properties": {
+        "zoneId": {
+          "$ref": "../../contracts/asyncapi/schemas/common.schema.json#/$defs/zoneId"
+        },
+        "vehicleType": {
+          "$ref": "../../contracts/asyncapi/schemas/common.schema.json#/$defs/vehicleType"
+        },
+        "createdCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "convertedCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cancelledCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "expiredCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unusedCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "cancelledCount + expiredCount"
+        },
+        "expirationRate": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "cancellationRate": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "unusedRate": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "conversionRate": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "avgReservationLeadSeconds": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

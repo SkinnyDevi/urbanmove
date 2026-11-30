@@ -1,0 +1,167 @@
+openapi: 3.1.0
+info:
+  title: UrbanMove · analytics
+  version: 1.0.0
+  description: >
+    Bloque C. API analítica de solo lectura sobre los 7 Data Marts definidos en
+    `docs/datamarts/README.md` (`dm_users`, `dm_reservations`, `dm_rides`, `dm_fleet`,
+    `dm_maintenance`, `dm_operations`, `dm_demand`).
+
+    Lee las proyecciones materializadas por `datamarts-builder` en DynamoDB (`urbanmove-analytics`)
+    a partir de la capa `curated/` de S3. Alimenta al `operational-dashboard` sin bloquear ningún
+    flujo operacional (AGENTS.md 1.1.4 y 7.2). Eventos publicados/consumidos: ninguno.
+
+    Cada Data Mart está modularizado en su propio fichero bajo `docs/contracts/openapi/analytics/`.
+servers:
+  - url: http://localhost:8089
+    description: Local (docker-compose)
+security:
+  - bearerJwt: []
+tags:
+  - name: summary
+  - name: datamarts
+  - name: health
+
+paths:
+  /health:
+    get:
+      tags: [health]
+      operationId: getHealth
+      security: []
+      responses:
+        '200': { $ref: './common.yaml#/components/responses/Health' }
+        '503': { $ref: './common.yaml#/components/responses/Unhealthy' }
+
+  /analytics/summary:
+    get:
+      tags: [summary]
+      operationId: getAnalyticsSummary
+      summary: Resumen consolidado de KPIs para el dashboard operativo
+      description: 'Roles: maintenance, admin. Agrega indicadores clave de los 7 Data Marts para el periodo indicado.'
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - $ref: './analytics/shared.yaml#/components/parameters/PeriodTypeQuery'
+        - $ref: './analytics/shared.yaml#/components/parameters/PeriodQuery'
+      responses:
+        '200':
+          description: Resumen ejecutivo de métricas operacionales y de negocio.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AnalyticsSummary' }
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+
+  /analytics/datamarts/users:
+    $ref: './analytics/dm_users.yaml#/paths/~1analytics~1datamarts~1users'
+
+  /analytics/datamarts/reservations:
+    $ref: './analytics/dm_reservations.yaml#/paths/~1analytics~1datamarts~1reservations'
+
+  /analytics/datamarts/rides:
+    $ref: './analytics/dm_rides.yaml#/paths/~1analytics~1datamarts~1rides'
+
+  /analytics/datamarts/fleet:
+    $ref: './analytics/dm_fleet.yaml#/paths/~1analytics~1datamarts~1fleet'
+
+  /analytics/datamarts/maintenance:
+    $ref: './analytics/dm_maintenance.yaml#/paths/~1analytics~1datamarts~1maintenance'
+
+  /analytics/datamarts/operations:
+    $ref: './analytics/dm_operations.yaml#/paths/~1analytics~1datamarts~1operations'
+
+  /analytics/datamarts/demand:
+    $ref: './analytics/dm_demand.yaml#/paths/~1analytics~1datamarts~1demand'
+
+components:
+  securitySchemes:
+    bearerJwt: { $ref: './common.yaml#/components/securitySchemes/bearerJwt' }
+
+  schemas:
+    AnalyticsSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - periodType
+        - period
+        - generatedAt
+        - fleet
+        - users
+        - reservations
+        - rides
+        - maintenance
+        - operations
+        - demand
+      properties:
+        periodType: { $ref: './analytics/shared.yaml#/components/schemas/PeriodType' }
+        period:
+          type: string
+          minLength: 3
+        generatedAt:
+          type: string
+          format: date-time
+        fleet:
+          type: object
+          additionalProperties: false
+          required: [totalVehicles, available, reserved, inUse, lowBattery, withdrawn, retired]
+          properties:
+            totalVehicles: { type: integer, minimum: 0 }
+            available: { type: integer, minimum: 0 }
+            reserved: { type: integer, minimum: 0 }
+            inUse: { type: integer, minimum: 0 }
+            lowBattery: { type: integer, minimum: 0 }
+            withdrawn: { type: integer, minimum: 0 }
+            retired: { type: integer, minimum: 0 }
+        users:
+          type: object
+          additionalProperties: false
+          required: [registeredUsersCount, activeUsersCount]
+          properties:
+            registeredUsersCount: { type: integer, minimum: 0 }
+            activeUsersCount: { type: integer, minimum: 0 }
+        reservations:
+          type: object
+          additionalProperties: false
+          required: [createdCount, expiredCount, cancelledCount, expirationRate, unusedRate]
+          properties:
+            createdCount: { type: integer, minimum: 0 }
+            expiredCount: { type: integer, minimum: 0 }
+            cancelledCount: { type: integer, minimum: 0 }
+            expirationRate: { type: number, minimum: 0, maximum: 1 }
+            unusedRate: { type: number, minimum: 0, maximum: 1 }
+        rides:
+          type: object
+          additionalProperties: false
+          required: [totalRidesCount, avgDurationMinutes, avgCostEur, totalRevenueEur]
+          properties:
+            totalRidesCount: { type: integer, minimum: 0 }
+            avgDurationMinutes: { type: number, minimum: 0 }
+            avgCostEur: { type: number, minimum: 0 }
+            totalRevenueEur: { type: number, minimum: 0 }
+        maintenance:
+          type: object
+          additionalProperties: false
+          required: [lowBatteryPendingCount, withdrawnPendingCount, completedOrdersCount, mttrHours]
+          properties:
+            lowBatteryPendingCount: { type: integer, minimum: 0 }
+            withdrawnPendingCount: { type: integer, minimum: 0 }
+            completedOrdersCount: { type: integer, minimum: 0 }
+            mttrHours: { type: number, minimum: 0 }
+        operations:
+          type: object
+          additionalProperties: false
+          required: [ordersCreatedCount, ordersCompletedCount, ordersPendingCount, avgDelaySeconds]
+          properties:
+            ordersCreatedCount: { type: integer, minimum: 0 }
+            ordersCompletedCount: { type: integer, minimum: 0 }
+            ordersPendingCount: { type: integer, minimum: 0 }
+            avgDelaySeconds: { type: number, minimum: 0 }
+        demand:
+          type: object
+          additionalProperties: false
+          required: [activeHotspotsCount, totalDemandSignals]
+          properties:
+            activeHotspotsCount: { type: integer, minimum: 0 }
+            totalDemandSignals: { type: integer, minimum: 0 }

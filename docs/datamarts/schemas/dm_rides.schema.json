@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "dm_rides · Data Mart de Viajes",
+  "description": "Matriz origen-destino, duración media y coste medio de los viajes por franja horaria y tipo de vehículo.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "mart",
+    "periodType",
+    "period",
+    "generatedAt",
+    "items"
+  ],
+  "properties": {
+    "mart": {
+      "const": "dm_rides"
+    },
+    "periodType": {
+      "type": "string",
+      "enum": [
+        "DAY",
+        "WEEK",
+        "MONTH",
+        "ALL"
+      ]
+    },
+    "period": {
+      "type": "string",
+      "minLength": 3
+    },
+    "generatedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/rideMetrics"
+      }
+    }
+  },
+  "$defs": {
+    "rideMetrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "originZoneId",
+        "destinationZoneId",
+        "vehicleType",
+        "timeSlotLabel",
+        "ridesCount",
+        "totalDurationSeconds",
+        "avgDurationSeconds",
+        "avgDurationMinutes",
+        "totalRevenueEur",
+        "avgCostEur"
+      ],
+      "properties": {
+        "originZoneId": {
+          "$ref": "../../contracts/asyncapi/schemas/common.schema.json#/$defs/zoneId"
+        },
+        "destinationZoneId": {
+          "$ref": "../../contracts/asyncapi/schemas/common.schema.json#/$defs/zoneId"
+        },
+        "vehicleType": {
+          "$ref": "../../contracts/asyncapi/schemas/common.schema.json#/$defs/vehicleType"
+        },
+        "timeSlotLabel": {
+          "type": "string",
+          "pattern": "^\\d{2}-\\d{2}$|^\\d{2}:00-\\d{2}:00$",
+          "description": "Franja horaria UTC (p. ej. 06-10 o 07:00-08:00)"
+        },
+        "ridesCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "totalDurationSeconds": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "avgDurationSeconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "avgDurationMinutes": {
+          "type": "number",
+          "minimum": 0
+        },
+        "totalDistanceKm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "avgDistanceKm": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "totalRevenueEur": {
+          "type": "number",
+          "minimum": 0
+        },
+        "avgCostEur": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

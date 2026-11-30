@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "dm_users · Data Mart de Usuarios",
+  "description": "Actividad de usuarios por periodo y ranking de viajes/cancelaciones sin datos personales (PII).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "mart",
+    "periodType",
+    "period",
+    "generatedAt",
+    "summary",
+    "items"
+  ],
+  "properties": {
+    "mart": {
+      "const": "dm_users"
+    },
+    "periodType": {
+      "$ref": "#/$defs/periodType"
+    },
+    "period": {
+      "type": "string",
+      "minLength": 3,
+      "description": "Identificador de periodo: YYYY-MM-DD, YYYY-Www, YYYY-MM o ALL"
+    },
+    "generatedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "registeredUsersCount",
+        "activeUsersCount",
+        "totalRidesCount",
+        "totalCancellationsCount",
+        "totalExpirationsCount"
+      ],
+      "properties": {
+        "registeredUsersCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "activeUsersCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "totalRidesCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "totalCancellationsCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "totalExpirationsCount": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/userMetrics"
+      }
+    }
+  },
+  "$defs": {
+    "periodType": {
+      "type": "string",
+      "enum": [
+        "DAY",
+        "WEEK",
+        "MONTH",
+        "ALL"
+      ]
+    },
+    "userMetrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "userId",
+        "role",
+        "reservationsCount",
+        "cancellationsCount",
+        "expirationsCount",
+        "ridesCount",
+        "totalDurationSeconds",
+        "totalDistanceKm",
+        "totalSpendEur",
+        "isActive"
+      ],
+      "properties": {
+        "userId": {
+          "$ref": "../../contracts/asyncapi/schemas/common.schema.json#/$defs/userId"
+        },
+        "role": {
+          "$ref": "../../contracts/asyncapi/schemas/common.schema.json#/$defs/role"
+        },
+        "reservationsCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cancellationsCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "expirationsCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ridesCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "totalDurationSeconds": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "totalDistanceKm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "totalSpendEur": {
+          "type": "number",
+          "minimum": 0
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "lastActivityAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        }
+      }
+    }
+  }
+}

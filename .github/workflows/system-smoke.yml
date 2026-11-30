@@ -1,0 +1,82 @@
+name: System Smoke Test
+
+on:
+  push:
+    branches: [main, develop]
+    paths:
+      - 'docker-compose.yml'
+      - 'services/**'
+      - 'lambdas/**'
+      - 'apps/maintenance-app/**'
+      - 'infra/local/**'
+      - 'docs/contracts/**'
+      - '.github/workflows/system-smoke.yml'
+  schedule:
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    name: Full-stack Docker Compose + LocalStack smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate ephemeral .env for LocalStack smoke test
+        run: |
+          JWT_SECRET="$(openssl rand -base64 48 | tr -d '\n')"
+          echo "::add-mask::$JWT_SECRET"
+          printf 'JWT_SECRET=%s\n' "$JWT_SECRET" > .env
+
+      - name: Boot Docker Compose stack
+        run: docker compose up -d --build --wait --wait-timeout 300
+
+      - name: Verify service and app health endpoints
+        run: |
+          for url in \
+            http://localhost:8081/health \
+            http://localhost:8082/health \
+            http://localhost:8083/health \
+            http://localhost:8084/health \
+            http://localhost:8085/health \
+            http://localhost:8086/health \
+            http://localhost:8087/health \
+            http://localhost:8090/health; do
+            echo "Checking $url"
+            curl -sf --max-time 5 "$url"
+            echo
+          done
+
+      - name: Verify nginx proxy, JWT auth, and zones seed end-to-end
+        run: |
+          TOKEN="$(python3 tools/dev-token/make_token.py maintenance usr-ci-smoke)"
+          echo "::add-mask::$TOKEN"
+          curl -sf --max-time 5 -H "Authorization: Bearer $TOKEN" http://localhost:8090/api/zones/zones > /dev/null
+          echo "Verified authenticated proxy call to /api/zones/zones"
+
+      - name: Verify LocalStack S3 Data Lake and Lambdas
+        run: |
+          docker compose exec -T localstack awslocal s3api head-bucket --bucket urbanmove-datalake
+          docker compose exec -T localstack awslocal lambda get-function --function-name maintenance-detection > /dev/null
+          docker compose exec -T localstack awslocal lambda get-function --function-name analytics-ingestion > /dev/null
+          echo "Verified LocalStack bucket and Lambdas"
+
+      - name: Dump compose state and logs on failure
+        if: failure()
+        run: |
+          docker compose ps
+          docker compose logs --tail=80
+
+      - name: Tear down stack and remove ephemeral .env
+        if: always()
+        run: |
+          docker compose down -v --remove-orphans || true
+          rm -f .env

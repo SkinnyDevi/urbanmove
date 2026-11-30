@@ -1,0 +1,83 @@
+name: Tools
+
+on:
+  push:
+    branches: [main, develop]
+    paths:
+      - 'tools/**'
+      - 'docs/contracts/**'
+      - '.github/workflows/tools.yml'
+  pull_request:
+    branches: [main, develop]
+    paths:
+      - 'tools/**'
+      - 'docs/contracts/**'
+      - '.github/workflows/tools.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  java-tools:
+    name: Test Java tools
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: tools/**/pom.xml
+
+      - name: Run Maven tools tests
+        working-directory: tools
+        run: mvn -B test
+
+      - name: Upload test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tools-surefire
+          path: tools/*/target/surefire-reports
+          if-no-files-found: ignore
+          retention-days: 7
+
+  map-viewer:
+    name: Test map-viewer
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run map-viewer unit tests
+        run: node --test tools/map-viewer/test/viewer-core.test.js
+
+  tools-gate:
+    name: Tools CI Gate
+    needs: [java-tools, map-viewer]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify tool jobs
+        env:
+          JAVA_RESULT: ${{ needs.java-tools.result }}
+          VIEWER_RESULT: ${{ needs.map-viewer.result }}
+        run: |
+          if [ "$JAVA_RESULT" != "success" ] || [ "$VIEWER_RESULT" != "success" ]; then
+            echo "Tools checks failed (java-tools=$JAVA_RESULT, map-viewer=$VIEWER_RESULT)"
+            exit 1
+          fi
+          echo "Tools CI Gate passed"

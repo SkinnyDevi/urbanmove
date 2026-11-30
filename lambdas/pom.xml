@@ -21,6 +21,7 @@
 
   <modules>
     <module>maintenance-detection</module>
+    <module>analytics-ingestion</module>
   </modules>
 
   <properties>
@@ -34,8 +35,10 @@
     <version.nimbus-jose-jwt>10.9.1</version.nimbus-jose-jwt>
     <version.slf4j>2.0.20</version.slf4j>
     <version.logback>1.5.38</version.logback>
+    <version.aws-sdk>2.57.6</version.aws-sdk>
 
     <version.junit>6.0.3</version.junit>
+    <version.testcontainers>2.0.5</version.testcontainers>
     <version.swagger-parser>2.1.22</version.swagger-parser>
     <version.networknt>2.0.8</version.networknt>
   </properties>
@@ -50,9 +53,23 @@
         <scope>import</scope>
       </dependency>
       <dependency>
+        <groupId>software.amazon.awssdk</groupId>
+        <artifactId>bom</artifactId>
+        <version>${version.aws-sdk}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <dependency>
         <groupId>org.junit</groupId>
         <artifactId>junit-bom</artifactId>
         <version>${version.junit}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <dependency>
+        <groupId>org.testcontainers</groupId>
+        <artifactId>testcontainers-bom</artifactId>
+        <version>${version.testcontainers}</version>
         <type>pom</type>
         <scope>import</scope>
       </dependency>
@@ -132,6 +149,9 @@
                 </excludes>
               </filter>
             </filters>
+            <transformers>
+              <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
+            </transformers>
           </configuration>
           <executions>
             <execution>
