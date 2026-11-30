@@ -9,7 +9,9 @@ import com.urbanmove.maintenance.domain.Identifiers.MaintenanceOrderId;
 import com.urbanmove.maintenance.domain.Identifiers.TechnicianId;
 import com.urbanmove.maintenance.domain.MaintenanceAction;
 import com.urbanmove.maintenance.infrastructure.aws.AwsClients;
-import com.urbanmove.maintenance.infrastructure.dynamo.DynamoMaintenanceRepository;
+import com.urbanmove.maintenance.infrastructure.dynamo.DynamoIdempotencyStore;
+import com.urbanmove.maintenance.infrastructure.dynamo.DynamoOrderReader;
+import com.urbanmove.maintenance.infrastructure.dynamo.DynamoOrderWriter;
 import com.urbanmove.maintenance.infrastructure.events.EventEnvelopes;
 import com.urbanmove.maintenance.infrastructure.events.SnsOutboxPublisher;
 import java.net.http.HttpResponse;
@@ -319,12 +321,11 @@ class MaintenanceApiIntegrationTest extends MaintenanceApiTestSupport {
         String id = openOrder(newVehicle());
         SdkHttpClient http = AwsClients.httpClient();
         try (DynamoDbClient dynamo = AwsClients.dynamoDb(CONFIG, http); SnsClient sns = AwsClients.sns(CONFIG, http)) {
-            DynamoMaintenanceRepository repository =
-                    new DynamoMaintenanceRepository(dynamo, TABLE, new EventEnvelopes(JSON), Clock.systemUTC());
             String missingTopic = TOPIC_ARN.replace("urbanmove-domain-events", "topic-that-does-not-exist");
             SnsOutboxPublisher brokenBus = new SnsOutboxPublisher(dynamo, sns, TABLE, missingTopic);
-            PerformOrderActionUseCase withBrokenBus = new PerformOrderActionUseCase(repository, repository,
-                    repository, brokenBus, UUID::randomUUID, Clock.systemUTC());
+            PerformOrderActionUseCase withBrokenBus = new PerformOrderActionUseCase(new DynamoOrderReader(dynamo, TABLE),
+                    new DynamoOrderWriter(dynamo, TABLE, new EventEnvelopes(JSON), Clock.systemUTC()),
+                    new DynamoIdempotencyStore(dynamo, TABLE), brokenBus, UUID::randomUUID, Clock.systemUTC());
 
             var result = withBrokenBus.execute(new OrderActionCommand(UUID.randomUUID().toString(),
                     UUID.randomUUID().toString(), new MaintenanceOrderId(id),

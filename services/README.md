@@ -53,7 +53,7 @@ Los tres tipos de test:
 | Puertos de la aplicación (lectura, escritura, idempotencia, publicación) | `application/port/` |
 | Casos de uso: abrir orden y acciones del técnico, con `Idempotency-Key` | `application/OpenMaintenanceOrderUseCase.java`, `PerformOrderActionUseCase.java` |
 | Tabla única y su diseño (`pk`, índice `gsi1`, TTL) | `infrastructure/dynamo/MaintenanceTable.java` |
-| Transacciones con condiciones (una orden activa por vehículo, versión, idempotencia) | `infrastructure/dynamo/DynamoMaintenanceRepository.java` |
+| Transacciones con condiciones (una orden activa por vehículo, versión, idempotencia) | `infrastructure/dynamo/DynamoOrderWriter.java` (lecturas en `DynamoOrderReader.java`) |
 | Envelope de los eventos (`AGENTS.md` 3.2) | `infrastructure/events/EventEnvelopes.java` |
 | Publicación en SNS y reintento de los pendientes (outbox) | `infrastructure/events/SnsOutboxPublisher.java` |
 | Timeouts y reintentos de los clientes de AWS | `infrastructure/aws/AwsClients.java` |
@@ -68,7 +68,7 @@ Los tests de integración arrancan **LocalStack 4.14.0** (DynamoDB, SNS y SQS) c
 |---|---|
 | Traducción del JSON del bus a los hechos que le importan (capa anticorrupción) | `infrastructure/events/EventTranslator.java` |
 | Bucle de lectura de la cola con long polling, ACK y reintentos | `infrastructure/events/SqsEventConsumer.java` |
-| Consumidor idempotente: marca `PROCESSED#eventId` en la misma transacción que el cambio | `application/ApplyVehicleEventUseCase.java` + `infrastructure/dynamo/DynamoVehicleRepository.java` |
+| Consumidor idempotente: marca `PROCESSED#eventId` en la misma transacción que el cambio | `application/ApplyVehicleEventUseCase.java` + `infrastructure/dynamo/DynamoVehicleWriter.java` |
 | Índice para "vehículos AVAILABLE en esta zona y de este tipo" | `infrastructure/dynamo/AvailabilityTable.java` |
 | Flota inicial (los 100 vehículos del generador) | `infrastructure/seed/JsonFleetSeedSource.java` + `resources/seed/vehicles.json` |
 

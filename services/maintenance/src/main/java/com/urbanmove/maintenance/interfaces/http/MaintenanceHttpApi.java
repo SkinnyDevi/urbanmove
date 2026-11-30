@@ -38,7 +38,8 @@ public final class MaintenanceHttpApi {
     private MaintenanceHttpApi() {
     }
 
-    public static Javalin create(ObjectMapper json, JwtVerifier jwt, HealthCheckHandler health, OrderHandlers orders) {
+    public static Javalin create(ObjectMapper json, JwtVerifier jwt, HealthCheckHandler health,
+                                 OrderQueryHandlers queries, OrderActionHandlers actions) {
         return Javalin.create(config -> {
             config.jsonMapper(new JavalinJackson(json, false));
             config.http.prefer405over404 = true;
@@ -49,15 +50,15 @@ public final class MaintenanceHttpApi {
             config.routes.after(ctx -> MDC.remove(JsonLogEncoder.CORRELATION_ID));
 
             config.routes.get("/health", health);
-            config.routes.post("/maintenance-orders", orders::openOrder, MAINTENANCE, ADMIN);
-            config.routes.get("/maintenance-orders", orders::listOrders, MAINTENANCE, ADMIN);
-            config.routes.get("/maintenance-orders/{orderId}", orders::getOrder, MAINTENANCE, ADMIN);
-            config.routes.post("/maintenance-orders/{orderId}/withdraw", orders::withdraw, MAINTENANCE);
-            config.routes.post("/maintenance-orders/{orderId}/start-charging", orders::startCharging, MAINTENANCE);
-            config.routes.post("/maintenance-orders/{orderId}/start-repair", orders::startRepair, MAINTENANCE);
-            config.routes.post("/maintenance-orders/{orderId}/mark-ready", orders::markReady, MAINTENANCE);
-            config.routes.post("/maintenance-orders/{orderId}/return-to-service", orders::returnToService, MAINTENANCE);
-            config.routes.post("/maintenance-orders/{orderId}/cancel", orders::cancel, MAINTENANCE, ADMIN);
+            config.routes.post("/maintenance-orders", actions::openOrder, MAINTENANCE, ADMIN);
+            config.routes.get("/maintenance-orders", queries::listOrders, MAINTENANCE, ADMIN);
+            config.routes.get("/maintenance-orders/{orderId}", queries::getOrder, MAINTENANCE, ADMIN);
+            config.routes.post("/maintenance-orders/{orderId}/withdraw", actions::withdraw, MAINTENANCE);
+            config.routes.post("/maintenance-orders/{orderId}/start-charging", actions::startCharging, MAINTENANCE);
+            config.routes.post("/maintenance-orders/{orderId}/start-repair", actions::startRepair, MAINTENANCE);
+            config.routes.post("/maintenance-orders/{orderId}/mark-ready", actions::markReady, MAINTENANCE);
+            config.routes.post("/maintenance-orders/{orderId}/return-to-service", actions::returnToService, MAINTENANCE);
+            config.routes.post("/maintenance-orders/{orderId}/cancel", actions::cancel, MAINTENANCE, ADMIN);
 
             config.routes.exception(ApiProblem.class, (e, ctx) ->
                     problem(ctx, e.status(), e.type(), e.getMessage(), e.extensions()));

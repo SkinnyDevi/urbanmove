@@ -10,7 +10,9 @@ import com.urbanmove.availability.infrastructure.ServiceConfig;
 import com.urbanmove.availability.infrastructure.aws.AwsClients;
 import com.urbanmove.availability.infrastructure.aws.StartupWait;
 import com.urbanmove.availability.infrastructure.dynamo.AvailabilityTable;
-import com.urbanmove.availability.infrastructure.dynamo.DynamoVehicleRepository;
+import com.urbanmove.availability.infrastructure.dynamo.DynamoProcessedEvents;
+import com.urbanmove.availability.infrastructure.dynamo.DynamoVehicleReader;
+import com.urbanmove.availability.infrastructure.dynamo.DynamoVehicleWriter;
 import com.urbanmove.availability.infrastructure.events.EventTranslator;
 import com.urbanmove.availability.infrastructure.events.SqsEventConsumer;
 import com.urbanmove.availability.infrastructure.health.DynamoDbHealthCheck;
@@ -71,11 +73,13 @@ public final class AvailabilityApplication implements AutoCloseable {
         if (config.createTable()) {
             AvailabilityTable.createIfMissing(dynamo, config.tableName());
         }
-        DynamoVehicleRepository repository = new DynamoVehicleRepository(dynamo, config.tableName(), clock);
+        DynamoVehicleReader reader = new DynamoVehicleReader(dynamo, config.tableName());
+        DynamoVehicleWriter writer = new DynamoVehicleWriter(dynamo, config.tableName(), clock);
 
         config.fleetSeed().ifPresent(seed ->
-                new SeedFleetUseCase(new JsonFleetSeedSource(seed, json), repository, clock).execute());
-        ApplyVehicleEventUseCase apply = new ApplyVehicleEventUseCase(repository, repository, repository);
+                new SeedFleetUseCase(new JsonFleetSeedSource(seed, json), writer, clock).execute());
+        ApplyVehicleEventUseCase apply = new ApplyVehicleEventUseCase(reader, writer,
+                new DynamoProcessedEvents(dynamo, config.tableName()));
 
         Javalin http = AvailabilityHttpApi.create(
                 json,
@@ -83,8 +87,8 @@ public final class AvailabilityApplication implements AutoCloseable {
                 new HealthCheckHandler(config.serviceName(), List.of(
                         new DynamoDbHealthCheck(dynamo, config.tableName()),
                         new SqsHealthCheck(sqs, config.eventsQueueUrl()))),
-                new VehicleHandlers(new ListVehiclesUseCase(repository), new GetVehicleUseCase(repository),
-                        new ZoneSummaryUseCase(repository), clock));
+                new VehicleHandlers(new ListVehiclesUseCase(reader), new GetVehicleUseCase(reader),
+                        new ZoneSummaryUseCase(reader), clock));
         http.start(config.port());
 
         SqsEventConsumer consumer = new SqsEventConsumer(sqs, config.eventsQueueUrl(), config.pollWaitSeconds(),

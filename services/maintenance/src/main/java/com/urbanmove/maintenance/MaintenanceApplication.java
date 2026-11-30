@@ -9,7 +9,9 @@ import com.urbanmove.maintenance.domain.Identifiers.MaintenanceOrderId;
 import com.urbanmove.maintenance.infrastructure.ServiceConfig;
 import com.urbanmove.maintenance.infrastructure.aws.AwsClients;
 import com.urbanmove.maintenance.infrastructure.aws.StartupWait;
-import com.urbanmove.maintenance.infrastructure.dynamo.DynamoMaintenanceRepository;
+import com.urbanmove.maintenance.infrastructure.dynamo.DynamoIdempotencyStore;
+import com.urbanmove.maintenance.infrastructure.dynamo.DynamoOrderReader;
+import com.urbanmove.maintenance.infrastructure.dynamo.DynamoOrderWriter;
 import com.urbanmove.maintenance.infrastructure.dynamo.MaintenanceTable;
 import com.urbanmove.maintenance.infrastructure.events.EventEnvelopes;
 import com.urbanmove.maintenance.infrastructure.events.SnsOutboxPublisher;
@@ -18,7 +20,8 @@ import com.urbanmove.maintenance.infrastructure.health.SnsHealthCheck;
 import com.urbanmove.maintenance.interfaces.http.HealthCheckHandler;
 import com.urbanmove.maintenance.interfaces.http.JwtVerifier;
 import com.urbanmove.maintenance.interfaces.http.MaintenanceHttpApi;
-import com.urbanmove.maintenance.interfaces.http.OrderHandlers;
+import com.urbanmove.maintenance.interfaces.http.OrderActionHandlers;
+import com.urbanmove.maintenance.interfaces.http.OrderQueryHandlers;
 import io.javalin.Javalin;
 import java.time.Clock;
 import java.util.List;
@@ -69,16 +72,17 @@ public final class MaintenanceApplication implements AutoCloseable {
         if (config.createTable()) {
             MaintenanceTable.createIfMissing(dynamo, config.tableName());
         }
-        DynamoMaintenanceRepository repository =
-                new DynamoMaintenanceRepository(dynamo, config.tableName(), new EventEnvelopes(json), clock);
+        DynamoOrderReader reader = new DynamoOrderReader(dynamo, config.tableName());
+        DynamoOrderWriter writer = new DynamoOrderWriter(dynamo, config.tableName(), new EventEnvelopes(json), clock);
+        DynamoIdempotencyStore idempotency = new DynamoIdempotencyStore(dynamo, config.tableName());
         SnsOutboxPublisher publisher = new SnsOutboxPublisher(dynamo, sns, config.tableName(), config.eventsTopicArn());
 
-        OpenMaintenanceOrderUseCase open = new OpenMaintenanceOrderUseCase(repository, repository, repository,
+        OpenMaintenanceOrderUseCase open = new OpenMaintenanceOrderUseCase(reader, writer, idempotency,
                 () -> new MaintenanceOrderId("mnt-" + UUID.randomUUID()), clock);
-        PerformOrderActionUseCase act = new PerformOrderActionUseCase(repository, repository, repository,
+        PerformOrderActionUseCase act = new PerformOrderActionUseCase(reader, writer, idempotency,
                 publisher, UUID::randomUUID, clock);
-        GetMaintenanceOrderUseCase get = new GetMaintenanceOrderUseCase(repository);
-        ListMaintenanceOrdersUseCase list = new ListMaintenanceOrdersUseCase(repository);
+        GetMaintenanceOrderUseCase get = new GetMaintenanceOrderUseCase(reader);
+        ListMaintenanceOrdersUseCase list = new ListMaintenanceOrdersUseCase(reader);
 
         Javalin http = MaintenanceHttpApi.create(
                 json,
@@ -86,7 +90,8 @@ public final class MaintenanceApplication implements AutoCloseable {
                 new HealthCheckHandler(config.serviceName(), List.of(
                         new DynamoDbHealthCheck(dynamo, config.tableName()),
                         new SnsHealthCheck(sns, config.eventsTopicArn()))),
-                new OrderHandlers(open, act, get, list, json));
+                new OrderQueryHandlers(get, list),
+                new OrderActionHandlers(open, act, json));
         http.start(config.port());
 
         ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(

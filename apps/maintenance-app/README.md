@@ -67,4 +67,9 @@ La imagen Docker también ejecuta los tests al construirse: si uno falla, la ima
 
 ## En AWS
 
-La imagen es la misma. Solo cambian los destinos del `proxy_pass` de `nginx.conf`, que pasan a ser los nombres de los servicios de ECS (Service Connect) o del balanceador. Lo configura el bloque D.
+La imagen es la misma. nginx resuelve el nombre de cada servicio (`maintenance`, `relocation`…) en cada petición, no solo al arrancar: si un servicio se reinicia y cambia de IP, la app sigue funcionando. En ECS solo hay que:
+
+- conseguir que esos nombres se resuelvan, por ejemplo con Service Connect o Cloud Map;
+- pasar `DNS_RESOLVER` con el DNS de la VPC (`169.254.169.253`). En Docker vale `127.0.0.11`.
+
+Lo configura el bloque D.

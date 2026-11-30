@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.JsonNodeType;
+import com.urbanmove.maintenance.domain.Identifiers.MaintenanceOrderId;
 import com.urbanmove.maintenance.interfaces.http.ApiProblem.FieldError;
 import io.javalin.http.Context;
 import java.util.ArrayList;
@@ -20,6 +21,14 @@ final class RequestParser {
 
     RequestParser(ObjectMapper json) {
         this.json = json.copy().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+    }
+
+    static MaintenanceOrderId orderId(Context ctx) {
+        try {
+            return new MaintenanceOrderId(ctx.pathParam("orderId"));
+        } catch (IllegalArgumentException e) {
+            throw ApiProblem.validation("orderId", e.getMessage());
+        }
     }
 
     static String idempotencyKey(Context ctx) {
