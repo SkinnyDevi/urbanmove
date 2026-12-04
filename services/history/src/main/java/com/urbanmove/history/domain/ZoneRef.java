@@ -10,7 +10,10 @@ public sealed interface ZoneRef permits ZoneId, ZoneRef.None {
     String asNullableValue();
 
     static ZoneRef ofNullable(String value) {
-        throw new UnsupportedOperationException("Not implemented yet");
+        if (value == null || value.isBlank()) 
+            return NONE;
+        
+        return new ZoneId(value);
     }
 
     enum None implements ZoneRef {
@@ -18,12 +21,12 @@ public sealed interface ZoneRef permits ZoneId, ZoneRef.None {
 
         @Override
         public boolean isPresent() {
-            throw new UnsupportedOperationException("Not implemented yet");
+            return false;
         }
 
         @Override
         public String asNullableValue() {
-            throw new UnsupportedOperationException("Not implemented yet");
+            return null;
         }
     }
 }

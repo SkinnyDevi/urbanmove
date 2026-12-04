@@ -18,6 +18,13 @@ public enum HistoryEventType {
     VehicleRetired;
 
     public static Optional<HistoryEventType> fromName(String name) {
-        throw new UnsupportedOperationException("Not implemented yet");
+        if (name == null || name.isBlank()) 
+            return Optional.empty();
+        
+        for (HistoryEventType type : values()) 
+            if (type.name().equals(name)) 
+                return Optional.of(type);
+            
+        return Optional.empty();
     }
 }
