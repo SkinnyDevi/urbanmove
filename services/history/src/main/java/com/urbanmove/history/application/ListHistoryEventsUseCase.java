@@ -15,6 +15,7 @@ public final class ListHistoryEventsUseCase {
     }
 
     public HistoryPage execute(HistoryQuery query) {
-        throw new UnsupportedOperationException("Not implemented yet");
+        Objects.requireNonNull(query, "query");
+        return reader.search(query);
     }
 }

@@ -16,6 +16,11 @@ public final class GetVehicleHistoryUseCase {
     }
 
     public HistoryPage execute(VehicleId vehicleId, HistoryQuery query) {
-        throw new UnsupportedOperationException("Not implemented yet");
+        Objects.requireNonNull(vehicleId, "vehicleId");
+        Objects.requireNonNull(query, "query");
+        if (!reader.existsForVehicle(vehicleId)) 
+            throw new HistoryNotFoundException("No history found for vehicle " + vehicleId.value());
+        
+        return reader.searchByVehicle(vehicleId, query);
     }
 }

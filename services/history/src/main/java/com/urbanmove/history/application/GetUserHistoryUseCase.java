@@ -16,6 +16,11 @@ public final class GetUserHistoryUseCase {
     }
 
     public HistoryPage execute(UserId userId, HistoryQuery query) {
-        throw new UnsupportedOperationException("Not implemented yet");
+        Objects.requireNonNull(userId, "userId");
+        Objects.requireNonNull(query, "query");
+        if (!reader.existsForUser(userId)) 
+            throw new HistoryNotFoundException("No history found for user " + userId.value());
+        
+        return reader.searchByUser(userId, query);
     }
 }
