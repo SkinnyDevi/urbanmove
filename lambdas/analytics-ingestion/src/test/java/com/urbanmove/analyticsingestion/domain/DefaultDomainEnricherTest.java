@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import java.time.Instant;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Stream;
 
@@ -28,7 +29,8 @@ class DefaultDomainEnricherTest {
                                 .put("emailHash", "a".repeat(64))
                                 .put("fullNameHash", "b".repeat(64))
                                 .put("role", "user"),
-                        true, AnalyticsDomain.USERS, ZoneRef.NONE, null, null, "usr-0007", false),
+                        true, AnalyticsDomain.USERS, ZoneRef.NONE,
+                        Optional.empty(), Optional.empty(), Optional.of("usr-0007"), false),
 
                 Arguments.of("VehicleReserved", "urbanmove.reservations",
                         JSON.createObjectNode()
@@ -38,7 +40,8 @@ class DefaultDomainEnricherTest {
                                 .put("userId", "usr-0007")
                                 .put("zoneId", "tafira")
                                 .put("expiresAt", "2026-11-15T09:15:00.000Z"),
-                        false, AnalyticsDomain.RESERVATIONS, new ZoneId("tafira"), "veh-0042", "SCOOTER", "usr-0007", true),
+                        false, AnalyticsDomain.RESERVATIONS, new ZoneId("tafira"),
+                        Optional.of("veh-0042"), Optional.of(VehicleType.SCOOTER), Optional.of("usr-0007"), true),
 
                 Arguments.of("ReservationCancelled", "urbanmove.reservations",
                         JSON.createObjectNode()
@@ -47,7 +50,8 @@ class DefaultDomainEnricherTest {
                                 .put("vehicleType", "BIKE")
                                 .put("userId", "usr-0011")
                                 .put("zoneId", "triana"),
-                        false, AnalyticsDomain.RESERVATIONS, new ZoneId("triana"), "veh-0051", "BIKE", "usr-0011", false),
+                        false, AnalyticsDomain.RESERVATIONS, new ZoneId("triana"),
+                        Optional.of("veh-0051"), Optional.of(VehicleType.BIKE), Optional.of("usr-0011"), false),
 
                 Arguments.of("ReservationExpired", "urbanmove.reservations",
                         JSON.createObjectNode()
@@ -58,7 +62,8 @@ class DefaultDomainEnricherTest {
                                 .put("zoneId", "las-canteras")
                                 .put("reservedAt", "2026-11-15T18:00:00.000Z")
                                 .put("expiredAt", "2026-11-15T18:15:00.000Z"),
-                        false, AnalyticsDomain.RESERVATIONS, new ZoneId("las-canteras"), "veh-0063", "SCOOTER", "usr-0019", false),
+                        false, AnalyticsDomain.RESERVATIONS, new ZoneId("las-canteras"),
+                        Optional.of("veh-0063"), Optional.of(VehicleType.SCOOTER), Optional.of("usr-0019"), false),
 
                 Arguments.of("RideStarted", "urbanmove.rides",
                         JSON.createObjectNode()
@@ -69,7 +74,8 @@ class DefaultDomainEnricherTest {
                                 .put("reservationId", "res-0123")
                                 .put("originZoneId", "tafira")
                                 .put("startedAt", "2026-11-15T09:05:00.000Z"),
-                        false, AnalyticsDomain.RIDES, new ZoneId("tafira"), "veh-0042", "SCOOTER", "usr-0007", false),
+                        false, AnalyticsDomain.RIDES, new ZoneId("tafira"),
+                        Optional.of("veh-0042"), Optional.of(VehicleType.SCOOTER), Optional.of("usr-0007"), false),
 
                 Arguments.of("RideStarted", "urbanmove.rides",
                         JSON.createObjectNode()
@@ -79,7 +85,8 @@ class DefaultDomainEnricherTest {
                                 .put("userId", "usr-0008")
                                 .put("originZoneId", "tafira")
                                 .put("startedAt", "2026-11-15T09:05:00.000Z"),
-                        false, AnalyticsDomain.RIDES, new ZoneId("tafira"), "veh-0043", "BIKE", "usr-0008", true),
+                        false, AnalyticsDomain.RIDES, new ZoneId("tafira"),
+                        Optional.of("veh-0043"), Optional.of(VehicleType.BIKE), Optional.of("usr-0008"), true),
 
                 Arguments.of("RideFinished", "urbanmove.rides",
                         JSON.createObjectNode()
@@ -92,7 +99,8 @@ class DefaultDomainEnricherTest {
                                 .put("startedAt", "2026-11-15T09:05:00.000Z")
                                 .put("finishedAt", "2026-11-15T09:27:30.000Z")
                                 .put("durationSeconds", 1350),
-                        false, AnalyticsDomain.RIDES, new ZoneId("mesa-y-lopez"), "veh-0042", "SCOOTER", "usr-0007", false),
+                        false, AnalyticsDomain.RIDES, new ZoneId("mesa-y-lopez"),
+                        Optional.of("veh-0042"), Optional.of(VehicleType.SCOOTER), Optional.of("usr-0007"), false),
 
                 Arguments.of("VehiclePurchased", "urbanmove.acquisitions",
                         JSON.createObjectNode()
@@ -101,14 +109,16 @@ class DefaultDomainEnricherTest {
                                 .put("model", "Segway Ninebot Max G30")
                                 .put("purchaseDate", "2026-11-02")
                                 .put("initialZoneId", "tafira"),
-                        false, AnalyticsDomain.FLEET, new ZoneId("tafira"), "veh-0042", "SCOOTER", null, false),
+                        false, AnalyticsDomain.FLEET, new ZoneId("tafira"),
+                        Optional.of("veh-0042"), Optional.of(VehicleType.SCOOTER), Optional.empty(), false),
 
                 Arguments.of("VehicleRetired", "urbanmove.inventory",
                         JSON.createObjectNode()
                                 .put("vehicleId", "veh-0042")
                                 .put("vehicleType", "SCOOTER")
                                 .put("reason", "Chasis dañado"),
-                        false, AnalyticsDomain.FLEET, ZoneRef.NONE, "veh-0042", "SCOOTER", null, false),
+                        false, AnalyticsDomain.FLEET, ZoneRef.NONE,
+                        Optional.of("veh-0042"), Optional.of(VehicleType.SCOOTER), Optional.empty(), false),
 
                 Arguments.of("VehicleBatteryLow", "urbanmove.telemetry",
                         JSON.createObjectNode()
@@ -117,7 +127,8 @@ class DefaultDomainEnricherTest {
                                 .put("batteryLevel", 12)
                                 .put("threshold", 15)
                                 .put("zoneId", "mesa-y-lopez"),
-                        false, AnalyticsDomain.MAINTENANCE, new ZoneId("mesa-y-lopez"), "veh-0042", "SCOOTER", null, false),
+                        false, AnalyticsDomain.MAINTENANCE, new ZoneId("mesa-y-lopez"),
+                        Optional.of("veh-0042"), Optional.of(VehicleType.SCOOTER), Optional.empty(), false),
 
                 Arguments.of("VehicleWithdrawnForMaintenance", "urbanmove.maintenance",
                         JSON.createObjectNode()
@@ -127,7 +138,8 @@ class DefaultDomainEnricherTest {
                                 .put("reason", "LOW_BATTERY")
                                 .put("zoneId", "mesa-y-lopez")
                                 .put("technicianId", "usr-tech-02"),
-                        false, AnalyticsDomain.MAINTENANCE, new ZoneId("mesa-y-lopez"), "veh-0042", "SCOOTER", null, false),
+                        false, AnalyticsDomain.MAINTENANCE, new ZoneId("mesa-y-lopez"),
+                        Optional.of("veh-0042"), Optional.of(VehicleType.SCOOTER), Optional.empty(), false),
 
                 Arguments.of("VehicleReturnedToService", "urbanmove.maintenance",
                         JSON.createObjectNode()
@@ -136,7 +148,8 @@ class DefaultDomainEnricherTest {
                                 .put("maintenanceOrderId", "mnt-0031")
                                 .put("zoneId", "mesa-y-lopez")
                                 .put("outOfServiceSeconds", 9000),
-                        false, AnalyticsDomain.MAINTENANCE, new ZoneId("mesa-y-lopez"), "veh-0042", "SCOOTER", null, false),
+                        false, AnalyticsDomain.MAINTENANCE, new ZoneId("mesa-y-lopez"),
+                        Optional.of("veh-0042"), Optional.of(VehicleType.SCOOTER), Optional.empty(), false),
 
                 Arguments.of("RelocationOrderCreated", "urbanmove.relocation",
                         JSON.createObjectNode()
@@ -146,7 +159,8 @@ class DefaultDomainEnricherTest {
                                 .put("vehicleType", "SCOOTER")
                                 .put("quantity", 5)
                                 .put("strategy", "THRESHOLD_RULE"),
-                        false, AnalyticsDomain.OPERATIONS, new ZoneId("tafira"), null, "SCOOTER", null, false),
+                        false, AnalyticsDomain.OPERATIONS, new ZoneId("tafira"),
+                        Optional.empty(), Optional.of(VehicleType.SCOOTER), Optional.empty(), false),
 
                 Arguments.of("RelocationOrderCompleted", "urbanmove.relocation",
                         JSON.createObjectNode()
@@ -155,7 +169,8 @@ class DefaultDomainEnricherTest {
                                 .put("targetZoneId", "tafira")
                                 .put("vehicleType", "SCOOTER")
                                 .put("delaySeconds", 600),
-                        false, AnalyticsDomain.OPERATIONS, new ZoneId("tafira"), null, "SCOOTER", null, false),
+                        false, AnalyticsDomain.OPERATIONS, new ZoneId("tafira"),
+                        Optional.empty(), Optional.of(VehicleType.SCOOTER), Optional.empty(), false),
 
                 Arguments.of("DemandHotspotDetected", "urbanmove.relocation-engine",
                         JSON.createObjectNode()
@@ -166,7 +181,8 @@ class DefaultDomainEnricherTest {
                                 .put("strategy", "THRESHOLD_RULE")
                                 .put("suggestedSourceZoneId", "las-canteras")
                                 .put("suggestedQuantity", 5),
-                        false, AnalyticsDomain.DEMAND, new ZoneId("tafira"), null, "SCOOTER", null, false)
+                        false, AnalyticsDomain.DEMAND, new ZoneId("tafira"),
+                        Optional.empty(), Optional.of(VehicleType.SCOOTER), Optional.empty(), false)
         );
     }
 
@@ -179,9 +195,9 @@ class DefaultDomainEnricherTest {
             boolean piiPseudonymized,
             AnalyticsDomain expectedDomain,
             ZoneRef expectedZone,
-            String expectedVehicleId,
-            String expectedVehicleType,
-            String expectedUserId,
+            Optional<String> expectedVehicleId,
+            Optional<VehicleType> expectedVehicleType,
+            Optional<String> expectedUserId,
             boolean expectedDemandSignal) {
         EventEnvelope envelope = new EventEnvelope(
                 UUID.fromString("11111111-2222-4333-8444-555555555555"),
@@ -231,6 +247,9 @@ class DefaultDomainEnricherTest {
         assertEquals("users", json.get("domain").asText());
         assertTrue(json.has("zoneId") && json.get("zoneId").isNull(),
                 "ZoneRef.NONE debe serializarse como null JSON, nunca como cadena mágica");
+        assertTrue(json.has("vehicleId") && json.get("vehicleId").isNull());
+        assertTrue(json.has("vehicleType") && json.get("vehicleType").isNull());
+        assertEquals("usr-0007", json.get("userId").asText());
         assertEquals("2026-11-15", json.get("eventDate").asText());
         assertEquals("2026-11-15T08:00:00.000Z", json.get("hourStart").asText());
         assertEquals("06-10", json.get("timeSlotLabel").asText());
