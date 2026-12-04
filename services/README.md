@@ -82,6 +82,19 @@ Qué hace con cada mensaje:
 | Evento que availability no consume | Se ignora | Sí |
 | Vehículo desconocido, JSON roto, DynamoDB caído | Error en el log | **No**: SQS lo reintenta y, tras 3 intentos, va a la DLQ |
 
+## history: proyección histórica independiente (bloque C)
+
+`history` (puerto `8088`, contrato `docs/contracts/openapi/history.yaml`) es un servicio independiente (`AGENTS.md` 1.1.3) que construye una proyección histórica de solo lectura consumiendo los 12 eventos suscritos en `history-queue` (+ `history-dlq`). No publica eventos.
+
+| Pieza | Dónde está |
+|---|---|
+| Diseño de tabla única `(pk, sk)` e índices dispersos (`gsi_zone`, `gsi_correlation`, `gsi_event_type`) | `infrastructure/dynamo/HistoryTable.java` |
+| Proyección transaccional atómica (`PROCESSED#eventId` permanente sin TTL, `EVENTS`, `VEHICLE#`, `USER#`) y paginación inversa | `infrastructure/dynamo/DynamoHistoryRepository.java` |
+| Traducción de los 12 eventos suscritos (incluyendo múltiples `vehicleIds` en `RelocationOrderCompleted`) y descarte limpio de los no suscritos | `infrastructure/events/EventTranslator.java` |
+| Bucle de lectura de `history-queue` con long polling, propagación de `correlationId` y reintentos a DLQ | `infrastructure/events/SqsEventConsumer.java` |
+| Registro idempotente y consultas (`404` solo si la entidad no tiene historial) | `application/RecordHistoryEventUseCase.java`, `application/*History*UseCase.java` |
+| Patrón Null Object para eventos sin zona única (`VehicleRetired` → `zoneId: null` en JSON y omitido de `gsi_zone`) | `domain/ZoneRef.java` |
+
 ## Arrancar en local
 
 Desde la raíz del repo:
@@ -93,6 +106,7 @@ docker compose ps        # localstack y los servicios deben estar "healthy"
 curl localhost:8082/health      # availability
 curl localhost:8083/health      # zones
 curl localhost:8084/health      # maintenance
+curl localhost:8088/health      # history
 ```
 
 LocalStack crea al arrancar el tópico `urbanmove-domain-events` y una cola por consumidor, con su DLQ y su filtro por `eventType` (`infra/local/localstack/init-aws.sh`). Para ver los mensajes que recibe una cola:

@@ -6,7 +6,7 @@ import io.javalin.http.HttpStatus;
 
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;ç
+import java.util.Map;
 
 import com.urbanmove.history.infrastructure.health.DependencyHealthCheck;
 

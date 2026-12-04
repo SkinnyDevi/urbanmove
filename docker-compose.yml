@@ -207,6 +207,28 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  history:
+    build:
+      context: ./services
+      dockerfile: history/Dockerfile
+    environment:
+      AWS_REGION: us-east-1
+      AWS_ENDPOINT_URL: http://localstack:4566
+      # Credenciales ficticias que acepta LocalStack (no son secretos). En ECS se usa el rol LabRole.
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      DYNAMODB_TABLE: urbanmove-history
+      DYNAMODB_CREATE_TABLE: "true"      # en AWS la tabla la crea Terraform
+      # Su cola del bus de eventos (la crea init-aws.sh, con DLQ y filtro por los 12 eventType)
+      EVENTS_QUEUE_URL: http://localstack:4566/000000000000/history-queue
+      JWT_SECRET: ${JWT_SECRET:?Define JWT_SECRET en .env}
+    ports:
+      - "8088:8080"
+    depends_on:
+      localstack:
+        condition: service_healthy
+    restart: unless-stopped
+
   # Simulador de telemetría para la demo: no arranca con "docker compose up", solo con
   #   docker compose --profile demo up -d telemetry-simulator      (y "docker compose logs -f telemetry-simulator")
   telemetry-simulator:
