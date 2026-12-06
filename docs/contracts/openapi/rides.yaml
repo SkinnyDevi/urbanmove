@@ -1,0 +1,720 @@
+openapi: 3.1.0
+info:
+  title: UrbanMove · rides
+  version: 1.0.0
+  description: >
+    Bloque A. Ciclo de vida de los viajes de movilidad urbana (`ACTIVE → FINISHED`), control de viaje
+    activo único por usuario y por vehículo, cálculo de duración y coste preliminar (`RidePricingStrategy`).
+
+    Eventos publicados (patrón outbox en la misma transacción DynamoDB que el agregado `Ride`, los
+    candados `VEHICLE#<id>#RIDE` y `USER#<id>#RIDE` y la clave `IDEMPOTENCY#`): `RideStarted` (al iniciar
+    el viaje) y `RideFinished` (al finalizarlo). Eventos consumidos: ninguno.
+
+    Integraciones síncronas (reenviando el JWT y `X-Correlation-Id`, con timeout de 3 s y reintentos con
+    espera exponencial y *jitter*): `reservations` (`GET /reservations/{reservationId}` o lectura
+    consistente `GET /reservations/vehicles/{vehicleId}/hold`), `availability`
+    (`GET /availability/vehicles/{vehicleId}`) y `zones` (`GET /zones/{destinationZoneId}` al finalizar).
+
+    Tarifa preliminar (`RidePricingStrategy`, minutos redondeados hacia arriba con
+    `ceil(durationSeconds / 60.0)` e importe en `EUR` a 2 decimales con redondeo `HALF_UP`):
+    `BIKE` = `0.50 EUR` de desbloqueo + `0.10 EUR/min`;
+    `SCOOTER` = `1.00 EUR` de desbloqueo + `0.17 EUR/min`.
+
+    Salud (`GET /health`): `dynamodb` es crítico (`503 DOWN` si falla); `sns`, `reservations`,
+    `availability` y `zones` se reportan en `checks` como no críticos para evitar reinicios en cascada.
+servers:
+  - url: http://localhost:8094
+    description: Local (docker-compose)
+security:
+  - bearerJwt: []
+tags:
+  - name: rides
+  - name: actions
+  - name: health
+
+paths:
+  /health:
+    get:
+      tags: [health]
+      operationId: getHealth
+      security: []
+      responses:
+        '200': { $ref: './common.yaml#/components/responses/Health' }
+        '503': { $ref: './common.yaml#/components/responses/Unhealthy' }
+
+  /rides:
+    post:
+      tags: [rides]
+      operationId: startRide
+      summary: Inicia un viaje (estado ACTIVE) y publica RideStarted
+      description: >
+        Roles: user. El `userId` se obtiene del claim `sub` del JWT.
+
+        Paso 0 (idempotencia antes de llamadas externas): consulta `IDEMPOTENCY#<key>` con lectura
+        consistente. Si la clave ya se usó para esta misma petición, devuelve `200 OK` con el viaje
+        asociado sin llamar a `reservations` ni a `availability` (garantizando la recuperación tras
+        perder el `201` aunque la reserva ya haya pasado a `CONVERTED` o el vehículo esté `IN_USE`);
+        si se usó con otra operación o carga, devuelve `409 /problems/idempotency-key-reused`.
+
+        Flujo con `reservationId`: consulta `GET /reservations/{reservationId}` (reenviando JWT y
+        `X-Correlation-Id`, timeout de 3 s y reintentos). La reserva debe existir (`404`), pertenecer
+        al usuario autenticado (`403` si es de otro), estar en estado `ACTIVE` y vigente
+        (`409 /problems/invalid-state-transition` si ya expiró, se canceló o se convirtió) y
+        corresponder al mismo `vehicleId` (`400 /problems/validation` si no coincide).
+
+        Flujo sin `reservationId`: consulta `GET /reservations/vehicles/{vehicleId}/hold` (lectura
+        consistente). Si el vehículo está retenido por otro usuario (`held == true && !heldByRequester`)
+        devuelve `409 /problems/vehicle-not-available`. Si está retenido por el propio usuario
+        (`held == true && heldByRequester == true`), el servicio vincula automáticamente su
+        `reservationId` para convertir limpiamente la reserva al publicar `RideStarted`.
+
+        A continuación consulta `GET /availability/vehicles/{vehicleId}` (`404` si no existe) para
+        obtener `vehicleType` y `originZoneId` y comprobar el estado operativo: `AVAILABLE` (sin reserva)
+        o `AVAILABLE | RESERVED` (con reserva propia verificada, contemplando el posible retraso
+        asíncrono de `VehicleReserved`); cualquier otro estado devuelve `409 /problems/vehicle-not-available`.
+
+        La creación se persiste en una única transacción DynamoDB (`RIDE#`, candados
+        `VEHICLE#<id>#RIDE` y `USER#<id>#RIDE`, `IDEMPOTENCY#` y `OUTBOX#RideStarted`). Si el usuario
+        ya tiene un viaje activo devuelve `409 /problems/active-ride-exists`; si el vehículo ya tiene
+        un viaje activo devuelve `409 /problems/vehicle-not-available`.
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - $ref: './common.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StartRideRequest' }
+            examples:
+              withReservation:
+                summary: Inicio de viaje a partir de una reserva activa
+                value:
+                  vehicleId: veh-0042
+                  reservationId: res-0123
+              withoutReservation:
+                summary: Inicio de viaje directo sin reserva previa
+                value:
+                  vehicleId: veh-0018
+      responses:
+        '201':
+          description: Viaje iniciado en estado ACTIVE; el evento RideStarted queda registrado en el outbox.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+            Location:
+              description: Ruta del viaje creado (`/rides/{rideId}`).
+              schema:
+                type: string
+                examples: ['/rides/ride-0456']
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ActiveRide' }
+              examples:
+                activeWithReservation:
+                  summary: Viaje activo iniciado a partir de una reserva
+                  value:
+                    rideId: ride-0456
+                    vehicleId: veh-0042
+                    vehicleType: SCOOTER
+                    userId: usr-0007
+                    reservationId: res-0123
+                    status: ACTIVE
+                    originZoneId: tafira
+                    destinationZoneId: null
+                    startedAt: '2026-11-15T09:05:00.000Z'
+                    finishedAt: null
+                    durationSeconds: null
+                    distanceKm: null
+                activeWithoutReservation:
+                  summary: Viaje activo iniciado sin reserva previa
+                  value:
+                    rideId: ride-0457
+                    vehicleId: veh-0018
+                    vehicleType: BIKE
+                    userId: usr-0007
+                    reservationId: null
+                    status: ACTIVE
+                    originZoneId: las-canteras
+                    destinationZoneId: null
+                    startedAt: '2026-11-15T11:10:00.000Z'
+                    finishedAt: null
+                    durationSeconds: null
+                    distanceKm: null
+        '200':
+          description: Repetición con la misma Idempotency-Key; devuelve el viaje ya iniciado sin duplicar el efecto.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Ride' }
+              example:
+                rideId: ride-0456
+                vehicleId: veh-0042
+                vehicleType: SCOOTER
+                userId: usr-0007
+                reservationId: res-0123
+                status: ACTIVE
+                originZoneId: tafira
+                destinationZoneId: null
+                startedAt: '2026-11-15T09:05:00.000Z'
+                finishedAt: null
+                durationSeconds: null
+                distanceKm: null
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './common.yaml#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/StartRideConflict' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
+
+    get:
+      tags: [rides]
+      operationId: listRides
+      summary: Lista viajes con filtros y paginación
+      description: >
+        Roles: user (solo sus propios viajes, filtrados por su `sub`; indicar un `userId` distinto
+        de su `sub` devuelve 403), maintenance, admin (pueden consultar y filtrar los viajes de
+        cualquier usuario).
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - name: status
+          in: query
+          required: false
+          style: form
+          explode: false
+          description: Uno o varios estados separados por comas, p. ej. ACTIVE,FINISHED.
+          schema:
+            type: array
+            items: { $ref: '#/components/schemas/RideStatus' }
+        - name: userId
+          in: query
+          required: false
+          description: >
+            Filtra por usuario. Con rol user solo puede coincidir con el `sub` del JWT; indicar otro
+            usuario devuelve 403.
+          schema: { $ref: './common.yaml#/components/schemas/UserId' }
+        - name: vehicleId
+          in: query
+          required: false
+          schema: { $ref: './common.yaml#/components/schemas/VehicleId' }
+        - name: originZoneId
+          in: query
+          required: false
+          description: Filtra por zona de origen del viaje.
+          schema: { $ref: './common.yaml#/components/schemas/ZoneId' }
+        - name: destinationZoneId
+          in: query
+          required: false
+          description: Filtra por zona de destino del viaje (aplica a viajes FINISHED).
+          schema: { $ref: './common.yaml#/components/schemas/ZoneId' }
+        - $ref: './common.yaml#/components/parameters/Limit'
+        - $ref: './common.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Página de viajes que cumplen los filtros, los más recientes primero.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RidePage' }
+              example:
+                nextCursor: null
+                items:
+                  - rideId: ride-0457
+                    vehicleId: veh-0018
+                    vehicleType: BIKE
+                    userId: usr-0007
+                    reservationId: null
+                    status: ACTIVE
+                    originZoneId: las-canteras
+                    destinationZoneId: null
+                    startedAt: '2026-11-15T11:10:00.000Z'
+                    finishedAt: null
+                    durationSeconds: null
+                    distanceKm: null
+                  - rideId: ride-0456
+                    vehicleId: veh-0042
+                    vehicleType: SCOOTER
+                    userId: usr-0007
+                    reservationId: res-0123
+                    status: FINISHED
+                    originZoneId: tafira
+                    destinationZoneId: mesa-y-lopez
+                    startedAt: '2026-11-15T09:05:00.000Z'
+                    finishedAt: '2026-11-15T09:27:30.000Z'
+                    durationSeconds: 1350
+                    distanceKm: 6.4
+                    preliminaryCost:
+                      amount: 4.91
+                      currency: EUR
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+
+  /rides/{rideId}:
+    get:
+      tags: [rides]
+      operationId: getRide
+      summary: Obtiene el detalle de un viaje
+      description: >
+        Roles: user (solo su propio viaje, `sub == ride.userId`; consultar el viaje de otro usuario
+        devuelve 403), maintenance, admin.
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - $ref: '#/components/parameters/RideIdPath'
+      responses:
+        '200':
+          description: El viaje en su estado actual.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Ride' }
+              examples:
+                activeRide:
+                  summary: Viaje en curso (ACTIVE)
+                  value:
+                    rideId: ride-0456
+                    vehicleId: veh-0042
+                    vehicleType: SCOOTER
+                    userId: usr-0007
+                    reservationId: res-0123
+                    status: ACTIVE
+                    originZoneId: tafira
+                    destinationZoneId: null
+                    startedAt: '2026-11-15T09:05:00.000Z'
+                    finishedAt: null
+                    durationSeconds: null
+                    distanceKm: null
+                finishedRide:
+                  summary: Viaje finalizado (FINISHED) con coste preliminar calculado
+                  value:
+                    rideId: ride-0456
+                    vehicleId: veh-0042
+                    vehicleType: SCOOTER
+                    userId: usr-0007
+                    reservationId: res-0123
+                    status: FINISHED
+                    originZoneId: tafira
+                    destinationZoneId: mesa-y-lopez
+                    startedAt: '2026-11-15T09:05:00.000Z'
+                    finishedAt: '2026-11-15T09:27:30.000Z'
+                    durationSeconds: 1350
+                    distanceKm: 6.4
+                    preliminaryCost:
+                      amount: 4.91
+                      currency: EUR
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './common.yaml#/components/responses/NotFound' }
+
+  /rides/{rideId}/finish:
+    post:
+      tags: [actions]
+      operationId: finishRide
+      summary: ACTIVE → FINISHED. Publica RideFinished.
+      description: >
+        Roles: user (solo el dueño del viaje, `sub == ride.userId`; otro usuario con rol `user` o un
+        rol no permitido devuelve `403`), admin (cierre administrativo de un viaje abandonado para
+        liberar el vehículo y el candado `USER#<id>#RIDE`).
+
+        Primero comprueba `IDEMPOTENCY#<key>` (lectura consistente) para responder `200 OK` si la
+        petición ya fue aplicada o `409 /problems/idempotency-key-reused` si la clave se usó en otra
+        operación. Valida `destinationZoneId` contra el servicio `zones` (`GET /zones/{destinationZoneId}`,
+        reenviando JWT y `X-Correlation-Id`, timeout de 3 s y reintentos; devuelve
+        `400 /problems/validation` si la zona no existe y `503 /problems/dependency-unavailable` si
+        `zones` no responde). Calcula `durationSeconds` con el `Clock` del servidor y
+        `preliminaryCost` mediante `RidePricingStrategy` (minutos redondeados hacia arriba, 2
+        decimales `HALF_UP` en `EUR`), libera los candados `VEHICLE#<id>#RIDE` y `USER#<id>#RIDE` y
+        registra `OUTBOX#RideFinished` en la misma transacción DynamoDB.
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - $ref: './common.yaml#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/RideIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FinishRideRequest' }
+            examples:
+              withDistance:
+                summary: Fin de viaje indicando zona de destino y distancia aproximada
+                value:
+                  destinationZoneId: mesa-y-lopez
+                  distanceKm: 6.4
+              withoutDistance:
+                summary: Fin de viaje indicando únicamente la zona de destino
+                value:
+                  destinationZoneId: tafira
+      responses:
+        '200':
+          description: >
+            El viaje en estado FINISHED con duración y coste preliminar calculados (o el resultado
+            ya aplicado si se repite la misma Idempotency-Key).
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FinishedRide' }
+              examples:
+                finishedScooterWithReservation:
+                  summary: Viaje en patinete finalizado (1350 s = 23 min → 1.00 + 23 × 0.17 = 4.91 EUR)
+                  value:
+                    rideId: ride-0456
+                    vehicleId: veh-0042
+                    vehicleType: SCOOTER
+                    userId: usr-0007
+                    reservationId: res-0123
+                    status: FINISHED
+                    originZoneId: tafira
+                    destinationZoneId: mesa-y-lopez
+                    startedAt: '2026-11-15T09:05:00.000Z'
+                    finishedAt: '2026-11-15T09:27:30.000Z'
+                    durationSeconds: 1350
+                    distanceKm: 6.4
+                    preliminaryCost:
+                      amount: 4.91
+                      currency: EUR
+                finishedBikeWithoutReservation:
+                  summary: Viaje en bicicleta sin reserva ni distancia informada (740 s = 13 min → 0.50 + 13 × 0.10 = 1.80 EUR)
+                  value:
+                    rideId: ride-0457
+                    vehicleId: veh-0018
+                    vehicleType: BIKE
+                    userId: usr-0007
+                    reservationId: null
+                    status: FINISHED
+                    originZoneId: las-canteras
+                    destinationZoneId: tafira
+                    startedAt: '2026-11-15T11:10:00.000Z'
+                    finishedAt: '2026-11-15T11:22:20.000Z'
+                    durationSeconds: 740
+                    distanceKm: null
+                    preliminaryCost:
+                      amount: 1.80
+                      currency: EUR
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './common.yaml#/components/responses/NotFound' }
+        '409': { $ref: './common.yaml#/components/responses/ActionConflict' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
+
+components:
+  securitySchemes:
+    bearerJwt: { $ref: './common.yaml#/components/securitySchemes/bearerJwt' }
+
+  parameters:
+    RideIdPath:
+      name: rideId
+      in: path
+      required: true
+      description: Identificador del viaje.
+      schema: { $ref: '#/components/schemas/RideId' }
+
+  responses:
+    StartRideConflict:
+      description: >
+        No se puede iniciar el viaje por un conflicto de estado, disponibilidad o idempotencia. El
+        campo `type` identifica la causa:
+        `/problems/vehicle-not-available` (vehículo en estado no válido, retenido por una reserva de
+        otro usuario o con un viaje activo; incluye `vehicleId` y opcionalmente `currentState`),
+        `/problems/active-ride-exists` (el usuario ya tiene un viaje activo; incluye `existingRideId`),
+        `/problems/invalid-state-transition` (la `reservationId` indicada ya no está en estado `ACTIVE`;
+        incluye `currentState` y `action`)
+        o `/problems/idempotency-key-reused` (la `Idempotency-Key` ya se usó para otra operación).
+      headers:
+        X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+      content:
+        application/problem+json:
+          schema:
+            anyOf:
+              - $ref: '#/components/schemas/VehicleNotAvailableProblem'
+              - $ref: '#/components/schemas/ActiveRideExistsProblem'
+              - $ref: './common.yaml#/components/schemas/InvalidStateTransitionProblem'
+              - $ref: './common.yaml#/components/schemas/Problem'
+          examples:
+            vehicleNotAvailable:
+              summary: Vehículo no disponible o retenido por otro usuario
+              value:
+                type: /problems/vehicle-not-available
+                title: Vehicle not available
+                status: 409
+                detail: Vehicle veh-0042 is not available to start a ride
+                instance: /rides
+                correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+                vehicleId: veh-0042
+                currentState: RESERVED
+            activeRideExists:
+              summary: El usuario ya tiene un viaje activo
+              value:
+                type: /problems/active-ride-exists
+                title: Active ride already exists
+                status: 409
+                detail: User usr-0007 already has an active ride
+                instance: /rides
+                correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+                existingRideId: ride-0456
+            reservationNotActive:
+              summary: La reserva indicada ya no está en estado ACTIVE
+              value:
+                type: /problems/invalid-state-transition
+                title: Invalid state transition
+                status: 409
+                detail: Reservation res-0123 cannot start a ride from state EXPIRED
+                instance: /rides
+                correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+                currentState: EXPIRED
+                action: START_RIDE
+            idempotencyKeyReused:
+              summary: Idempotency-Key reutilizada para otra operación
+              value:
+                type: /problems/idempotency-key-reused
+                title: Idempotency key reused
+                status: 409
+                detail: Idempotency-Key was already used for a different operation
+                instance: /rides
+                correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+
+    DependencyUnavailable:
+      description: >
+        Una dependencia síncrona (`availability` o `reservations` al iniciar un viaje; `zones` al
+        finalizarlo) no respondió a tiempo tras los reintentos. Se puede repetir la petición con la
+        misma `Idempotency-Key`.
+      headers:
+        X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/DependencyUnavailableProblem' }
+          examples:
+            availabilityUnavailable:
+              summary: El servicio availability no respondió al iniciar un viaje
+              value:
+                type: /problems/dependency-unavailable
+                title: Dependency unavailable
+                status: 503
+                detail: Service availability did not respond in time; retry with the same Idempotency-Key
+                instance: /rides
+                correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+            reservationsUnavailable:
+              summary: El servicio reservations no respondió al iniciar un viaje
+              value:
+                type: /problems/dependency-unavailable
+                title: Dependency unavailable
+                status: 503
+                detail: Service reservations did not respond in time; retry with the same Idempotency-Key
+                instance: /rides
+                correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+            zonesUnavailable:
+              summary: El servicio zones no respondió al finalizar un viaje
+              value:
+                type: /problems/dependency-unavailable
+                title: Dependency unavailable
+                status: 503
+                detail: Service zones did not respond in time; retry with the same Idempotency-Key
+                instance: /rides/ride-0456/finish
+                correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+
+  schemas:
+    RideId:
+      type: string
+      pattern: '^ride-[a-z0-9-]+$'
+      description: Identificador del viaje.
+      examples: ['ride-0456']
+
+    RideStatus:
+      type: string
+      enum: [ACTIVE, FINISHED]
+      description: Estado del ciclo de vida del viaje (ACTIVE → FINISHED).
+
+    StartRideRequest:
+      type: object
+      additionalProperties: false
+      required: [vehicleId]
+      properties:
+        vehicleId:
+          $ref: './common.yaml#/components/schemas/VehicleId'
+        reservationId:
+          type: string
+          pattern: '^res-[a-z0-9-]+$'
+          description: >
+            Reserva activa del usuario sobre el vehículo (opcional). Si se omite y el usuario ya
+            mantiene una reserva activa sobre el mismo vehículo, se vincula automáticamente.
+          examples: ['res-0123']
+
+    FinishRideRequest:
+      type: object
+      additionalProperties: false
+      required: [destinationZoneId]
+      properties:
+        destinationZoneId:
+          $ref: './common.yaml#/components/schemas/ZoneId'
+          description: Zona permitida en la que se estaciona el vehículo al terminar el viaje.
+        distanceKm:
+          type: number
+          minimum: 0
+          description: Distancia aproximada recorrida en kilómetros (opcional).
+          examples: [6.4]
+
+    ActiveRide:
+      type: object
+      additionalProperties: false
+      description: 'Viaje en curso (`status: ACTIVE`); los campos de cierre son `null` y `preliminaryCost` no está presente.'
+      required:
+        - rideId
+        - vehicleId
+        - vehicleType
+        - userId
+        - reservationId
+        - status
+        - originZoneId
+        - destinationZoneId
+        - startedAt
+        - finishedAt
+        - durationSeconds
+        - distanceKm
+      properties:
+        rideId: { $ref: '#/components/schemas/RideId' }
+        vehicleId: { $ref: './common.yaml#/components/schemas/VehicleId' }
+        vehicleType: { $ref: './common.yaml#/components/schemas/VehicleType' }
+        userId: { $ref: './common.yaml#/components/schemas/UserId' }
+        reservationId:
+          type: [string, 'null']
+          pattern: '^res-[a-z0-9-]+$'
+          description: Reserva de origen (formato ^res-[a-z0-9-]+$); null si el viaje se inició sin reserva.
+        status:
+          type: string
+          const: ACTIVE
+        originZoneId:
+          $ref: './common.yaml#/components/schemas/ZoneId'
+          description: Zona donde se inició el viaje.
+        destinationZoneId:
+          type: 'null'
+          description: null mientras el viaje está ACTIVE.
+        startedAt:
+          type: string
+          format: date-time
+          description: Instante UTC de inicio del viaje.
+        finishedAt:
+          type: 'null'
+          description: null mientras el viaje está ACTIVE.
+        durationSeconds:
+          type: 'null'
+          description: null mientras el viaje está ACTIVE.
+        distanceKm:
+          type: 'null'
+          description: null mientras el viaje está ACTIVE.
+
+    FinishedRide:
+      type: object
+      additionalProperties: false
+      description: 'Viaje finalizado (`status: FINISHED`); `destinationZoneId`, `finishedAt`, `durationSeconds` y `preliminaryCost` son obligatorios.'
+      required:
+        - rideId
+        - vehicleId
+        - vehicleType
+        - userId
+        - reservationId
+        - status
+        - originZoneId
+        - destinationZoneId
+        - startedAt
+        - finishedAt
+        - durationSeconds
+        - distanceKm
+        - preliminaryCost
+      properties:
+        rideId: { $ref: '#/components/schemas/RideId' }
+        vehicleId: { $ref: './common.yaml#/components/schemas/VehicleId' }
+        vehicleType: { $ref: './common.yaml#/components/schemas/VehicleType' }
+        userId: { $ref: './common.yaml#/components/schemas/UserId' }
+        reservationId:
+          type: [string, 'null']
+          pattern: '^res-[a-z0-9-]+$'
+          description: Reserva de origen (formato ^res-[a-z0-9-]+$); null si el viaje se inició sin reserva.
+        status:
+          type: string
+          const: FINISHED
+        originZoneId:
+          $ref: './common.yaml#/components/schemas/ZoneId'
+          description: Zona donde se inició el viaje.
+        destinationZoneId:
+          $ref: './common.yaml#/components/schemas/ZoneId'
+          description: Zona de destino donde finalizó el viaje.
+        startedAt:
+          type: string
+          format: date-time
+          description: Instante UTC de inicio del viaje.
+        finishedAt:
+          type: string
+          format: date-time
+          description: Instante UTC de finalización del viaje.
+        durationSeconds:
+          type: integer
+          minimum: 0
+          description: Duración total del viaje en segundos.
+        distanceKm:
+          type: [number, 'null']
+          minimum: 0
+          description: Distancia aproximada recorrida en kilómetros; null si no se informó al finalizar.
+        preliminaryCost:
+          $ref: './common.yaml#/components/schemas/Money'
+          description: Coste preliminar en EUR calculado mediante RidePricingStrategy.
+
+    Ride:
+      description: Un viaje en cualquiera de sus dos estados mutuamente excluyentes (`ActiveRide` o `FinishedRide`).
+      oneOf:
+        - $ref: '#/components/schemas/ActiveRide'
+        - $ref: '#/components/schemas/FinishedRide'
+
+    RidePage:
+      allOf:
+        - $ref: './common.yaml#/components/schemas/PageInfo'
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items: { $ref: '#/components/schemas/Ride' }
+
+    VehicleNotAvailableProblem:
+      description: >
+        409 cuando el vehículo no está disponible para iniciar el viaje (estado operativo no
+        permitido, reservado por otro usuario o ya con un viaje en curso).
+      allOf:
+        - $ref: './common.yaml#/components/schemas/Problem'
+        - type: object
+          required: [vehicleId]
+          properties:
+            type:
+              const: /problems/vehicle-not-available
+            vehicleId:
+              $ref: './common.yaml#/components/schemas/VehicleId'
+            currentState:
+              $ref: '../asyncapi/schemas/common.schema.json#/$defs/vehicleState'
+              description: Estado operativo actual del vehículo, si se conoce.
+              examples: ['RESERVED']
+
+    ActiveRideExistsProblem:
+      description: >
+        409 cuando el usuario ya tiene un viaje activo. Incluye `existingRideId` siempre que el
+        candado siga activo al leerlo tras el conflicto.
+      allOf:
+        - $ref: './common.yaml#/components/schemas/Problem'
+        - type: object
+          properties:
+            type:
+              const: /problems/active-ride-exists
+            existingRideId:
+              $ref: '#/components/schemas/RideId'
+
+    DependencyUnavailableProblem:
+      description: >
+        503 cuando una dependencia síncrona (reservations, availability o zones) no respondió tras
+        los reintentos.
+      allOf:
+        - $ref: './common.yaml#/components/schemas/Problem'
+        - type: object
+          properties:
+            type:
+              const: /problems/dependency-unavailable

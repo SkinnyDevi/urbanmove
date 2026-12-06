@@ -1,0 +1,865 @@
+openapi: 3.1.0
+info:
+  title: UrbanMove · incidents
+  version: 1.0.0
+  description: >
+    Bloque A. Gestión de incidencias reportadas por los usuarios sobre vehículos de la flota
+    (averías, vandalismo, problemas de bloqueo y vehículos desaparecidos).
+
+    Ciclo de la incidencia (patrón State): `OPEN → IN_PROGRESS` (`/start`),
+    `IN_PROGRESS → RESOLVED` (`/resolve`) y `OPEN | IN_PROGRESS → REJECTED` (`/reject`,
+    permitiendo rechazar reportes duplicados o falsas alarmas sin obligar a abrir investigación
+    primero). Una transición ilegal devuelve `409` con `type: /problems/invalid-state-transition`.
+
+    Eventos publicados: ninguno (el catálogo de eventos de dominio es cerrado).
+    Eventos consumidos: ninguno.
+
+    Integración síncrona con `availability`: al crear una incidencia (`POST /incidents`), el
+    servicio consulta `GET /availability/vehicles/{vehicleId}` (con el mismo JWT de la petición,
+    timeout de 3 s y reintentos con espera exponencial y jitter) para verificar que el vehículo
+    existe y obtener `vehicleType` y `zoneId`. Si `availability` responde `404`, se devuelve `404`;
+    si no responde tras los reintentos, se devuelve `503` (`/problems/dependency-unavailable`) y
+    el cliente puede repetir la petición con la misma `Idempotency-Key`.
+
+    Relé asíncrono a `maintenance` (D8): no bloquea al usuario. En la misma transacción DynamoDB que
+    crea la incidencia se persiste un ítem `RELAY#<incidentId>` que un proceso en segundo plano
+    reenvía a `POST /maintenance-orders` con `Idempotency-Key` igual a un UUID determinista
+    derivado del `incidentId`, token de servicio `svc-incidents` (`roles = [admin]`) y
+    `RetryPolicy` acotada (máximo 5 intentos con espera exponencial y jitter ante fallos transitorios
+    `5xx`/`429`/red). Mapeo de `IncidentType` a `maintenanceReason`: `BREAKDOWN` y `LOCK_ISSUE` →
+    `BREAKDOWN`; `VANDALISM` → `VANDALISM`; `MISSING_VEHICLE` → no abre orden de mantenimiento
+    (`maintenanceRelayStatus: NOT_APPLICABLE`, `maintenanceOrderId: null`).
+    Si `maintenance` responde `409 /problems/active-order-exists`, cuenta como éxito y se enlaza la
+    orden activa (`maintenanceOrderId = existingOrderId`, `maintenanceRelayStatus = LINKED`); si la
+    respuesta `409` omitiera `existingOrderId`, el relé consulta
+    `GET /maintenance-orders?vehicleId={vehicleId}&status=PENDING,WITHDRAWN,CHARGING,REPAIRING,READY_FOR_SERVICE`
+    para resolver el identificador.
+    Ante errores `4xx` no transitorios (distintos de `409 /problems/active-order-exists`) o al agotar
+    los 5 intentos transitorios, el relé pasa al estado terminal `FAILED`, deja log `ERROR` con
+    `correlationId`, registra `maintenanceRelayAttempts` y `maintenanceRelayLastError`, y borra el
+    ítem activo de la cola de relé para evitar bucles infinitos. Un administrador puede relanzar un
+    relé fallido mediante `POST /incidents/{incidentId}/retry-relay` (`FAILED → PENDING`).
+
+    Salud (`GET /health`): `dynamodb` es crítico (`503 DOWN` si falla); `availability` y `maintenance`
+    se reportan en `checks` como no críticos para evitar reinicios en cascada.
+servers:
+  - url: http://localhost:8095
+    description: Local (docker-compose)
+security:
+  - bearerJwt: []
+tags:
+  - name: incidents
+  - name: actions
+  - name: health
+
+paths:
+  /health:
+    get:
+      tags: [health]
+      operationId: getHealth
+      security: []
+      responses:
+        '200': { $ref: './common.yaml#/components/responses/Health' }
+        '503': { $ref: './common.yaml#/components/responses/Unhealthy' }
+
+  /incidents:
+    post:
+      tags: [incidents]
+      operationId: reportIncident
+      summary: Reporta una nueva incidencia sobre un vehículo (estado OPEN)
+      description: >
+        Roles: user. El usuario que reporta (`userId`) se toma del claim `sub` del JWT.
+        Consulta síncronamente `GET /availability/vehicles/{vehicleId}` (timeout 3 s, reintentos)
+        para comprobar que el vehículo existe y obtener su `vehicleType` y `zoneId`.
+        Para `BREAKDOWN`, `LOCK_ISSUE` y `VANDALISM` guarda el ítem `RELAY#<incidentId>` en la
+        misma transacción DynamoDB (`maintenanceRelayStatus: PENDING`) para abrir o enlazar una
+        orden en `maintenance` en segundo plano; para `MISSING_VEHICLE` no se abre orden
+        (`maintenanceRelayStatus: NOT_APPLICABLE`, `maintenanceOrderId: null`).
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - $ref: './common.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReportIncidentRequest' }
+            example:
+              vehicleId: veh-0042
+              type: BREAKDOWN
+              description: Rear brake cable is loose and does not stop the scooter safely.
+              location:
+                lat: 28.0725
+                lon: -15.4514
+      responses:
+        '201':
+          description: Incidencia creada en estado OPEN.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+            Location:
+              description: Ruta relativa de la incidencia creada (`/incidents/{incidentId}`).
+              schema:
+                type: string
+                format: uri-reference
+                examples: ['/incidents/inc-0089']
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Incident' }
+              example:
+                incidentId: inc-0089
+                vehicleId: veh-0042
+                vehicleType: SCOOTER
+                zoneId: tafira
+                userId: usr-0007
+                type: BREAKDOWN
+                description: Rear brake cable is loose and does not stop the scooter safely.
+                location:
+                  lat: 28.0725
+                  lon: -15.4514
+                status: OPEN
+                technicianId: null
+                maintenanceOrderId: null
+                maintenanceRelayStatus: PENDING
+                maintenanceRelayAttempts: 0
+                maintenanceRelayLastError: null
+                resolution: null
+                rejectionReason: null
+                reportedAt: '2026-11-15T10:30:00.000Z'
+                startedAt: null
+                closedAt: null
+        '200':
+          description: Repetición con la misma Idempotency-Key; devuelve la incidencia ya creada.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Incident' }
+              example:
+                incidentId: inc-0089
+                vehicleId: veh-0042
+                vehicleType: SCOOTER
+                zoneId: tafira
+                userId: usr-0007
+                type: BREAKDOWN
+                description: Rear brake cable is loose and does not stop the scooter safely.
+                location:
+                  lat: 28.0725
+                  lon: -15.4514
+                status: OPEN
+                technicianId: null
+                maintenanceOrderId: null
+                maintenanceRelayStatus: PENDING
+                maintenanceRelayAttempts: 0
+                maintenanceRelayLastError: null
+                resolution: null
+                rejectionReason: null
+                reportedAt: '2026-11-15T10:30:00.000Z'
+                startedAt: null
+                closedAt: null
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/VehicleNotFound' }
+        '409': { $ref: '#/components/responses/IdempotencyKeyReused' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
+
+    get:
+      tags: [incidents]
+      operationId: listIncidents
+      summary: Lista incidencias con filtros
+      description: >
+        Roles: user (solo sus propias incidencias, filtradas por el `sub` del JWT; si indica un
+        parámetro `userId` distinto de su `sub`, devuelve 403), maintenance, admin (pueden
+        consultar todas las incidencias aplicando cualquiera de los filtros).
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - name: status
+          in: query
+          required: false
+          style: form
+          explode: false
+          description: Uno o varios estados separados por comas, p. ej. OPEN,IN_PROGRESS.
+          schema:
+            type: array
+            items: { $ref: '#/components/schemas/IncidentStatus' }
+        - name: type
+          in: query
+          required: false
+          description: Filtra por tipo de incidencia.
+          schema: { $ref: '#/components/schemas/IncidentType' }
+        - name: vehicleId
+          in: query
+          required: false
+          description: Filtra por vehículo afectado.
+          schema: { $ref: './common.yaml#/components/schemas/VehicleId' }
+        - $ref: './common.yaml#/components/parameters/ZoneIdQuery'
+        - name: userId
+          in: query
+          required: false
+          description: >
+            Filtra por el usuario que reportó la incidencia. Con rol `user`, solo puede coincidir
+            con el `sub` del JWT; indicar otro `userId` devuelve 403.
+          schema: { $ref: './common.yaml#/components/schemas/UserId' }
+        - name: technicianId
+          in: query
+          required: false
+          description: Filtra por el técnico asignado a la incidencia.
+          schema: { $ref: './common.yaml#/components/schemas/UserId' }
+        - $ref: './common.yaml#/components/parameters/Limit'
+        - $ref: './common.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Página de incidencias que cumplen los filtros, las más recientes primero.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IncidentPage' }
+              example:
+                nextCursor: null
+                items:
+                  - incidentId: inc-0090
+                    vehicleId: veh-0019
+                    vehicleType: BIKE
+                    zoneId: mesa-y-lopez
+                    userId: usr-0007
+                    type: MISSING_VEHICLE
+                    description: Bike was not found at the designated parking rack in Mesa y Lopez.
+                    status: OPEN
+                    technicianId: null
+                    maintenanceOrderId: null
+                    maintenanceRelayStatus: NOT_APPLICABLE
+                    maintenanceRelayAttempts: 0
+                    maintenanceRelayLastError: null
+                    resolution: null
+                    rejectionReason: null
+                    reportedAt: '2026-11-15T11:05:00.000Z'
+                    startedAt: null
+                    closedAt: null
+                  - incidentId: inc-0089
+                    vehicleId: veh-0042
+                    vehicleType: SCOOTER
+                    zoneId: tafira
+                    userId: usr-0007
+                    type: BREAKDOWN
+                    description: Rear brake cable is loose and does not stop the scooter safely.
+                    location:
+                      lat: 28.0725
+                      lon: -15.4514
+                    status: OPEN
+                    technicianId: null
+                    maintenanceOrderId: mnt-0012
+                    maintenanceRelayStatus: LINKED
+                    maintenanceRelayAttempts: 1
+                    maintenanceRelayLastError: null
+                    resolution: null
+                    rejectionReason: null
+                    reportedAt: '2026-11-15T10:30:00.000Z'
+                    startedAt: null
+                    closedAt: null
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+
+  /incidents/{incidentId}:
+    get:
+      tags: [incidents]
+      operationId: getIncident
+      summary: Consulta una incidencia por su identificador
+      description: >
+        Roles: user (solo si es quien la reportó, es decir `sub == incident.userId`; consultar
+        la incidencia de otro usuario devuelve 403), maintenance, admin.
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - $ref: '#/components/parameters/IncidentIdPath'
+      responses:
+        '200':
+          description: La incidencia en su estado actual.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Incident' }
+              example:
+                incidentId: inc-0089
+                vehicleId: veh-0042
+                vehicleType: SCOOTER
+                zoneId: tafira
+                userId: usr-0007
+                type: BREAKDOWN
+                description: Rear brake cable is loose and does not stop the scooter safely.
+                location:
+                  lat: 28.0725
+                  lon: -15.4514
+                status: OPEN
+                technicianId: null
+                maintenanceOrderId: mnt-0012
+                maintenanceRelayStatus: LINKED
+                maintenanceRelayAttempts: 1
+                maintenanceRelayLastError: null
+                resolution: null
+                rejectionReason: null
+                reportedAt: '2026-11-15T10:30:00.000Z'
+                startedAt: null
+                closedAt: null
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './common.yaml#/components/responses/NotFound' }
+
+  /incidents/{incidentId}/start:
+    post:
+      tags: [actions]
+      operationId: startIncident
+      summary: OPEN → IN_PROGRESS
+      description: >
+        Roles: maintenance, admin. Inicia la atención o investigación de una incidencia abierta.
+        El técnico asignado (`technicianId`) es el `sub` del JWT y se registra `startedAt`.
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - $ref: './common.yaml#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IncidentIdPath'
+      responses:
+        '200':
+          description: La incidencia en estado IN_PROGRESS (o resultado ya aplicado si se repite la Idempotency-Key).
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Incident' }
+              example:
+                incidentId: inc-0089
+                vehicleId: veh-0042
+                vehicleType: SCOOTER
+                zoneId: tafira
+                userId: usr-0007
+                type: BREAKDOWN
+                description: Rear brake cable is loose and does not stop the scooter safely.
+                location:
+                  lat: 28.0725
+                  lon: -15.4514
+                status: IN_PROGRESS
+                technicianId: usr-0102
+                maintenanceOrderId: mnt-0012
+                maintenanceRelayStatus: LINKED
+                maintenanceRelayAttempts: 1
+                maintenanceRelayLastError: null
+                resolution: null
+                rejectionReason: null
+                reportedAt: '2026-11-15T10:30:00.000Z'
+                startedAt: '2026-11-15T10:45:00.000Z'
+                closedAt: null
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './common.yaml#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/IncidentActionConflict' }
+
+  /incidents/{incidentId}/resolve:
+    post:
+      tags: [actions]
+      operationId: resolveIncident
+      summary: IN_PROGRESS → RESOLVED
+      description: >
+        Roles: maintenance, admin. Cierra una incidencia en curso como resuelta, registrando el
+        detalle de la resolución (`resolution`) y la fecha de cierre (`closedAt`).
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - $ref: './common.yaml#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IncidentIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ResolveIncidentRequest' }
+            example:
+              resolution: Replaced rear brake cable and verified stopping distance under maintenance order mnt-0012.
+      responses:
+        '200':
+          description: La incidencia en estado RESOLVED (o resultado ya aplicado si se repite la Idempotency-Key).
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Incident' }
+              example:
+                incidentId: inc-0089
+                vehicleId: veh-0042
+                vehicleType: SCOOTER
+                zoneId: tafira
+                userId: usr-0007
+                type: BREAKDOWN
+                description: Rear brake cable is loose and does not stop the scooter safely.
+                location:
+                  lat: 28.0725
+                  lon: -15.4514
+                status: RESOLVED
+                technicianId: usr-0102
+                maintenanceOrderId: mnt-0012
+                maintenanceRelayStatus: LINKED
+                maintenanceRelayAttempts: 1
+                maintenanceRelayLastError: null
+                resolution: Replaced rear brake cable and verified stopping distance under maintenance order mnt-0012.
+                rejectionReason: null
+                reportedAt: '2026-11-15T10:30:00.000Z'
+                startedAt: '2026-11-15T10:45:00.000Z'
+                closedAt: '2026-11-15T12:10:00.000Z'
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './common.yaml#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/IncidentActionConflict' }
+
+  /incidents/{incidentId}/reject:
+    post:
+      tags: [actions]
+      operationId: rejectIncident
+      summary: OPEN | IN_PROGRESS → REJECTED
+      description: >
+        Roles: maintenance, admin. Rechaza una incidencia abierta o en curso (por ejemplo, reporte
+        duplicado o falsa alarma) sin obligar a abrir investigación previa. Registra el motivo en
+        `rejectionReason` y la fecha de cierre en `closedAt`.
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - $ref: './common.yaml#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IncidentIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RejectIncidentRequest' }
+            example:
+              reason: Duplicate report; vehicle veh-0019 was already located in mesa-y-lopez.
+      responses:
+        '200':
+          description: La incidencia en estado REJECTED (o resultado ya aplicado si se repite la Idempotency-Key).
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Incident' }
+              example:
+                incidentId: inc-0090
+                vehicleId: veh-0019
+                vehicleType: BIKE
+                zoneId: mesa-y-lopez
+                userId: usr-0007
+                type: MISSING_VEHICLE
+                description: Bike was not found at the designated parking rack in Mesa y Lopez.
+                status: REJECTED
+                technicianId: null
+                maintenanceOrderId: null
+                maintenanceRelayStatus: NOT_APPLICABLE
+                maintenanceRelayAttempts: 0
+                maintenanceRelayLastError: null
+                resolution: null
+                rejectionReason: Duplicate report; vehicle veh-0019 was already located in mesa-y-lopez.
+                reportedAt: '2026-11-15T11:05:00.000Z'
+                startedAt: null
+                closedAt: '2026-11-15T11:12:00.000Z'
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './common.yaml#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/IncidentActionConflict' }
+
+  /incidents/{incidentId}/retry-relay:
+    post:
+      tags: [actions]
+      operationId: retryMaintenanceRelay
+      summary: Relanza el relé hacia maintenance (maintenanceRelayStatus FAILED → PENDING)
+      description: >
+        Roles: admin. Permite reencolar manualmente (`RELAY#<incidentId>`) el envío a
+        `POST /maintenance-orders` para una incidencia activa (`status` en `OPEN` o `IN_PROGRESS`)
+        cuyo relé terminó en estado `FAILED` tras corregir la causa raíz (por ejemplo, un error de
+        configuración o una caída prolongada de `maintenance`). Reinicia `maintenanceRelayStatus` a
+        `PENDING`, reinicia `maintenanceRelayAttempts` a `0` (nuevo presupuesto de 5 intentos),
+        limpia `maintenanceRelayLastError` y conserva el mismo `Idempotency-Key` determinista
+        derivado del `incidentId`. Si la incidencia ya está cerrada (`RESOLVED` o `REJECTED`) o
+        `maintenanceRelayStatus` no es `FAILED`, devuelve `409 /problems/invalid-state-transition`
+        con `action: RETRY_RELAY` y `currentState` igual al estado de la incidencia (`RESOLVED` o
+        `REJECTED`) cuando está cerrada, o al valor de `maintenanceRelayStatus` (`PENDING`, `LINKED`
+        o `NOT_APPLICABLE`) cuando el relé no está en `FAILED`.
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - $ref: './common.yaml#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IncidentIdPath'
+      responses:
+        '200':
+          description: Relé reencolado en estado PENDING con contador reiniciado (o resultado ya aplicado si se repite la Idempotency-Key).
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Incident' }
+              example:
+                incidentId: inc-0089
+                vehicleId: veh-0042
+                vehicleType: SCOOTER
+                zoneId: tafira
+                userId: usr-0007
+                type: BREAKDOWN
+                description: Rear brake cable is loose and does not stop the scooter safely.
+                location:
+                  lat: 28.0725
+                  lon: -15.4514
+                status: OPEN
+                technicianId: null
+                maintenanceOrderId: null
+                maintenanceRelayStatus: PENDING
+                maintenanceRelayAttempts: 0
+                maintenanceRelayLastError: null
+                resolution: null
+                rejectionReason: null
+                reportedAt: '2026-11-15T10:30:00.000Z'
+                startedAt: null
+                closedAt: null
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './common.yaml#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/RetryRelayConflict' }
+
+components:
+  securitySchemes:
+    bearerJwt: { $ref: './common.yaml#/components/securitySchemes/bearerJwt' }
+
+  parameters:
+    IncidentIdPath:
+      name: incidentId
+      in: path
+      required: true
+      description: Identificador único de la incidencia.
+      schema: { $ref: '#/components/schemas/IncidentId' }
+
+  responses:
+    VehicleNotFound:
+      description: El vehículo indicado no existe en el servicio `availability`.
+      headers:
+        X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+      content:
+        application/problem+json:
+          schema: { $ref: './common.yaml#/components/schemas/Problem' }
+          example:
+            type: /problems/not-found
+            title: Not found
+            status: 404
+            detail: Vehicle veh-9999 was not found in availability.
+            instance: /incidents
+            correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+
+    IdempotencyKeyReused:
+      description: >
+        La cabecera `Idempotency-Key` ya se utilizó para otra operación o con otro cuerpo
+        (`type: /problems/idempotency-key-reused`).
+      headers:
+        X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+      content:
+        application/problem+json:
+          schema: { $ref: './common.yaml#/components/schemas/Problem' }
+          example:
+            type: /problems/idempotency-key-reused
+            title: Idempotency key reused
+            status: 409
+            detail: Idempotency-Key was already used for a different operation or payload.
+            instance: /incidents
+            correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+
+    IncidentActionConflict:
+      description: >
+        La acción no se puede aplicar. El campo `type` indica el motivo:
+        `/problems/invalid-state-transition` (con `currentState` y `action`),
+        `/problems/concurrent-update` (otra petición modificó la incidencia a la vez; volver a
+        leerla y reintentar) o `/problems/idempotency-key-reused` (la clave ya se usó para otra
+        operación).
+      headers:
+        X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+      content:
+        application/problem+json:
+          schema:
+            anyOf:
+              - $ref: './common.yaml#/components/schemas/InvalidStateTransitionProblem'
+              - $ref: './common.yaml#/components/schemas/Problem'
+          examples:
+            invalidStateTransition:
+              summary: Transición de estado no permitida
+              value:
+                type: /problems/invalid-state-transition
+                title: Invalid state transition
+                status: 409
+                detail: Cannot perform action 'RESOLVE' on incident inc-0089 in state OPEN.
+                instance: /incidents/inc-0089/resolve
+                correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+                currentState: OPEN
+                action: RESOLVE
+            concurrentUpdate:
+              summary: Conflicto de bloqueo optimista
+              value:
+                type: /problems/concurrent-update
+                title: Concurrent update
+                status: 409
+                detail: Incident inc-0089 was modified concurrently; reload and retry.
+                instance: /incidents/inc-0089/start
+                correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+            idempotencyKeyReused:
+              summary: Clave de idempotencia reutilizada
+              value:
+                type: /problems/idempotency-key-reused
+                title: Idempotency key reused
+                status: 409
+                detail: Idempotency-Key was already used for a different operation.
+                instance: /incidents/inc-0089/start
+                correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+
+    RetryRelayConflict:
+      description: >
+        No se puede relanzar el relé hacia `maintenance`. El campo `type` indica el motivo:
+        `/problems/invalid-state-transition` con `action: RETRY_RELAY` y `currentState` igual al
+        estado de la incidencia (`RESOLVED` o `REJECTED`) si la incidencia ya está cerrada, o al
+        valor de `maintenanceRelayStatus` (`PENDING`, `LINKED` o `NOT_APPLICABLE`) si el relé no
+        está en `FAILED`; `/problems/concurrent-update` si otra petición modificó la incidencia a
+        la vez; o `/problems/idempotency-key-reused` si la clave se usó para otra operación.
+      headers:
+        X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+      content:
+        application/problem+json:
+          schema:
+            anyOf:
+              - $ref: './common.yaml#/components/schemas/InvalidStateTransitionProblem'
+              - $ref: './common.yaml#/components/schemas/Problem'
+          examples:
+            relayNotFailed:
+              summary: El relé no está en estado FAILED (p. ej. ya LINKED)
+              value:
+                type: /problems/invalid-state-transition
+                title: Invalid state transition
+                status: 409
+                detail: Cannot perform action 'RETRY_RELAY' on incident inc-0089 while maintenanceRelayStatus is LINKED.
+                instance: /incidents/inc-0089/retry-relay
+                correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+                currentState: LINKED
+                action: RETRY_RELAY
+            incidentClosed:
+              summary: La incidencia ya está cerrada (RESOLVED o REJECTED)
+              value:
+                type: /problems/invalid-state-transition
+                title: Invalid state transition
+                status: 409
+                detail: Cannot perform action 'RETRY_RELAY' on closed incident inc-0089 in state RESOLVED.
+                instance: /incidents/inc-0089/retry-relay
+                correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+                currentState: RESOLVED
+                action: RETRY_RELAY
+            concurrentUpdate:
+              summary: Conflicto de bloqueo optimista
+              value:
+                type: /problems/concurrent-update
+                title: Concurrent update
+                status: 409
+                detail: Incident inc-0089 was modified concurrently; reload and retry.
+                instance: /incidents/inc-0089/retry-relay
+                correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+            idempotencyKeyReused:
+              summary: Clave de idempotencia reutilizada
+              value:
+                type: /problems/idempotency-key-reused
+                title: Idempotency key reused
+                status: 409
+                detail: Idempotency-Key was already used for a different operation.
+                instance: /incidents/inc-0089/retry-relay
+                correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+
+    DependencyUnavailable:
+      description: >
+        El servicio `availability` no respondió a tiempo tras los reintentos configurados;
+        se puede repetir la petición con la misma `Idempotency-Key`.
+      headers:
+        X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/DependencyUnavailableProblem' }
+          example:
+            type: /problems/dependency-unavailable
+            title: Dependency unavailable
+            status: 503
+            detail: Dependency availability did not respond after retries; retry with the same Idempotency-Key.
+            instance: /incidents
+            correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+
+  schemas:
+    IncidentId:
+      type: string
+      pattern: '^inc-[a-z0-9-]+$'
+      description: Identificador único de la incidencia.
+      examples: ['inc-0089']
+
+    IncidentType:
+      type: string
+      enum: [BREAKDOWN, VANDALISM, LOCK_ISSUE, MISSING_VEHICLE]
+      description: >
+        Tipo de incidencia reportada: `BREAKDOWN` (avería; relé a maintenance con motivo
+        `BREAKDOWN`), `VANDALISM` (vandalismo; relé con motivo `VANDALISM`), `LOCK_ISSUE` (fallo
+        de bloqueo; relé con motivo `BREAKDOWN`) y `MISSING_VEHICLE` (vehículo desaparecido; no
+        abre orden de mantenimiento).
+
+    IncidentStatus:
+      type: string
+      enum: [OPEN, IN_PROGRESS, RESOLVED, REJECTED]
+      description: >
+        Estado del ciclo de vida de la incidencia: `OPEN` (abierta), `IN_PROGRESS` (en curso),
+        `RESOLVED` (resuelta) o `REJECTED` (rechazada).
+
+    MaintenanceRelayStatus:
+      type: string
+      enum: [NOT_APPLICABLE, PENDING, LINKED, FAILED]
+      description: >
+        Estado del relé asíncrono hacia `maintenance` (ítem `RELAY#<incidentId>` en DynamoDB):
+        `NOT_APPLICABLE` (incidencias `MISSING_VEHICLE`, que no abren orden de mantenimiento),
+        `PENDING` (pendiente de envío o reintento acotado hacia `POST /maintenance-orders`),
+        `LINKED` (orden creada o enlazada a la orden activa existente tras recibir
+        `409 /problems/active-order-exists`), `FAILED` (error `4xx` no reintentable o agotados
+        los 5 intentos transitorios; el motivo queda en `maintenanceRelayLastError`).
+
+    ReportIncidentRequest:
+      type: object
+      additionalProperties: false
+      required: [vehicleId, type, description]
+      properties:
+        vehicleId: { $ref: './common.yaml#/components/schemas/VehicleId' }
+        type: { $ref: '#/components/schemas/IncidentType' }
+        description:
+          type: string
+          minLength: 1
+          maxLength: 1000
+          description: Descripción del problema observado por el usuario.
+          examples: ['Rear brake cable is loose and does not stop the scooter safely.']
+        location:
+          $ref: './common.yaml#/components/schemas/Location'
+          description: Ubicación aproximada donde se detectó la incidencia (opcional).
+
+    ResolveIncidentRequest:
+      type: object
+      additionalProperties: false
+      required: [resolution]
+      properties:
+        resolution:
+          type: string
+          minLength: 1
+          maxLength: 1000
+          description: Resumen de la resolución aplicada a la incidencia.
+          examples: ['Replaced rear brake cable and verified stopping distance under maintenance order mnt-0012.']
+
+    RejectIncidentRequest:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Motivo por el cual se rechaza la incidencia.
+          examples: ['Duplicate report; vehicle veh-0019 was already located in mesa-y-lopez.']
+
+    Incident:
+      type: object
+      additionalProperties: false
+      required:
+        - incidentId
+        - vehicleId
+        - vehicleType
+        - zoneId
+        - userId
+        - type
+        - description
+        - status
+        - technicianId
+        - maintenanceOrderId
+        - maintenanceRelayStatus
+        - maintenanceRelayAttempts
+        - maintenanceRelayLastError
+        - resolution
+        - rejectionReason
+        - reportedAt
+        - startedAt
+        - closedAt
+      properties:
+        incidentId: { $ref: '#/components/schemas/IncidentId' }
+        vehicleId: { $ref: './common.yaml#/components/schemas/VehicleId' }
+        vehicleType: { $ref: './common.yaml#/components/schemas/VehicleType' }
+        zoneId: { $ref: './common.yaml#/components/schemas/ZoneId' }
+        userId:
+          $ref: './common.yaml#/components/schemas/UserId'
+          description: Usuario que reportó la incidencia (claim `sub` del JWT).
+        type: { $ref: '#/components/schemas/IncidentType' }
+        description:
+          type: string
+          minLength: 1
+          maxLength: 1000
+          description: Descripción del problema reportado por el usuario.
+        location:
+          $ref: './common.yaml#/components/schemas/Location'
+          description: Ubicación aproximada de la incidencia; omitida si el usuario no la proporcionó.
+        status: { $ref: '#/components/schemas/IncidentStatus' }
+        technicianId:
+          type: [string, 'null']
+          pattern: '^usr-[a-z0-9-]+$'
+          description: >
+            userId del técnico asignado al iniciar la atención (mismo formato que
+            common.schema.json#/$defs/userId); null en OPEN o si se rechazó directamente desde OPEN.
+        maintenanceOrderId:
+          type: [string, 'null']
+          pattern: '^mnt-[a-z0-9-]+$'
+          description: >
+            Identificador de la orden de mantenimiento asociada tras el relé (mismo formato que
+            maintenance.yaml#/components/schemas/MaintenanceOrderId); null si
+            maintenanceRelayStatus es PENDING, NOT_APPLICABLE o FAILED.
+        maintenanceRelayStatus: { $ref: '#/components/schemas/MaintenanceRelayStatus' }
+        maintenanceRelayAttempts:
+          type: integer
+          minimum: 0
+          description: Número de intentos de envío realizados en el ciclo actual del relé hacia `maintenance` (0 si aún no se ha intentado, es `NOT_APPLICABLE` o se acaba de relanzar con `/retry-relay`).
+        maintenanceRelayLastError:
+          type: [string, 'null']
+          maxLength: 500
+          description: Último error resumido registrado por el relé en caso de reintento fallido o estado `FAILED`; `null` si no hubo error o si ya está `LINKED`.
+        resolution:
+          type: [string, 'null']
+          maxLength: 1000
+          description: Detalle de la resolución aplicada; solo presente en RESOLVED, null en el resto.
+        rejectionReason:
+          type: [string, 'null']
+          maxLength: 500
+          description: Motivo del rechazo; solo presente en REJECTED, null en el resto.
+        reportedAt:
+          type: string
+          format: date-time
+          description: Instante UTC en que se reportó la incidencia.
+        startedAt:
+          type: [string, 'null']
+          format: date-time
+          description: Instante UTC en que se inició la investigación (/start); null en OPEN o si se rechazó desde OPEN.
+        closedAt:
+          type: [string, 'null']
+          format: date-time
+          description: Instante UTC en que la incidencia pasó a RESOLVED o REJECTED; null mientras esté activa.
+
+    IncidentPage:
+      allOf:
+        - $ref: './common.yaml#/components/schemas/PageInfo'
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items: { $ref: '#/components/schemas/Incident' }
+
+    DependencyUnavailableProblem:
+      description: >
+        503 cuando `availability` no respondió tras los reintentos configurados.
+        Se puede repetir la petición con la misma `Idempotency-Key`.
+      allOf:
+        - $ref: './common.yaml#/components/schemas/Problem'
+        - type: object
+          properties:
+            type:
+              const: /problems/dependency-unavailable

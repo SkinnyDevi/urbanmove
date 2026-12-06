@@ -1,0 +1,480 @@
+openapi: 3.1.0
+info:
+  title: UrbanMove · profiles
+  version: 1.0.0
+  description: >
+    Bloque A. Gestión de datos personales, preferencias y baja lógica de los usuarios de UrbanMove.
+    No valida credenciales ni emite tokens JWT (responsabilidad exclusiva del servicio `identity`,
+    AGENTS.md 2); únicamente verifica el JWT recibido mediante `bearerJwt`.
+
+    Eventos consumidos: `UserRegistered` desde `profiles-queue` (consumidor idempotente por
+    `eventId`), que crea el perfil inicial con `userId`, `email` y `fullName`.
+    Eventos publicados: ninguno.
+
+    Integración síncrona: en `PATCH /profiles/me`, si se indica un `homeZoneId` distinto de `null`,
+    se comprueba que la zona existe llamando al servicio `zones` (`GET /zones/{zoneId}`, reenviando
+    el JWT y `X-Correlation-Id`, con timeout de 3 s y reintentos ante fallos transitorios). Si la
+    zona no existe devuelve `400 /problems/validation`; si `zones` no responde tras los reintentos
+    devuelve `503 /problems/dependency-unavailable`.
+
+    Bloqueo optimista: `PATCH /profiles/me` exige `version` en el cuerpo y comprueba que coincide
+    con la versión almacenada; si otra petición modificó el perfil en paralelo devuelve
+    `409 /problems/concurrent-update`.
+
+    Baja lógica: `DELETE /profiles/me` marca `status: DELETED`, fija `deletedAt` y borra los datos
+    personales (`email: null`, `fullName: null`, `phone: null`, `homeZoneId: null`,
+    `preferredVehicleType: null`, `notificationsEnabled: false`). Es el **primer paso obligatorio**
+    del flujo de baja en `user-app` (antes de `DELETE /auth/me` en `identity`, ambos idempotentes).
+    Si el usuario solicita `DELETE /profiles/me` antes de que llegue su evento `UserRegistered`,
+    `profiles` escribe una lápida `PROFILE#<userId>` en estado `DELETED` y devuelve `204`; cuando
+    llegue el `UserRegistered` retrasado, el consumidor idempotente ve la lápida existente, marca
+    `PROCESSED#<eventId>` y hace ACK sin resucitar los datos personales.
+    Semántica tras la baja: `GET /profiles/me` devuelve `404` (el usuario ya no tiene perfil activo),
+    `PATCH /profiles/me` devuelve `409 /problems/invalid-state-transition` (transición ilegal sobre un
+    agregado en estado `DELETED`) y `GET /profiles/{userId}` (solo `admin` humano) devuelve `200` con
+    los datos personales a `null` para auditoría.
+
+    Salud (`GET /health`): `dynamodb` es crítico (`503 DOWN` si falla); `sqs` y `zones` se reportan
+    en `checks` como no críticos para evitar reinicios en cascada cuando `zones` o SQS sufren una
+    interrupción temporal.
+servers:
+  - url: http://localhost:8092
+    description: Local (docker-compose)
+security:
+  - bearerJwt: []
+tags:
+  - name: profiles
+  - name: health
+
+paths:
+  /health:
+    get:
+      tags: [health]
+      operationId: getHealth
+      security: []
+      responses:
+        '200': { $ref: './common.yaml#/components/responses/Health' }
+        '503': { $ref: './common.yaml#/components/responses/Unhealthy' }
+
+  /profiles/me:
+    get:
+      tags: [profiles]
+      operationId: getMyProfile
+      summary: Obtiene el perfil del usuario autenticado
+      description: >
+        Roles: user. El identificador del perfil se toma siempre del claim `sub` del JWT (un usuario
+        solo accede a su propio perfil; un rol distinto de `user` recibe 403). Devuelve 404 si el
+        perfil aún no ha sido proyectado desde `UserRegistered` o si ya fue dado de baja lógica
+        (`status: DELETED`).
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Perfil activo del usuario autenticado.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Profile' }
+              example:
+                userId: usr-0007
+                email: laura@example.com
+                fullName: Laura Santana
+                phone: '+34 612 345 678'
+                preferredVehicleType: SCOOTER
+                homeZoneId: tafira
+                notificationsEnabled: true
+                status: ACTIVE
+                version: 2
+                createdAt: '2026-11-15T08:55:01.000Z'
+                updatedAt: '2026-11-15T09:10:00.000Z'
+                deletedAt: null
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/ActiveProfileNotFound' }
+
+    patch:
+      tags: [profiles]
+      operationId: updateMyProfile
+      summary: Actualiza los datos personales y preferencias del usuario autenticado
+      description: >
+        Roles: user. Solo modifica el perfil del usuario autenticado (claim `sub` del JWT; un rol
+        distinto de `user` recibe 403). Exige `version` para bloqueo optimista; si la versión cambió
+        en paralelo devuelve `409 /problems/concurrent-update`. Si el perfil está en estado
+        `DELETED`, devuelve `409 /problems/invalid-state-transition`. Si se envía un `homeZoneId`
+        no nulo, se valida contra el servicio `zones` (`GET /zones/{zoneId}`, reenviando JWT y
+        `X-Correlation-Id`, timeout de 3 s y reintentos): una zona inexistente devuelve
+        `400 /problems/validation` y un fallo de `zones` devuelve
+        `503 /problems/dependency-unavailable`. Devuelve 404 si el perfil aún no ha sido proyectado
+        desde `UserRegistered`. Los campos omitidos no se modifican; enviar `null` en `phone`,
+        `preferredVehicleType` o `homeZoneId` borra su valor.
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateProfileRequest' }
+            examples:
+              updatePreferences:
+                summary: Actualizar nombre, teléfono, zona habitual y preferencias
+                value:
+                  version: 1
+                  fullName: Laura Santana
+                  phone: '+34 612 345 678'
+                  preferredVehicleType: SCOOTER
+                  homeZoneId: tafira
+                  notificationsEnabled: true
+              clearOptionalFields:
+                summary: Borrar campos opcionales enviando null
+                value:
+                  version: 2
+                  phone: null
+                  preferredVehicleType: null
+                  homeZoneId: null
+                  notificationsEnabled: false
+      responses:
+        '200':
+          description: Perfil actualizado con la versión incrementada.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Profile' }
+              example:
+                userId: usr-0007
+                email: laura@example.com
+                fullName: Laura Santana
+                phone: '+34 612 345 678'
+                preferredVehicleType: SCOOTER
+                homeZoneId: tafira
+                notificationsEnabled: true
+                status: ACTIVE
+                version: 2
+                createdAt: '2026-11-15T08:55:01.000Z'
+                updatedAt: '2026-11-15T09:10:00.000Z'
+                deletedAt: null
+        '400': { $ref: '#/components/responses/ProfileValidationError' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './common.yaml#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/ProfileUpdateConflict' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
+
+    delete:
+      tags: [profiles]
+      operationId: deleteMyProfile
+      summary: Da de baja lógica el perfil del usuario autenticado
+      description: >
+        Roles: user. Solo da de baja el perfil del usuario autenticado (claim `sub` del JWT; un rol
+        distinto de `user` recibe 403). Debe ejecutarse antes de `DELETE /auth/me` en `identity`.
+        Marca `status: DELETED`, fija `deletedAt` y borra los datos personales (`email: null`,
+        `fullName: null`, `phone: null`, `homeZoneId: null`, `preferredVehicleType: null`,
+        `notificationsEnabled: false`). Es idempotente: repetir `DELETE /profiles/me` sobre un perfil
+        ya dado de baja devuelve `204` sin alterar `deletedAt`. Si el evento `UserRegistered` aún no
+        había llegado, escribe igualmente la lápida `PROFILE#<userId>` en estado `DELETED` y devuelve
+        `204`, de modo que un `UserRegistered` tardío no pueda resucitar datos personales.
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+      responses:
+        '204':
+          description: Perfil dado de baja lógica (o ya se encontraba en estado DELETED, o lápida registrada antes de recibir UserRegistered). Sin cuerpo.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+
+  /profiles/{userId}:
+    get:
+      tags: [profiles]
+      operationId: getProfileByUserId
+      summary: Consulta cualquier perfil por userId (incluidos perfiles en estado DELETED)
+      description: >
+        Roles: admin (solo cuentas humanas; los tokens de servicio con `sub = svc-*` reciben `403`).
+        Permite consultar cualquier perfil por su `userId`, incluidos perfiles en estado `DELETED`
+        para auditar la baja lógica y verificar que los datos personales han sido anulados.
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - name: userId
+          in: path
+          required: true
+          description: Identificador del usuario cuyo perfil se consulta.
+          schema: { $ref: './common.yaml#/components/schemas/UserId' }
+      responses:
+        '200':
+          description: Perfil del usuario (activo o dado de baja lógica).
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Profile' }
+              examples:
+                activeProfile:
+                  summary: Perfil en estado ACTIVE
+                  value:
+                    userId: usr-0007
+                    email: laura@example.com
+                    fullName: Laura Santana
+                    phone: '+34 612 345 678'
+                    preferredVehicleType: SCOOTER
+                    homeZoneId: tafira
+                    notificationsEnabled: true
+                    status: ACTIVE
+                    version: 2
+                    createdAt: '2026-11-15T08:55:01.000Z'
+                    updatedAt: '2026-11-15T09:10:00.000Z'
+                    deletedAt: null
+                deletedProfile:
+                  summary: Perfil en estado DELETED (auditoría de baja lógica)
+                  value:
+                    userId: usr-0007
+                    email: null
+                    fullName: null
+                    phone: null
+                    preferredVehicleType: null
+                    homeZoneId: null
+                    notificationsEnabled: false
+                    status: DELETED
+                    version: 3
+                    createdAt: '2026-11-15T08:55:01.000Z'
+                    updatedAt: '2026-11-20T18:45:00.000Z'
+                    deletedAt: '2026-11-20T18:45:00.000Z'
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './common.yaml#/components/responses/NotFound' }
+
+components:
+  securitySchemes:
+    bearerJwt: { $ref: './common.yaml#/components/securitySchemes/bearerJwt' }
+
+  responses:
+    ActiveProfileNotFound:
+      description: >
+        El perfil del usuario autenticado aún no ha sido proyectado desde `UserRegistered` o ya fue
+        dado de baja lógica (`DELETED`).
+      headers:
+        X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+      content:
+        application/problem+json:
+          schema: { $ref: './common.yaml#/components/schemas/Problem' }
+          example:
+            type: /problems/not-found
+            title: Not found
+            status: 404
+            detail: Active profile not found for user usr-0007.
+            instance: /profiles/me
+            correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+
+    ProfileValidationError:
+      description: >
+        Petición inválida (`type: /problems/validation`): incumple el esquema, contiene campos
+        desconocidos o el `homeZoneId` indicado no existe en el servicio `zones`. Todos los errores
+        de validación se devuelven juntos en `errors[]`.
+      headers:
+        X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+      content:
+        application/problem+json:
+          schema: { $ref: './common.yaml#/components/schemas/Problem' }
+          examples:
+            unknownZone:
+              summary: Zona habitual inexistente en zones
+              value:
+                type: /problems/validation
+                title: Validation error
+                status: 400
+                detail: Request validation failed.
+                instance: /profiles/me
+                correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+                errors:
+                  - field: homeZoneId
+                    message: Zone 'unknown-zone' does not exist
+            invalidFields:
+              summary: Campos de petición inválidos
+              value:
+                type: /problems/validation
+                title: Validation error
+                status: 400
+                detail: Request validation failed.
+                instance: /profiles/me
+                correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+                errors:
+                  - field: version
+                    message: must be greater than or equal to 1
+                  - field: phone
+                    message: must be a valid phone number
+
+    ProfileUpdateConflict:
+      description: >
+        La actualización no se puede aplicar. El campo `type` indica el motivo:
+        `/problems/invalid-state-transition` (con `currentState: DELETED` y `action: UPDATE_PROFILE`)
+        si el perfil ya fue dado de baja lógica, o `/problems/concurrent-update` si `version` no
+        coincide con la versión actual almacenada (volver a leer el perfil y reintentar).
+      headers:
+        X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+      content:
+        application/problem+json:
+          schema:
+            anyOf:
+              - $ref: './common.yaml#/components/schemas/InvalidStateTransitionProblem'
+              - $ref: './common.yaml#/components/schemas/Problem'
+          examples:
+            concurrentUpdate:
+              summary: Conflicto de bloqueo optimista (version obsoleta)
+              value:
+                type: /problems/concurrent-update
+                title: Concurrent update
+                status: 409
+                detail: Profile version does not match the current persisted version; reload the profile and retry.
+                instance: /profiles/me
+                correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+            profileDeleted:
+              summary: Intento de actualizar un perfil en estado DELETED
+              value:
+                type: /problems/invalid-state-transition
+                title: Invalid state transition
+                status: 409
+                detail: Cannot update a profile in state DELETED.
+                instance: /profiles/me
+                correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+                currentState: DELETED
+                action: UPDATE_PROFILE
+
+    DependencyUnavailable:
+      description: >
+        El servicio `zones` no respondió tras los reintentos (timeout de 3 s por intento); el perfil
+        no se ha modificado y se puede reintentar la petición con la misma `version`.
+      headers:
+        X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/DependencyUnavailableProblem' }
+          example:
+            type: /problems/dependency-unavailable
+            title: Dependency unavailable
+            status: 503
+            detail: The zones service did not respond after retries; retry the request with the same version.
+            instance: /profiles/me
+            correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+
+  schemas:
+    ProfileStatus:
+      type: string
+      enum: [ACTIVE, DELETED]
+      description: >
+        Estado del perfil. `ACTIVE` mientras el usuario está dado de alta; `DELETED` tras ejecutar
+        la baja lógica (`DELETE /profiles/me`), momento en el que sus datos personales se borran y
+        pasan a `null`.
+
+    Profile:
+      type: object
+      additionalProperties: false
+      required:
+        - userId
+        - email
+        - fullName
+        - phone
+        - preferredVehicleType
+        - homeZoneId
+        - notificationsEnabled
+        - status
+        - version
+        - createdAt
+        - updatedAt
+        - deletedAt
+      properties:
+        userId: { $ref: './common.yaml#/components/schemas/UserId' }
+        email:
+          type: [string, 'null']
+          format: email
+          description: Correo electrónico del usuario; `null` tras la baja lógica (`DELETED`).
+          examples: ['laura@example.com']
+        fullName:
+          type: [string, 'null']
+          minLength: 1
+          maxLength: 120
+          description: Nombre completo del usuario; `null` tras la baja lógica (`DELETED`).
+          examples: ['Laura Santana']
+        phone:
+          type: [string, 'null']
+          pattern: '^\+?[0-9 -]{6,20}$'
+          description: Teléfono de contacto opcional; `null` si no está configurado o tras la baja lógica.
+          examples: ['+34 612 345 678']
+        preferredVehicleType:
+          type: [string, 'null']
+          enum: [BIKE, SCOOTER, null]
+          description: Tipo de vehículo preferido (`common.schema.json#/$defs/vehicleType`); `null` si no está configurado o tras la baja lógica.
+          examples: ['SCOOTER']
+        homeZoneId:
+          type: [string, 'null']
+          pattern: '^[a-z0-9-]+$'
+          description: Zona habitual (`common.schema.json#/$defs/zoneId`); `null` si no está configurada o tras la baja lógica.
+          examples: ['tafira']
+        notificationsEnabled:
+          type: boolean
+          description: Indica si el usuario tiene activadas las notificaciones operativas; pasa a `false` tras la baja lógica.
+        status: { $ref: '#/components/schemas/ProfileStatus' }
+        version:
+          type: integer
+          minimum: 1
+          description: Versión del perfil para bloqueo optimista; comienza en 1 y se incrementa en cada actualización.
+          examples: [1]
+        createdAt:
+          type: string
+          format: date-time
+          description: Instante UTC en que se creó el perfil al consumir `UserRegistered`.
+        updatedAt:
+          type: string
+          format: date-time
+          description: Instante UTC de la última actualización del perfil.
+        deletedAt:
+          type: [string, 'null']
+          format: date-time
+          description: Instante UTC de la baja lógica; `null` mientras el perfil está `ACTIVE`.
+
+    UpdateProfileRequest:
+      type: object
+      additionalProperties: false
+      required: [version]
+      description: >
+        Campos modificables del perfil del usuario autenticado. Los campos omitidos conservan su
+        valor actual; enviar `null` en `phone`, `preferredVehicleType` o `homeZoneId` los borra.
+      properties:
+        version:
+          type: integer
+          minimum: 1
+          description: Versión actual conocida del perfil (obligatoria para bloqueo optimista).
+          examples: [1]
+        fullName:
+          type: string
+          minLength: 1
+          maxLength: 120
+          description: Nuevo nombre completo del usuario.
+          examples: ['Laura Santana']
+        phone:
+          type: [string, 'null']
+          pattern: '^\+?[0-9 -]{6,20}$'
+          description: Teléfono de contacto; enviar null para borrarlo.
+          examples: ['+34 612 345 678']
+        preferredVehicleType:
+          type: [string, 'null']
+          enum: [BIKE, SCOOTER, null]
+          description: Tipo de vehículo preferido (common.schema.json#/$defs/vehicleType); enviar null para borrarlo.
+          examples: ['SCOOTER']
+        homeZoneId:
+          type: [string, 'null']
+          pattern: '^[a-z0-9-]+$'
+          description: Zona habitual (common.schema.json#/$defs/zoneId), validada contra zones; enviar null para borrarla.
+          examples: ['tafira']
+        notificationsEnabled:
+          type: boolean
+          description: Activa o desactiva las notificaciones operativas.
+
+    DependencyUnavailableProblem:
+      description: 503 cuando el servicio síncrono `zones` no responde tras los reintentos.
+      allOf:
+        - $ref: './common.yaml#/components/schemas/Problem'
+        - type: object
+          properties:
+            type:
+              const: /problems/dependency-unavailable
