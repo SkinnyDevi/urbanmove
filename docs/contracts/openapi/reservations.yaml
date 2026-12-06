@@ -1,0 +1,727 @@
+openapi: 3.1.0
+info:
+  title: UrbanMove · reservations
+  version: 1.0.0
+  description: >
+    Bloque A. Gestión de reservas de vehículos (bicicletas y patinetes) con ventana de vigencia de
+    15 minutos (`RESERVATION_TTL_MINUTES = 15`) y expiración perezosa más barrido periódico. Ciclo
+    de vida del agregado `Reservation`: `ACTIVE → CANCELLED | EXPIRED | CONVERTED`.
+
+    Prevención de doble reserva (ADR-007, D2): `POST /reservations` comprueba primero
+    `IDEMPOTENCY#<key>` (lectura consistente), consulta de forma síncrona
+    `GET /availability/vehicles/{vehicleId}` (timeout de 3 s y reintentos; el vehículo debe estar
+    `AVAILABLE`, y de ahí se obtienen `vehicleType` y `zoneId`) y ejecuta una única transacción
+    `TransactWriteItems` en DynamoDB con el registro `RESERVATION#`, los candados de unicidad
+    `VEHICLE#<id>#HOLD` y `USER#<id>#HOLD` (`attribute_not_exists`), una comprobación condicional
+    `attribute_not_exists` sobre el marcador de viaje activo `VEHICLE#<id>#RIDE`, el registro
+    `IDEMPOTENCY#` y el evento `OUTBOX#VehicleReserved`.
+
+    Expiración perezosa y automática (D3): cualquier lectura consistente (`getReservation`,
+    `getVehicleHold`) trata una reserva con `expiresAt <= now` como `EXPIRED` (`getVehicleHold`
+    devuelve `held: false`), y los comandos (`createReservation`, `cancelReservation`) expiran en
+    línea los apartados vencidos publicando `ReservationExpired`. Además, la Lambda
+    `reservation-expiration` (programada en EventBridge cada 1 minuto) invoca
+    `POST /reservations/expirations` con token de servicio `svc-reservation-expiration` (rol
+    `admin`) para barrer y publicar `ReservationExpired` sobre las reservas vencidas sin tráfico.
+    `ReservationExpired` conserva el `correlationId` original de creación de la reserva.
+
+    Eventos publicados (patrón outbox en la misma transacción): `VehicleReserved`,
+    `ReservationCancelled`, `ReservationExpired`.
+
+    Eventos consumidos desde `reservations-queue` (consumidor idempotente por `eventId`):
+    - `RideStarted` (D4 y D5): evalúa reglas componibles (ADR-007 §3): registra el marcador
+      `VEHICLE#<vehicleId>#RIDE` (`attribute_not_exists(pk) OR startedAt < :startedAt` junto con
+      `ConditionCheck attribute_not_exists(RIDE_ENDED#<rideId>)`, reintentando sin marcador si ese
+      check falla); convierte a `CONVERTED` cualquier hold propio del usuario sobre ese vehículo;
+      compensa con `ReservationCancelled` (`reason` prefijado por `SYSTEM_COMPENSATION:` y
+      `correlationId` del `RideStarted`) si el vehículo tenía hold de otro usuario o si el usuario
+      tenía hold sobre otro vehículo distinto.
+    - `RideFinished`: escribe la lápida `RIDE_ENDED#<rideId>` (TTL 7 días, ≥ retención de
+      `reservations-dlq`) e incluye siempre `Delete VEHICLE#<vehicleId>#RIDE` condicionado a
+      `attribute_not_exists(pk) OR rideId = :rideId` (reintentando sin `Delete` solo si el marcador
+      pertenece a otro viaje).
+
+    Salud (`GET /health`): `dynamodb` es crítico (`503 DOWN` si falla); `sns`, `sqs` y `availability`
+    se reportan en `checks` como no críticos para evitar reinicios en cascada.
+servers:
+  - url: http://localhost:8093
+    description: Local (docker-compose)
+security:
+  - bearerJwt: []
+tags:
+  - name: reservations
+    description: Creación y consulta de reservas.
+  - name: actions
+    description: Transiciones de estado de las reservas (cancelación y expiración por lotes).
+  - name: holds
+    description: Consulta consistente de apartados activos de vehículos.
+  - name: health
+    description: Comprobación de salud del servicio y sus dependencias.
+
+paths:
+  /health:
+    get:
+      tags: [health]
+      operationId: getHealth
+      security: []
+      responses:
+        '200': { $ref: './common.yaml#/components/responses/Health' }
+        '503': { $ref: './common.yaml#/components/responses/Unhealthy' }
+
+  /reservations:
+    post:
+      tags: [reservations]
+      operationId: createReservation
+      summary: Crea una reserva de 15 minutos sobre un vehículo disponible. Publica VehicleReserved.
+      description: >
+        Roles: user. El `userId` se toma del claim `sub` del JWT.
+
+        Primero consulta `IDEMPOTENCY#<key>` (lectura consistente): si la clave ya se usó para esta
+        misma petición devuelve `200` con la reserva existente sin llamar a `availability`; si se usó
+        para otra operación devuelve `409 /problems/idempotency-key-reused`. Si un candado previo
+        (`VEHICLE#<id>#HOLD` o `USER#<id>#HOLD`) corresponde a una reserva ya vencida
+        (`expiresAt <= now`), la expira en línea antes de crear la nueva reserva.
+
+        Consulta de forma síncrona `GET /availability/vehicles/{vehicleId}` (timeout de 3 s y reintentos)
+        para verificar que el vehículo existe y está `AVAILABLE`, obteniendo su `vehicleType` y `zoneId`.
+        Si `availability` responde 404, esta operación devuelve 404. Si no responde tras los reintentos,
+        devuelve 503 y la petición puede repetirse con la misma `Idempotency-Key`.
+
+        La creación se persiste en una única `TransactWriteItems` con el agregado `RESERVATION#`, los
+        candados `VEHICLE#<id>#HOLD` y `USER#<id>#HOLD` (`attribute_not_exists`), `ConditionCheck`
+        `attribute_not_exists` sobre `VEHICLE#<id>#RIDE` (viaje en curso conocido vía `RideStarted`),
+        `IDEMPOTENCY#` y `OUTBOX#VehicleReserved`. La ventana de validez es de 15 minutos
+        (`RESERVATION_TTL_MINUTES = 15`), con expiración perezosa si `expiresAt <= now`.
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - $ref: './common.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateReservationRequest' }
+            example:
+              vehicleId: veh-0042
+      responses:
+        '201':
+          description: Reserva creada en estado ACTIVE con validez de 15 minutos.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+            Location:
+              description: Ruta relativa de la reserva creada (`/reservations/{reservationId}`).
+              schema:
+                type: string
+                examples: ['/reservations/res-0123']
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Reservation' }
+              example:
+                reservationId: res-0123
+                vehicleId: veh-0042
+                vehicleType: SCOOTER
+                userId: usr-0007
+                zoneId: tafira
+                status: ACTIVE
+                reservedAt: '2026-11-15T09:00:00.000Z'
+                expiresAt: '2026-11-15T09:15:00.000Z'
+                cancelledAt: null
+                cancellationReason: null
+                expiredAt: null
+                convertedAt: null
+                rideId: null
+        '200':
+          description: Repetición con la misma Idempotency-Key; devuelve la reserva ya creada sin repetir el efecto.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Reservation' }
+              example:
+                reservationId: res-0123
+                vehicleId: veh-0042
+                vehicleType: SCOOTER
+                userId: usr-0007
+                zoneId: tafira
+                status: ACTIVE
+                reservedAt: '2026-11-15T09:00:00.000Z'
+                expiresAt: '2026-11-15T09:15:00.000Z'
+                cancelledAt: null
+                cancellationReason: null
+                expiredAt: null
+                convertedAt: null
+                rideId: null
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './common.yaml#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/CreateReservationConflict' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
+
+    get:
+      tags: [reservations]
+      operationId: listReservations
+      summary: Lista reservas con filtros y paginación
+      description: >
+        Roles: user (solo sus propias reservas, `sub`; si indica un `userId` distinto de su `sub` devuelve
+        403), admin (todas las reservas, con filtros). Las consultas por índice secundario son eventualmente
+        consistentes. Expiración perezosa en lecturas de listado: cualquier reserva almacenada todavía como
+        `ACTIVE` con `expiresAt <= now` se proyecta con `status: EXPIRED` en la respuesta (y se omite si el
+        cliente filtró por `status=ACTIVE`), sin mutar DynamoDB durante el `GET`.
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - name: status
+          in: query
+          required: false
+          style: form
+          explode: false
+          description: Uno o varios estados separados por comas, p. ej. ACTIVE,EXPIRED.
+          schema:
+            type: array
+            items: { $ref: '#/components/schemas/ReservationStatus' }
+        - name: userId
+          in: query
+          required: false
+          description: >
+            Filtra por el usuario dueño de la reserva. Con rol `user`, solo se admite el propio `sub` del
+            JWT; indicar otro `userId` devuelve 403.
+          schema: { $ref: './common.yaml#/components/schemas/UserId' }
+        - name: vehicleId
+          in: query
+          required: false
+          schema: { $ref: './common.yaml#/components/schemas/VehicleId' }
+        - $ref: './common.yaml#/components/parameters/ZoneIdQuery'
+        - $ref: './common.yaml#/components/parameters/Limit'
+        - $ref: './common.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Página de reservas que cumplen los filtros, ordenadas de más reciente a más antigua.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReservationPage' }
+              example:
+                nextCursor: null
+                items:
+                  - reservationId: res-0123
+                    vehicleId: veh-0042
+                    vehicleType: SCOOTER
+                    userId: usr-0007
+                    zoneId: tafira
+                    status: ACTIVE
+                    reservedAt: '2026-11-15T09:00:00.000Z'
+                    expiresAt: '2026-11-15T09:15:00.000Z'
+                    cancelledAt: null
+                    cancellationReason: null
+                    expiredAt: null
+                    convertedAt: null
+                    rideId: null
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+
+  /reservations/{reservationId}:
+    get:
+      tags: [reservations]
+      operationId: getReservation
+      summary: Obtiene el detalle de una reserva por identificador
+      description: >
+        Roles: user (solo si es el dueño, `sub == reservation.userId`; consultar la reserva de otro usuario
+        devuelve 403), maintenance, admin. Lectura consistente (`consistentRead`). Si el registro aún
+        aparece como `ACTIVE` pero `expiresAt <= now`, se expira de forma perezosa y se devuelve con
+        `status: EXPIRED` para que `rides` nunca acepte una reserva caducada.
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - $ref: '#/components/parameters/ReservationIdPath'
+      responses:
+        '200':
+          description: La reserva en su estado actual.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Reservation' }
+              examples:
+                active:
+                  summary: Reserva activa vigente
+                  value:
+                    reservationId: res-0123
+                    vehicleId: veh-0042
+                    vehicleType: SCOOTER
+                    userId: usr-0007
+                    zoneId: tafira
+                    status: ACTIVE
+                    reservedAt: '2026-11-15T09:00:00.000Z'
+                    expiresAt: '2026-11-15T09:15:00.000Z'
+                    cancelledAt: null
+                    cancellationReason: null
+                    expiredAt: null
+                    convertedAt: null
+                    rideId: null
+                converted:
+                  summary: Reserva convertida en viaje tras recibir RideStarted
+                  value:
+                    reservationId: res-0123
+                    vehicleId: veh-0042
+                    vehicleType: SCOOTER
+                    userId: usr-0007
+                    zoneId: tafira
+                    status: CONVERTED
+                    reservedAt: '2026-11-15T09:00:00.000Z'
+                    expiresAt: '2026-11-15T09:15:00.000Z'
+                    cancelledAt: null
+                    cancellationReason: null
+                    expiredAt: null
+                    convertedAt: '2026-11-15T09:05:00.000Z'
+                    rideId: ride-0456
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './common.yaml#/components/responses/NotFound' }
+
+  /reservations/{reservationId}/cancel:
+    post:
+      tags: [actions]
+      operationId: cancelReservation
+      summary: ACTIVE → CANCELLED. Publica ReservationCancelled.
+      description: >
+        Roles: user (solo el dueño de la reserva, `sub == reservation.userId`; otro usuario u otro rol
+        devuelve 403).
+
+        Cancela la reserva activa, libera los candados `VEHICLE#<id>#HOLD` y `USER#<id>#HOLD` (con
+        borrado condicional `reservationId = :id`), y encola el evento `ReservationCancelled` en el
+        outbox dentro de la misma transacción. Si la reserva no está en estado `ACTIVE` —o si ya superó
+        `expiresAt <= now`, en cuyo caso se expira en línea publicando `ReservationExpired`—, devuelve
+        409 con `type: /problems/invalid-state-transition`. El prefijo `SYSTEM_COMPENSATION:` está
+        reservado exclusivamente para compensaciones automáticas del sistema: enviarlo en `reason`
+        devuelve `400 /problems/validation`.
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - $ref: './common.yaml#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/ReservationIdPath'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CancelReservationRequest' }
+            example:
+              reason: He cambiado de planes
+      responses:
+        '200':
+          description: La reserva en estado CANCELLED (o el resultado ya aplicado si se repite la Idempotency-Key).
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Reservation' }
+              example:
+                reservationId: res-0123
+                vehicleId: veh-0042
+                vehicleType: SCOOTER
+                userId: usr-0007
+                zoneId: tafira
+                status: CANCELLED
+                reservedAt: '2026-11-15T09:00:00.000Z'
+                expiresAt: '2026-11-15T09:15:00.000Z'
+                cancelledAt: '2026-11-15T09:04:00.000Z'
+                cancellationReason: He cambiado de planes
+                expiredAt: null
+                convertedAt: null
+                rideId: null
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './common.yaml#/components/responses/NotFound' }
+        '409': { $ref: './common.yaml#/components/responses/ActionConflict' }
+
+  /reservations/vehicles/{vehicleId}/hold:
+    get:
+      tags: [holds]
+      operationId: getVehicleHold
+      summary: Consulta consistente del apartado activo de un vehículo
+      description: >
+        Roles: user, maintenance, admin. Consulta consistente (`consistentRead`) del apartado activo de un
+        vehículo, utilizada por el servicio `rides` antes de iniciar un viaje sin reserva. Nunca expone
+        datos de otro usuario: `reservationId` solo se incluye si `heldByRequester` es `true` o si quien
+        llama tiene rol `maintenance` o `admin` (en caso contrario es `null`). Si el vehículo no tiene
+        reserva activa —o si el apartado ya venció (`expiresAt <= now`, expiración perezosa)—, devuelve
+        200 con `held: false`, `heldByRequester: false`, `reservationId: null` y `expiresAt: null`.
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - $ref: './common.yaml#/components/parameters/VehicleIdPath'
+      responses:
+        '200':
+          description: Estado consistente del apartado (hold) sobre el vehículo.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VehicleHold' }
+              examples:
+                heldByRequester:
+                  summary: Vehículo reservado por el propio usuario solicitante
+                  value:
+                    vehicleId: veh-0042
+                    held: true
+                    heldByRequester: true
+                    reservationId: res-0123
+                    expiresAt: '2026-11-15T09:15:00.000Z'
+                heldByAnotherUser:
+                  summary: Vehículo reservado por otro usuario (sin exponer reservationId)
+                  value:
+                    vehicleId: veh-0042
+                    held: true
+                    heldByRequester: false
+                    reservationId: null
+                    expiresAt: '2026-11-15T09:15:00.000Z'
+                notHeld:
+                  summary: Vehículo sin reserva activa
+                  value:
+                    vehicleId: veh-0042
+                    held: false
+                    heldByRequester: false
+                    reservationId: null
+                    expiresAt: null
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+
+  /reservations/expirations:
+    post:
+      tags: [actions]
+      operationId: expireReservations
+      x-naturally-idempotent: >
+        Expirar reservas vencidas es idempotente por bloqueo optimista sobre el estado ACTIVE y la versión
+        del agregado: cada reserva caducada transiciona a EXPIRED como máximo una vez y encola un único
+        evento ReservationExpired en el outbox, por lo que repetir la llamada no duplica efectos.
+      summary: ACTIVE → EXPIRED por lotes para reservas vencidas. Publica ReservationExpired.
+      description: >
+        Roles: admin (invocado por la Lambda `reservation-expiration` cada minuto desde EventBridge con el
+        token de servicio `svc-reservation-expiration` de rol `admin`).
+
+        Busca reservas en estado `ACTIVE` cuyo `expiresAt <= now` (consulta sobre `gsi1` con
+        `gsi1sk <= "<now>#~"` para incluir vencimientos exactos), aplica la transición a `EXPIRED`
+        con bloqueo optimista, libera los candados `VEHICLE#<id>#HOLD` y `USER#<id>#HOLD` con
+        borrado condicional `reservationId = :id`, y encola un evento `ReservationExpired` por cada
+        reserva expirada dentro de la misma transacción usando el `correlationId` original con el que
+        se creó cada reserva.
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExpireReservationsRequest' }
+            example:
+              maxBatchSize: 50
+      responses:
+        '200':
+          description: Resumen del lote de reservas expiradas en esta ejecución.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExpirationBatchResult' }
+              examples:
+                expiredBatch:
+                  summary: Lote con una reserva expirada
+                  value:
+                    expiredCount: 1
+                    reservationIds:
+                      - res-0125
+                    hasMore: false
+                    processedAt: '2026-11-15T18:15:00.000Z'
+                noExpiredReservations:
+                  summary: Ejecución sin reservas vencidas pendientes
+                  value:
+                    expiredCount: 0
+                    reservationIds: []
+                    hasMore: false
+                    processedAt: '2026-11-15T18:16:00.000Z'
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+
+components:
+  securitySchemes:
+    bearerJwt: { $ref: './common.yaml#/components/securitySchemes/bearerJwt' }
+
+  parameters:
+    ReservationIdPath:
+      name: reservationId
+      in: path
+      required: true
+      description: Identificador de la reserva.
+      schema: { $ref: '#/components/schemas/ReservationId' }
+
+  responses:
+    CreateReservationConflict:
+      description: >
+        No se puede crear la reserva. El campo `type` indica el motivo:
+        `/problems/vehicle-not-available` (el vehículo no está `AVAILABLE` o ya tiene un candado activo),
+        `/problems/active-reservation-exists` (el usuario ya tiene una reserva activa, indicada en
+        `existingReservationId`) o `/problems/idempotency-key-reused` (la `Idempotency-Key` ya se usó para
+        otra operación o vehículo).
+      headers:
+        X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+      content:
+        application/problem+json:
+          schema:
+            anyOf:
+              - $ref: '#/components/schemas/VehicleNotAvailableProblem'
+              - $ref: '#/components/schemas/ActiveReservationExistsProblem'
+              - $ref: './common.yaml#/components/schemas/Problem'
+          examples:
+            vehicleNotAvailable:
+              summary: Vehículo no disponible o ya apartado
+              value:
+                type: /problems/vehicle-not-available
+                title: Vehicle not available
+                status: 409
+                detail: Vehicle veh-0042 is currently RESERVED and cannot be reserved.
+                instance: /reservations
+                correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+                vehicleId: veh-0042
+                currentState: RESERVED
+            activeReservationExists:
+              summary: El usuario ya tiene una reserva activa
+              value:
+                type: /problems/active-reservation-exists
+                title: Active reservation already exists
+                status: 409
+                detail: User usr-0007 already holds an active reservation.
+                instance: /reservations
+                correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+                existingReservationId: res-0123
+            idempotencyKeyReused:
+              summary: Clave de idempotencia reutilizada en otra operación
+              value:
+                type: /problems/idempotency-key-reused
+                title: Idempotency key reused
+                status: 409
+                detail: Idempotency-Key was already used for a different request.
+                instance: /reservations
+                correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+
+    DependencyUnavailable:
+      description: >
+        El servicio `availability` no respondió a tiempo tras los reintentos; se puede repetir la petición
+        con la misma `Idempotency-Key`.
+      headers:
+        X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/DependencyUnavailableProblem' }
+          example:
+            type: /problems/dependency-unavailable
+            title: Dependency unavailable
+            status: 503
+            detail: Availability service did not respond after retries; retry with the same Idempotency-Key.
+            instance: /reservations
+            correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+
+  schemas:
+    ReservationId:
+      type: string
+      pattern: '^res-[a-z0-9-]+$'
+      description: Identificador de la reserva (mismo formato que VehicleReserved.payload.schema.json).
+      examples: ['res-0123']
+
+    ReservationStatus:
+      type: string
+      enum: [ACTIVE, CANCELLED, EXPIRED, CONVERTED]
+      description: >
+        Estado del ciclo de vida de la reserva: ACTIVE (vigente durante 15 min), CANCELLED (cancelada por
+        el usuario o por compensación), EXPIRED (vencida por timeout) o CONVERTED (convertida en viaje tras
+        recibir RideStarted).
+
+    CreateReservationRequest:
+      type: object
+      additionalProperties: false
+      required: [vehicleId]
+      properties:
+        vehicleId: { $ref: './common.yaml#/components/schemas/VehicleId' }
+
+    CancelReservationRequest:
+      type: object
+      additionalProperties: false
+      description: Cuerpo opcional para indicar el motivo de la cancelación.
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 280
+          not:
+            pattern: '^SYSTEM_COMPENSATION:'
+          description: >
+            Motivo opcional indicado por el usuario (mismo maxLength que
+            ReservationCancelled.payload.schema.json). No puede comenzar por el prefijo reservado
+            `SYSTEM_COMPENSATION:` (400 /problems/validation).
+          examples: ['He cambiado de planes']
+
+    ExpireReservationsRequest:
+      type: object
+      additionalProperties: false
+      description: Parámetros opcionales para limitar el tamaño del lote de expiración.
+      properties:
+        maxBatchSize:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 50
+          description: Número máximo de reservas vencidas a procesar en esta invocación.
+          examples: [50]
+
+    Reservation:
+      type: object
+      additionalProperties: false
+      required:
+        - reservationId
+        - vehicleId
+        - vehicleType
+        - userId
+        - zoneId
+        - status
+        - reservedAt
+        - expiresAt
+        - cancelledAt
+        - cancellationReason
+        - expiredAt
+        - convertedAt
+        - rideId
+      properties:
+        reservationId: { $ref: '#/components/schemas/ReservationId' }
+        vehicleId: { $ref: './common.yaml#/components/schemas/VehicleId' }
+        vehicleType: { $ref: './common.yaml#/components/schemas/VehicleType' }
+        userId: { $ref: './common.yaml#/components/schemas/UserId' }
+        zoneId: { $ref: './common.yaml#/components/schemas/ZoneId' }
+        status: { $ref: '#/components/schemas/ReservationStatus' }
+        reservedAt:
+          type: string
+          format: date-time
+          description: Momento UTC en que se creó la reserva (alineado con ReservationExpired.payload.schema.json).
+          examples: ['2026-11-15T09:00:00.000Z']
+        expiresAt:
+          type: string
+          format: date-time
+          description: Momento UTC en que caduca la reserva si no se usa (15 minutos tras reservedAt).
+          examples: ['2026-11-15T09:15:00.000Z']
+        cancelledAt:
+          type: [string, 'null']
+          format: date-time
+          description: Momento UTC de cancelación; null si el estado no es CANCELLED.
+        cancellationReason:
+          type: [string, 'null']
+          maxLength: 280
+          description: >
+            Motivo de cancelación; `null` si no aplica. En cancelaciones automáticas por compensación
+            (ADR-007, D5) usa el prefijo estructurado `SYSTEM_COMPENSATION:` para distinguirse de una
+            cancelación voluntaria del usuario en analítica y notificaciones.
+        expiredAt:
+          type: [string, 'null']
+          format: date-time
+          description: Momento UTC en que se dio por caducada la reserva; null si el estado no es EXPIRED.
+        convertedAt:
+          type: [string, 'null']
+          format: date-time
+          description: Momento UTC en que la reserva pasó a CONVERTED al iniciarse el viaje; null si el estado no es CONVERTED.
+        rideId:
+          type: [string, 'null']
+          pattern: '^ride-[a-z0-9-]+$'
+          description: Identificador del viaje asociado (mismo formato que RideStarted.payload.schema.json); null si no hay.
+
+    ReservationPage:
+      allOf:
+        - $ref: './common.yaml#/components/schemas/PageInfo'
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items: { $ref: '#/components/schemas/Reservation' }
+
+    VehicleHold:
+      type: object
+      additionalProperties: false
+      required: [vehicleId, held, heldByRequester, reservationId, expiresAt]
+      properties:
+        vehicleId: { $ref: './common.yaml#/components/schemas/VehicleId' }
+        held:
+          type: boolean
+          description: true si el vehículo tiene actualmente una reserva ACTIVE.
+        heldByRequester:
+          type: boolean
+          description: true si la reserva activa pertenece al usuario del JWT solicitante (`sub == reservation.userId`).
+        reservationId:
+          type: [string, 'null']
+          pattern: '^res-[a-z0-9-]+$'
+          description: >
+            reservationId (mismo formato que ReservationId); solo se informa si `heldByRequester` es true o
+            si quien llama tiene rol `maintenance` o `admin`, y es null en caso contrario.
+        expiresAt:
+          type: [string, 'null']
+          format: date-time
+          description: Momento UTC de expiración del apartado activo; null si `held` es false.
+
+    ExpirationBatchResult:
+      type: object
+      additionalProperties: false
+      required: [expiredCount, reservationIds, hasMore, processedAt]
+      properties:
+        expiredCount:
+          type: integer
+          minimum: 0
+          description: Número de reservas expiradas en este lote.
+          examples: [1]
+        reservationIds:
+          type: array
+          uniqueItems: true
+          description: Identificadores de las reservas transicionadas a EXPIRED en este lote.
+          items: { $ref: '#/components/schemas/ReservationId' }
+        hasMore:
+          type: boolean
+          description: true si quedan más reservas vencidas pendientes por haberse alcanzado `maxBatchSize`.
+        processedAt:
+          type: string
+          format: date-time
+          description: Momento UTC en el que finalizó el procesamiento del lote.
+          examples: ['2026-11-15T18:15:00.000Z']
+
+    VehicleNotAvailableProblem:
+      description: >
+        409 cuando el vehículo no está en estado AVAILABLE en availability, ya tiene un candado activo
+        (`VEHICLE#<id>#HOLD`) o un marcador de viaje en curso (`VEHICLE#<id>#RIDE`) en reservations.
+      allOf:
+        - $ref: './common.yaml#/components/schemas/Problem'
+        - type: object
+          required: [vehicleId]
+          properties:
+            type:
+              const: /problems/vehicle-not-available
+            vehicleId: { $ref: './common.yaml#/components/schemas/VehicleId' }
+            currentState:
+              $ref: '../asyncapi/schemas/common.schema.json#/$defs/vehicleState'
+              description: Estado operativo del vehículo observado al intentar reservar, si se conoce.
+              examples: ['RESERVED']
+
+    ActiveReservationExistsProblem:
+      description: >
+        409 cuando el usuario ya tiene una reserva ACTIVE (candado `USER#<id>#HOLD`).
+        Incluye `existingReservationId` siempre que el candado siga activo al leerlo tras el conflicto.
+      allOf:
+        - $ref: './common.yaml#/components/schemas/Problem'
+        - type: object
+          properties:
+            type:
+              const: /problems/active-reservation-exists
+            existingReservationId: { $ref: '#/components/schemas/ReservationId' }
+
+    DependencyUnavailableProblem:
+      description: >
+        503 cuando el servicio `availability` no respondió tras los reintentos configurados.
+        Se puede repetir la petición con la misma `Idempotency-Key`.
+      allOf:
+        - $ref: './common.yaml#/components/schemas/Problem'
+        - type: object
+          properties:
+            type:
+              const: /problems/dependency-unavailable

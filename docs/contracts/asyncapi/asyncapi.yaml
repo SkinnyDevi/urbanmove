@@ -184,7 +184,7 @@ components:
     ReservationCancelled:
       name: ReservationCancelled
       title: ReservationCancelled
-      summary: Reserva cancelada por el usuario; el vehículo vuelve a AVAILABLE.
+      summary: 'Reserva cancelada por el usuario o por compensación del sistema (prefijo SYSTEM_COMPENSATION: en reason); el vehículo vuelve a AVAILABLE si no está en uso.'
       contentType: application/json
       payload:
         $ref: ./schemas/messages/ReservationCancelled.message.schema.json
@@ -197,7 +197,7 @@ components:
     ReservationExpired:
       name: ReservationExpired
       title: ReservationExpired
-      summary: Reserva liberada por timeout. La Lambda reservation-expiration la dispara; ver decisión abierta 1.
+      summary: Reserva liberada por timeout (expiración perezosa y barrido periódico vía POST /reservations/expirations; D3).
       contentType: application/json
       payload:
         $ref: ./schemas/messages/ReservationExpired.message.schema.json
@@ -210,25 +210,27 @@ components:
     RideStarted:
       name: RideStarted
       title: RideStarted
-      summary: Inicio de uso; availability pasa el vehículo a IN_USE.
+      summary: Inicio de uso; availability pasa el vehículo a IN_USE y reservations registra viaje activo y convierte o compensa la reserva (ADR-007).
       contentType: application/json
       payload:
         $ref: ./schemas/messages/RideStarted.message.schema.json
       x-producer: urbanmove.rides
       x-consumers:
       - availability
+      - reservations
       - history
       - analytics-ingestion
     RideFinished:
       name: RideFinished
       title: RideFinished
-      summary: Fin del viaje; availability libera el vehículo en la zona de destino.
+      summary: Fin del viaje; availability libera el vehículo en la zona de destino y reservations limpia el marcador de viaje activo (ADR-007).
       contentType: application/json
       payload:
         $ref: ./schemas/messages/RideFinished.message.schema.json
       x-producer: urbanmove.rides
       x-consumers:
       - availability
+      - reservations
       - telemetry
       - history
       - notifications
