@@ -53,7 +53,7 @@ public final class VehicleTelemetry {
     }
 
     public ReadingOutcome record(Reading reading, BatteryPolicy policy) {
-        if (lastReadingAt != null && !reading.recordedAt().isAfter(lastReadingAt)) {
+        if (isStale(reading.recordedAt())) {
             return ReadingOutcome.OUT_OF_ORDER;
         }
         if (reading.odometerKm() < odometerKm) {
@@ -73,6 +73,11 @@ public final class VehicleTelemetry {
             return ReadingOutcome.BATTERY_LOW_REPORTED;
         }
         return ReadingOutcome.APPLIED;
+    }
+
+    private boolean isStale(Instant recordedAt) {
+        return (lastReadingAt != null && !recordedAt.isAfter(lastReadingAt))
+                || (lastServiceAt != null && !recordedAt.isAfter(lastServiceAt));
     }
 
     public void finishRide(ZoneId destination) {

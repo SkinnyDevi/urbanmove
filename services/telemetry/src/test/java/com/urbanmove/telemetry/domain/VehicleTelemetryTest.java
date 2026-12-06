@@ -104,6 +104,18 @@ class VehicleTelemetryTest {
     }
 
     @Test
+    void aReadingTakenBeforeTheLastServiceIsIgnored() {
+        vehicle.record(reading(1, 20, 1), POLICY);
+        vehicle.returnToService(new ZoneId("tafira"), T0.plusSeconds(600));
+
+        assertEquals(ReadingOutcome.OUT_OF_ORDER, vehicle.record(reading(9, 5, 2), POLICY));
+        assertEquals(ReadingOutcome.OUT_OF_ORDER, vehicle.record(reading(10, 5, 2), POLICY));
+        assertTrue(vehicle.pullDomainEvents().isEmpty(), "sin orden falsa tras volver del taller");
+        assertEquals(20, vehicle.snapshot().batteryLevel());
+        assertEquals(ReadingOutcome.APPLIED, vehicle.record(reading(11, 100, 2), POLICY));
+    }
+
+    @Test
     void invalidValuesAreRejected() {
         assertThrows(IllegalArgumentException.class, () -> reading(1, 101, 1));
         assertThrows(IllegalArgumentException.class, () -> reading(1, 50, -1));

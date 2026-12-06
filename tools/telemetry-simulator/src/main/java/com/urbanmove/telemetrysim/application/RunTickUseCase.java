@@ -15,7 +15,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.random.RandomGenerator;
 
-/** Caso de uso: avanzar la flota un paso y enviar una lectura de cada vehículo a telemetry. */
+/** Caso de uso: avanzar la flota un paso y enviar a telemetry una lectura por vehículo, fechada al sincronizar. */
 public final class RunTickUseCase {
     private final List<SimulatedVehicle> fleet;
     private final Map<String, ZoneArea> zones;
@@ -41,10 +41,10 @@ public final class RunTickUseCase {
     }
 
     public TickReport execute() {
+        Instant syncedAt = clock.instant();
         int recharged = syncWithTelemetry(tick == 0);
         tick++;
         int struck = 0;
-        Instant now = clock.instant();
         List<Reading> readings = new ArrayList<>();
         for (SimulatedVehicle vehicle : fleet) {
             if (random.nextDouble() < settings.ridingShare()) {
@@ -57,7 +57,7 @@ public final class RunTickUseCase {
                     struck++;
                 }
             }
-            readings.add(vehicle.read(now));
+            readings.add(vehicle.read(syncedAt));
         }
         return new TickReport(tick, readings.size(), struck, recharged, sink.send(readings));
     }

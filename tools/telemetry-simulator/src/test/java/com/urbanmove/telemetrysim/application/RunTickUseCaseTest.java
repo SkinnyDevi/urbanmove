@@ -12,6 +12,7 @@ import com.urbanmove.telemetrysim.domain.ZoneArea;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -86,6 +87,35 @@ class RunTickUseCaseTest {
         useCase(fleet(1), 0).execute();
 
         assertTrue(sent.get(0).get(0).odometerKm() > 900);
+    }
+
+    @Test
+    void readingsAreStampedWithTheMomentTelemetryWasObserved() {
+        Instant[] now = {Instant.parse("2026-11-20T10:00:00Z")};
+        Clock clock = new Clock() {
+            public ZoneId getZone() {
+                return ZoneOffset.UTC;
+            }
+
+            public Clock withZone(ZoneId zone) {
+                return this;
+            }
+
+            public Instant instant() {
+                return now[0];
+            }
+        };
+        RunTickUseCase tick = new RunTickUseCase(fleet(1), Map.of("triana", TRIANA), readings -> {
+            sent.add(readings);
+            return Map.of();
+        }, zones -> {
+            now[0] = now[0].plusSeconds(5);
+            return Map.of();
+        }, List.of(), new SimulationSettings(Duration.ofMinutes(10), 1.0), new Random(3), clock);
+
+        tick.execute();
+
+        assertEquals(Instant.parse("2026-11-20T10:00:00Z"), sent.get(0).get(0).recordedAt());
     }
 
     @Test

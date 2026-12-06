@@ -13,6 +13,8 @@ info:
 
     Las lecturas no llevan Idempotency-Key: son idempotentes por sí mismas. Una lectura con un recordedAt
     igual o anterior a la última guardada se ignora (OUT_OF_ORDER), así que repetir un lote no cambia nada.
+    También se ignora una lectura tomada antes de la última vuelta del taller (lastServiceAt): es un estado
+    viejo y no debe crear una orden de mantenimiento falsa.
 servers:
   - url: http://localhost:8086
     description: Local (docker-compose)
@@ -176,7 +178,7 @@ components:
           enum: [APPLIED, BATTERY_LOW_REPORTED, OUT_OF_ORDER, UNKNOWN_VEHICLE, INVALID_ODOMETER]
           description: >
             APPLIED: guardada. BATTERY_LOW_REPORTED: guardada y además se publicó VehicleBatteryLow.
-            OUT_OF_ORDER: más antigua que la última (o repetida), se ignora. UNKNOWN_VEHICLE: aún no ha llegado su
+            OUT_OF_ORDER: más antigua que la última, repetida o tomada antes de la última vuelta del taller; se ignora. UNKNOWN_VEHICLE: aún no ha llegado su
             VehiclePurchased. INVALID_ODOMETER: los kilómetros bajan respecto a la última lectura.
     BatteryAlert:
       type: string
