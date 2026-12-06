@@ -1,0 +1,638 @@
+openapi: 3.1.0
+info:
+  title: UrbanMove · identity
+  version: 1.0.0
+  description: >
+    Bloque A. Gestión de cuentas de acceso, autenticación, emisión de JWT y administración de roles
+    (`user`, `maintenance`, `admin`). No almacena datos de perfil de usuario (propiedad exclusiva del
+    servicio `profiles`, ADR-001): `fullName` se recibe únicamente en el registro para incluirlo en
+    el evento `UserRegistered`.
+
+    Eventos publicados: `UserRegistered` (`userId`, `email`, `fullName`, `role`) mediante patrón outbox
+    en la misma transacción que el alta de la cuenta. Eventos consumidos: ninguno.
+
+    JWT (D1): firmado con HS256 y `JWT_SECRET`, con claims `sub` (`usr-...`), `roles` (`user`,
+    `maintenance`, `admin`), `iat` y `exp`, y duración de 8 horas (`expiresIn: 28800`).
+
+    Contraseñas y seguridad (D7): hash con PBKDF2-HMAC-SHA256; nunca se devuelven `password` ni
+    `passwordHash` en ninguna respuesta ni en logs. En `POST /auth/login`, un email desconocido, una
+    contraseña incorrecta o una cuenta dada de baja (`DELETED`) devuelven exactamente la misma
+    respuesta `401` (`/problems/invalid-credentials`) para no revelar si el email existe. Como
+    compromiso explícito de usabilidad en v1 (sin flujo de verificación por correo), el alta en
+    `POST /auth/register` sí devuelve `409 /problems/email-already-registered` cuando el correo ya
+    está registrado.
+
+    Baja de cuenta (`DELETE /auth/me`): corresponde a la propuesta (a) de la decisión abierta 1
+    (pendiente de aprobación en el PR de contratos); da de baja la cuenta en `identity` sin introducir
+    un evento nuevo fuera del catálogo cerrado de eventos de dominio. Orden obligatorio en `user-app`:
+    primero `DELETE /profiles/me` y después `DELETE /auth/me` (ambos idempotentes). Al ejecutar la
+    baja en `identity`, se borra el candado `EMAIL#<email>` y se pone `email` a `null` para no
+    conservar datos personales en cuentas `DELETED` y permitir un nuevo registro futuro con ese correo
+    bajo un nuevo `userId`. Los JWT ya emitidos siguen siendo criptográficamente válidos hasta su
+    expiración (máximo 8 h) en los demás servicios sin estado, mientras `identity` rechaza de
+    inmediato `POST /auth/login` y `GET /auth/me` con `401` y `user-app` descarta el token local.
+
+    Tokens de servicio (`sub = svc-*`): por principio de mínimo privilegio, las operaciones de
+    administración de cuentas humanas (`/users`, `/users/{userId}`, `/users/{userId}/roles`) rechazan
+    tokens con `sub` con prefijo `svc-` devolviendo `403`.
+
+    Salud (`GET /health`): `dynamodb` es crítico (`503 DOWN` si falla); `sns` se reporta en `checks`
+    como no crítico (`200 UP` gracias al patrón outbox) para evitar reinicios en cascada.
+servers:
+  - url: http://localhost:8091
+    description: Local (docker-compose)
+security:
+  - bearerJwt: []
+tags:
+  - name: auth
+    description: Registro, inicio de sesión y gestión de la cuenta autenticada.
+  - name: users
+    description: Administración de cuentas de usuario y asignación de roles.
+  - name: health
+    description: Estado de salud del servicio y sus dependencias.
+
+paths:
+  /health:
+    get:
+      tags: [health]
+      operationId: getHealth
+      summary: Comprueba el estado de salud del servicio y sus dependencias
+      security: []
+      responses:
+        '200': { $ref: './common.yaml#/components/responses/Health' }
+        '503': { $ref: './common.yaml#/components/responses/Unhealthy' }
+
+  /auth/register:
+    post:
+      tags: [auth]
+      operationId: registerUser
+      security: []
+      summary: Registra una nueva cuenta de usuario y publica UserRegistered
+      description: >
+        Endpoint público (sin JWT). Crea una cuenta en estado `ACTIVE` con el rol inicial `user` y
+        publica el evento `UserRegistered` (mediante outbox transaccional) con `userId`, `email`,
+        `fullName` y `role` para que `profiles` cree el perfil; `identity` no persiste datos de perfil.
+        Si se incluye una cabecera `Authorization` inválida o caducada se rechaza con `401`.
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - $ref: './common.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterRequest' }
+            example:
+              email: laura@example.com
+              password: StrongPassword2026!
+              fullName: Laura Santana
+      responses:
+        '201':
+          description: Cuenta creada y publicación de `UserRegistered` registrada en el outbox.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+            Location:
+              description: Ruta de consulta de la cuenta recién creada (`/users/{userId}`).
+              schema:
+                type: string
+                format: uri-reference
+                examples: ['/users/usr-0007']
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserAccount' }
+              example:
+                userId: usr-0007
+                email: laura@example.com
+                roles: [user]
+                status: ACTIVE
+                createdAt: '2026-11-15T08:55:00.000Z'
+                updatedAt: '2026-11-15T08:55:00.000Z'
+                deletedAt: null
+        '200':
+          description: Repetición con la misma `Idempotency-Key`; devuelve la cuenta ya creada sin repetir el alta ni publicar de nuevo `UserRegistered`.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserAccount' }
+              example:
+                userId: usr-0007
+                email: laura@example.com
+                roles: [user]
+                status: ACTIVE
+                createdAt: '2026-11-15T08:55:00.000Z'
+                updatedAt: '2026-11-15T08:55:00.000Z'
+                deletedAt: null
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/InvalidAuthorizationHeader' }
+        '409': { $ref: '#/components/responses/RegisterConflict' }
+
+  /auth/login:
+    post:
+      tags: [auth]
+      operationId: loginUser
+      security: []
+      x-naturally-idempotent: >
+        Autenticar credenciales y emitir un JWT firmado no modifica estado ni publica eventos de
+        dominio, por lo que repetir la petición no produce efectos secundarios.
+      summary: Autentica credenciales y emite un JWT de acceso
+      description: >
+        Endpoint público (sin JWT). Comprueba las credenciales contra el hash PBKDF2-HMAC-SHA256 de una
+        cuenta en estado `ACTIVE` y devuelve un JWT firmado con HS256 válido durante 8 horas
+        (`expiresIn: 28800`, claims `sub`, `roles`, `iat` y `exp`). Por seguridad (D7), devuelve
+        exactamente la misma respuesta `401` (`/problems/invalid-credentials`) ante email inexistente,
+        contraseña incorrecta o cuenta dada de baja (`DELETED`).
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+            example:
+              email: laura@example.com
+              password: StrongPassword2026!
+      responses:
+        '200':
+          description: Credenciales válidas; devuelve el JWT de acceso y los datos de la cuenta.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LoginResponse' }
+              example:
+                accessToken: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c3ItMDAwNyIsInJvbGVzIjpbInVzZXIiXSwiaWF0IjoxNzYzMTk2OTAwLCJleHAiOjE3NjMyMjU3MDB9.example-signature
+                tokenType: Bearer
+                expiresIn: 28800
+                user:
+                  userId: usr-0007
+                  email: laura@example.com
+                  roles: [user]
+                  status: ACTIVE
+                  createdAt: '2026-11-15T08:55:00.000Z'
+                  updatedAt: '2026-11-15T08:55:00.000Z'
+                  deletedAt: null
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/InvalidCredentials' }
+
+  /auth/me:
+    get:
+      tags: [auth]
+      operationId: getCurrentUser
+      summary: Devuelve la cuenta del usuario autenticado
+      description: >
+        Roles: user, maintenance, admin. Consulta la cuenta correspondiente al claim `sub` del JWT.
+        Si falta el JWT, no es válido, ha caducado o pertenece a una cuenta en estado `DELETED`,
+        devuelve `401`.
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Cuenta del usuario autenticado.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserAccount' }
+              example:
+                userId: usr-0007
+                email: laura@example.com
+                roles: [user]
+                status: ACTIVE
+                createdAt: '2026-11-15T08:55:00.000Z'
+                updatedAt: '2026-11-15T08:55:00.000Z'
+                deletedAt: null
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '404': { $ref: './common.yaml#/components/responses/NotFound' }
+    delete:
+      tags: [auth]
+      operationId: deleteCurrentUser
+      summary: Da de baja lógica la cuenta del usuario autenticado
+      description: >
+        Roles: user. Un usuario solo puede dar de baja su propia cuenta, identificada mediante el
+        claim `sub` del JWT (pasa de `ACTIVE` a `DELETED`, registra `deletedAt`, borra el candado
+        `EMAIL#<email>` y pone `email` a `null`, liberando el correo para un eventual registro futuro
+        con nuevo `userId`). Orden obligatorio en clientes (`user-app`): invocar primero
+        `DELETE /profiles/me` y a continuación `DELETE /auth/me`. Es idempotente: si la cuenta ya
+        estaba dada de baja, devuelve `204` sin modificar `deletedAt` ni producir efectos adicionales.
+        Los JWT previos conservan validez técnica hasta su `exp` (máximo 8 h) en otros servicios sin
+        estado, pero `identity` bloquea de inmediato nuevos logins y `GET /auth/me`. No publica ningún
+        evento de dominio nuevo. Pendiente de aprobación en el PR de contratos (propuesta (a) de la
+        decisión abierta 1).
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+      responses:
+        '204':
+          description: Cuenta dada de baja (o ya dada de baja previamente). Sin cuerpo de respuesta.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './common.yaml#/components/responses/NotFound' }
+
+  /users:
+    get:
+      tags: [users]
+      operationId: listUsers
+      summary: Lista las cuentas registradas con filtros opcionales y paginación
+      description: >
+        Roles: admin (solo cuentas humanas; los tokens de servicio con `sub = svc-*` reciben `403`).
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - name: role
+          in: query
+          required: false
+          description: Filtra las cuentas que incluyan este rol.
+          schema:
+            $ref: '../asyncapi/schemas/common.schema.json#/$defs/role'
+        - name: status
+          in: query
+          required: false
+          description: Filtra las cuentas por su estado (`ACTIVE` o `DELETED`).
+          schema:
+            $ref: '#/components/schemas/AccountStatus'
+        - $ref: './common.yaml#/components/parameters/Limit'
+        - $ref: './common.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Página de cuentas de usuario.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserAccountPage' }
+              example:
+                items:
+                  - userId: usr-0007
+                    email: laura@example.com
+                    roles: [user]
+                    status: ACTIVE
+                    createdAt: '2026-11-15T08:55:00.000Z'
+                    updatedAt: '2026-11-15T08:55:00.000Z'
+                    deletedAt: null
+                  - userId: usr-0002
+                    email: tech@example.com
+                    roles: [maintenance]
+                    status: ACTIVE
+                    createdAt: '2026-11-10T09:00:00.000Z'
+                    updatedAt: '2026-11-10T09:00:00.000Z'
+                    deletedAt: null
+                nextCursor: null
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+
+  /users/{userId}:
+    get:
+      tags: [users]
+      operationId: getUser
+      summary: Consulta una cuenta de usuario por su identificador
+      description: >
+        Roles: admin (solo cuentas humanas; los tokens de servicio con `sub = svc-*` reciben `403`).
+        Devuelve la cuenta solicitada (incluidas cuentas en estado `DELETED` con `email: null` para
+        auditoría) y da destino real a la cabecera `Location: /users/{userId}` retornada al registrar
+        un usuario en `POST /auth/register`.
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - $ref: '#/components/parameters/UserIdPath'
+      responses:
+        '200':
+          description: La cuenta solicitada.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserAccount' }
+              examples:
+                activeAccount:
+                  summary: Cuenta activa
+                  value:
+                    userId: usr-0007
+                    email: laura@example.com
+                    roles: [user]
+                    status: ACTIVE
+                    createdAt: '2026-11-15T08:55:00.000Z'
+                    updatedAt: '2026-11-15T08:55:00.000Z'
+                    deletedAt: null
+                deletedAccount:
+                  summary: Cuenta dada de baja lógica (email borrado)
+                  value:
+                    userId: usr-0007
+                    email: null
+                    roles: [user]
+                    status: DELETED
+                    createdAt: '2026-11-15T08:55:00.000Z'
+                    updatedAt: '2026-11-20T18:45:05.000Z'
+                    deletedAt: '2026-11-20T18:45:05.000Z'
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './common.yaml#/components/responses/NotFound' }
+
+  /users/{userId}/roles:
+    put:
+      tags: [users]
+      operationId: updateUserRoles
+      summary: Reemplaza los roles asignados a una cuenta activa
+      description: >
+        Roles: admin (solo cuentas humanas; los tokens de servicio con `sub = svc-*` reciben `403`).
+        Operación idempotente por definición (`PUT`): reemplaza el conjunto completo de roles de la
+        cuenta indicada. No se pueden modificar los roles de una cuenta en estado `DELETED`
+        (`409 /problems/invalid-state-transition`). Los cambios aplican en los nuevos JWT emitidos.
+      parameters:
+        - $ref: './common.yaml#/components/parameters/CorrelationId'
+        - $ref: '#/components/parameters/UserIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateUserRolesRequest' }
+            example:
+              roles: [user, maintenance]
+      responses:
+        '200':
+          description: Cuenta con el conjunto de roles actualizado.
+          headers:
+            X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserAccount' }
+              example:
+                userId: usr-0007
+                email: laura@example.com
+                roles: [user, maintenance]
+                status: ACTIVE
+                createdAt: '2026-11-15T08:55:00.000Z'
+                updatedAt: '2026-11-15T10:15:00.000Z'
+                deletedAt: null
+        '400': { $ref: './common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './common.yaml#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/UpdateRolesConflict' }
+
+components:
+  securitySchemes:
+    bearerJwt: { $ref: './common.yaml#/components/securitySchemes/bearerJwt' }
+
+  parameters:
+    UserIdPath:
+      name: userId
+      in: path
+      required: true
+      description: Identificador de la cuenta de usuario (`usr-...`).
+      schema:
+        $ref: './common.yaml#/components/schemas/UserId'
+
+  responses:
+    InvalidAuthorizationHeader:
+      description: >
+        Cabecera `Authorization` mal formada, inválida o caducada. El registro es un endpoint público
+        (`security: []`) y no exige JWT; solo devuelve `401` si el cliente envía explícitamente una
+        cabecera `Authorization` inválida.
+      headers:
+        X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+      content:
+        application/problem+json:
+          schema: { $ref: './common.yaml#/components/schemas/Problem' }
+          example:
+            type: /problems/unauthorized
+            title: Unauthorized
+            status: 401
+            detail: Invalid or expired Authorization header.
+            instance: /auth/register
+            correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+
+    RegisterConflict:
+      description: >
+        Conflicto al registrar la cuenta. El campo `type` indica el motivo:
+        `/problems/email-already-registered` (el email ya está registrado en otra cuenta) o
+        `/problems/idempotency-key-reused` (la `Idempotency-Key` ya se usó con otra petición).
+      headers:
+        X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+      content:
+        application/problem+json:
+          schema:
+            anyOf:
+              - $ref: '#/components/schemas/EmailAlreadyRegisteredProblem'
+              - $ref: './common.yaml#/components/schemas/Problem'
+          examples:
+            emailAlreadyRegistered:
+              summary: Email ya registrado
+              value:
+                type: /problems/email-already-registered
+                title: Email already registered
+                status: 409
+                detail: An account with this email address is already registered.
+                instance: /auth/register
+                correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+            idempotencyKeyReused:
+              summary: Idempotency-Key reutilizada en otra operación o carga
+              value:
+                type: /problems/idempotency-key-reused
+                title: Idempotency key reused
+                status: 409
+                detail: The provided Idempotency-Key was already used for a different request.
+                instance: /auth/register
+                correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+
+    InvalidCredentials:
+      description: >
+        Credenciales inválidas (email desconocido, contraseña incorrecta o cuenta dada de baja).
+        Los tres casos devuelven exactamente la misma respuesta sin revelar si el email existe (D7).
+      headers:
+        X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/InvalidCredentialsProblem' }
+          example:
+            type: /problems/invalid-credentials
+            title: Invalid credentials
+            status: 401
+            detail: Invalid email or password.
+            instance: /auth/login
+            correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+
+    UpdateRolesConflict:
+      description: >
+        No se pueden actualizar los roles de la cuenta. El campo `type` indica el motivo:
+        `/problems/invalid-state-transition` (la cuenta está en estado `DELETED`, con `currentState`
+        y `action`) o `/problems/concurrent-update` (otra petición modificó la cuenta simultáneamente;
+        volver a leerla y reintentar).
+      headers:
+        X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+      content:
+        application/problem+json:
+          schema:
+            anyOf:
+              - $ref: './common.yaml#/components/schemas/InvalidStateTransitionProblem'
+              - $ref: './common.yaml#/components/schemas/Problem'
+          examples:
+            accountDeleted:
+              summary: Cuenta dada de baja
+              value:
+                type: /problems/invalid-state-transition
+                title: Invalid state transition
+                status: 409
+                detail: Cannot update roles of a DELETED account.
+                instance: /users/usr-0007/roles
+                correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+                currentState: DELETED
+                action: UPDATE_ROLES
+            concurrentUpdate:
+              summary: Actualización concurrente
+              value:
+                type: /problems/concurrent-update
+                title: Concurrent update
+                status: 409
+                detail: The user account was modified concurrently; reload and retry.
+                instance: /users/usr-0007/roles
+                correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+
+  schemas:
+    Role:
+      $ref: '../asyncapi/schemas/common.schema.json#/$defs/role'
+
+    AccountStatus:
+      type: string
+      enum: [ACTIVE, DELETED]
+      description: Estado de la cuenta en identity (`ACTIVE` operativa; `DELETED` dada de baja lógica).
+
+    RegisterRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password, fullName]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+          description: Correo electrónico único de la cuenta.
+          examples: ['laura@example.com']
+        password:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 128
+          writeOnly: true
+          description: Contraseña en texto plano; se almacena solo como hash PBKDF2-HMAC-SHA256 y nunca se devuelve.
+        fullName:
+          type: string
+          minLength: 1
+          maxLength: 120
+          description: Nombre completo del usuario, necesario para el payload obligatorio de `UserRegistered`; `identity` no almacena datos de perfil.
+          examples: ['Laura Santana']
+
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+          description: Correo electrónico de la cuenta.
+          examples: ['laura@example.com']
+        password:
+          type: string
+          format: password
+          minLength: 1
+          maxLength: 128
+          writeOnly: true
+          description: Contraseña de la cuenta.
+
+    LoginResponse:
+      type: object
+      additionalProperties: false
+      required: [accessToken, tokenType, expiresIn, user]
+      properties:
+        accessToken:
+          type: string
+          minLength: 1
+          description: JWT firmado con HS256 (claims `sub`, `roles`, `iat` y `exp`).
+        tokenType:
+          type: string
+          const: Bearer
+          description: Esquema de autenticación para la cabecera `Authorization`.
+        expiresIn:
+          type: integer
+          minimum: 1
+          description: Validez del token en segundos (28800 equivale a 8 horas).
+          examples: [28800]
+        user:
+          $ref: '#/components/schemas/UserAccount'
+
+    UpdateUserRolesRequest:
+      type: object
+      additionalProperties: false
+      required: [roles]
+      properties:
+        roles:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          description: Conjunto completo de roles que sustituirá a los actuales de la cuenta.
+          items:
+            $ref: '../asyncapi/schemas/common.schema.json#/$defs/role'
+
+    UserAccount:
+      type: object
+      additionalProperties: false
+      required: [userId, email, roles, status, createdAt, updatedAt, deletedAt]
+      properties:
+        userId: { $ref: './common.yaml#/components/schemas/UserId' }
+        email:
+          type: [string, 'null']
+          format: email
+          description: Correo electrónico de la cuenta; `null` tras la baja lógica (`DELETED`) al borrarse el candado `EMAIL#<email>`.
+          examples: ['laura@example.com']
+        roles:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/Role'
+        status: { $ref: '#/components/schemas/AccountStatus' }
+        createdAt:
+          type: string
+          format: date-time
+          description: Instante UTC de creación de la cuenta.
+        updatedAt:
+          type: string
+          format: date-time
+          description: Instante UTC de la última actualización de la cuenta.
+        deletedAt:
+          type: [string, 'null']
+          format: date-time
+          description: Instante UTC en que se dio de baja la cuenta; null si está en estado ACTIVE.
+
+    UserAccountPage:
+      allOf:
+        - $ref: './common.yaml#/components/schemas/PageInfo'
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/UserAccount'
+
+    EmailAlreadyRegisteredProblem:
+      description: 409 cuando ya existe una cuenta registrada con el mismo correo electrónico.
+      allOf:
+        - $ref: './common.yaml#/components/schemas/Problem'
+        - type: object
+          properties:
+            type:
+              const: /problems/email-already-registered
+
+    InvalidCredentialsProblem:
+      description: >
+        401 por credenciales inválidas en el inicio de sesión (email desconocido, contraseña incorrecta
+        o cuenta dada de baja).
+      allOf:
+        - $ref: './common.yaml#/components/schemas/Problem'
+        - type: object
+          properties:
+            type:
+              const: /problems/invalid-credentials
