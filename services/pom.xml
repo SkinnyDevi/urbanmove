@@ -23,6 +23,7 @@
   <modules>
     <module>acquisitions</module>
     <module>availability</module>
+    <module>history</module>
     <module>inventory</module>
     <module>maintenance</module>
     <module>relocation</module>

@@ -107,14 +107,45 @@ jobs:
               out.write(f"has_modules={'true' if selected else 'false'}\n")
           PY
 
+  warm-cache:
+    name: Warm Maven cache
+    needs: detect
+    if: needs.detect.outputs.has_modules == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: services/**/pom.xml
+
+      - name: Resolve and compile service modules
+        working-directory: services
+        run: |
+          for attempt in 1 2 3; do
+            if mvn -B -Daether.connector.basic.threads=2 -Daether.transport.http.retryHandler.count=5 test-compile; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Maven Central rate limit or transient error (attempt $attempt/3), retrying in 15s..."
+              sleep 15
+            fi
+          done
+          exit 1
+
   test:
     name: Test ${{ matrix.service }}
-    needs: detect
+    needs: [detect, warm-cache]
     if: needs.detect.outputs.has_modules == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
         service: ${{ fromJson(needs.detect.outputs.modules) }}
     steps:
@@ -129,7 +160,7 @@ jobs:
 
       - name: Run unit, contract, and integration tests
         working-directory: services
-        run: mvn -B -pl ${{ matrix.service }} test
+        run: mvn -B -Daether.connector.basic.threads=2 -Daether.transport.http.retryHandler.count=5 -pl ${{ matrix.service }} test
 
       - name: Upload test reports on failure
         if: failure()
@@ -142,7 +173,7 @@ jobs:
 
   services-gate:
     name: Services CI Gate
-    needs: [detect, test]
+    needs: [detect, warm-cache, test]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -150,14 +181,19 @@ jobs:
       - name: Verify service test jobs
         env:
           DETECT_RESULT: ${{ needs.detect.result }}
+          WARM_CACHE_RESULT: ${{ needs.warm-cache.result }}
           TEST_RESULT: ${{ needs.test.result }}
         run: |
           if [ "$DETECT_RESULT" != "success" ]; then
             echo "Service detection failed ($DETECT_RESULT)"
             exit 1
           fi
+          if [ "$WARM_CACHE_RESULT" != "success" ] && [ "$WARM_CACHE_RESULT" != "skipped" ]; then
+            echo "Maven cache warm-up failed ($WARM_CACHE_RESULT)"
+            exit 1
+          fi
           if [ "$TEST_RESULT" != "success" ] && [ "$TEST_RESULT" != "skipped" ]; then
             echo "Service tests failed ($TEST_RESULT)"
             exit 1
           fi
-          echo "Services CI Gate passed (detect=$DETECT_RESULT, test=$TEST_RESULT)"
+          echo "Services CI Gate passed (detect=$DETECT_RESULT, warm-cache=$WARM_CACHE_RESULT, test=$TEST_RESULT)"

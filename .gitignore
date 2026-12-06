@@ -7,3 +7,5 @@ node_modules/
 .terraform/
 *.tfstate*
 .vscode
+.DS_Store
+._*

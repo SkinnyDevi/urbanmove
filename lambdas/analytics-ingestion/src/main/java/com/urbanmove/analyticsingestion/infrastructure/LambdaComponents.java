@@ -18,29 +18,33 @@ import com.urbanmove.analyticsingestion.infrastructure.aws.DynamoProcessedEventS
 import com.urbanmove.analyticsingestion.infrastructure.aws.S3DataLakeWriter;
 import com.urbanmove.analyticsingestion.infrastructure.validation.ClasspathAsyncApiValidator;
 
-/** Composición de la Lambda: crea una vez por contenedor los clientes AWS, validador y caso de uso. */
+/**
+ * Composición de la Lambda: crea una vez por contenedor los clientes AWS,
+ * validador y caso de uso.
+ */
 public record LambdaComponents(IngestEventUseCase useCase, Duration safetyMargin) {
 
-    public LambdaComponents {
-        Objects.requireNonNull(useCase, "useCase");
-        Objects.requireNonNull(safetyMargin, "safetyMargin");
-    }
+	public LambdaComponents {
+		Objects.requireNonNull(useCase, "useCase");
+		Objects.requireNonNull(safetyMargin, "safetyMargin");
+	}
 
-    public static LambdaComponents create(LambdaConfig config) {
-        Objects.requireNonNull(config, "config");
-        ObjectMapper mapper = new ObjectMapper();
-        SdkHttpClient http = AwsClients.httpClient(config);
-        S3Client s3 = AwsClients.s3(config, http);
-        DynamoDbClient dynamo = AwsClients.dynamoDb(config, http);
+	public static LambdaComponents create(LambdaConfig config) {
+		Objects.requireNonNull(config, "config");
+		ObjectMapper mapper = new ObjectMapper();
+		SdkHttpClient http = AwsClients.httpClient(config);
+		S3Client s3 = AwsClients.s3(config, http);
+		DynamoDbClient dynamo = AwsClients.dynamoDb(config, http);
 
-        IngestEventUseCase useCase = new IngestEventUseCase(
-                new ClasspathAsyncApiValidator(),
-                new DynamoProcessedEventStore(dynamo, config.dedupTable(), config.dedupTtlDays()),
-                new Sha256UserRegisteredPseudonymizer(),
-                new DefaultDomainEnricher(),
-                new S3DataLakeWriter(s3, config.datalakeBucket()),
-                mapper,
-                Clock.systemUTC());
-        return new LambdaComponents(useCase, config.safetyMargin());
-    }
+		IngestEventUseCase useCase = new IngestEventUseCase(
+				new ClasspathAsyncApiValidator(),
+				new DynamoProcessedEventStore(dynamo, config.dedupTable(), config.dedupTtlDays()),
+				new Sha256UserRegisteredPseudonymizer(),
+				new DefaultDomainEnricher(),
+				new S3DataLakeWriter(s3, config.datalakeBucket()),
+				mapper,
+				Clock.systemUTC());
+
+		return new LambdaComponents(useCase, config.safetyMargin());
+	}
 }
