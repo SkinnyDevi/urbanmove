@@ -290,12 +290,12 @@ Marca `[x]` con la fecha y el *merge* en `develop` cuando la tarea cumpla la def
 - [x] A-02 · `common.yaml` (D1), README de OpenAPI (ficheros, puertos, decisiones cerradas), `vehicle-state-machine.md` y AsyncAPI (`reservations` consumidor de `RideStarted`/`RideFinished`, `@asyncapi/cli` en verde) (6 dic)
 - [x] A-03 · ADR-001 y ADR-007 (6 dic)
 - [x] A-04 · `docs/architecture/reservations-rides.md`: vista de componentes y secuencias (6 dic)
-- [ ] A-05 · Revisión de contratos con B, C y D y *merge* en `develop` *(preparado, pendiente de confirmación del usuario para commit, revisión y merge)*
+- [x] A-05 · Revisión de contratos con B, C y D y *merge* en `develop` (6 dic, merge `529b791`)
 
 **Lunes 7 · usuarios**
-- [ ] A-06 · `identity` completo (requiere A-01) *(implementado, revisado y verificado en `feat/bloque-a-identity-profiles` el 7 dic; pendiente de aprobación de contratos, CI, merge en `develop` y A-17 Terraform según `convenciones.md` §16)*
-- [ ] A-07 · `profiles` completo (requiere A-06 para la prueba de principio a fin) *(implementado, revisado y verificado en `feat/bloque-a-identity-profiles` el 7 dic; pendiente de CI, merge en `develop` y A-17 Terraform según `convenciones.md` §16)*
-- [ ] A-08 · `identity` y `profiles` en `docker-compose.yml` y `system-smoke.yml` *(integrado, revisado y verificado en `feat/bloque-a-identity-profiles` el 7 dic con `infra/local/smoke/user-flow.sh`; pendiente de aprobación de D y merge en `develop`)*
+- [x] A-06 · `identity` completo (requiere A-01) (7 dic, merge `92412b8` en `develop`; despliegue Terraform cubierto en A-17)
+- [x] A-07 · `profiles` completo (requiere A-06 para la prueba de principio a fin) (7 dic, merge `92412b8` en `develop`; despliegue Terraform cubierto en A-17)
+- [x] A-08 · `identity` y `profiles` en `docker-compose.yml` y `system-smoke.yml` (7 dic, merge `92412b8` en `develop`)
 
 **Martes 8 · reservas**
 - [ ] A-09 · `reservations` completo, con consumidor de `RideStarted` y compensación
