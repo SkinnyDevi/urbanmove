@@ -95,6 +95,34 @@ Qué hace con cada mensaje:
 | Registro idempotente y consultas (`404` solo si la entidad no tiene historial) | `application/RecordHistoryEventUseCase.java`, `application/*History*UseCase.java` |
 | Patrón Null Object para eventos sin zona única (`VehicleRetired` → `zoneId: null` en JSON y omitido de `gsi_zone`) | `domain/ZoneRef.java` |
 
+## identity: cuentas de acceso, autenticación y roles (bloque A)
+
+`identity` (puerto local `8091`, contrato [`docs/contracts/openapi/identity.yaml`](../docs/contracts/openapi/identity.yaml), arquitectura [`docs/architecture/identity.md`](../docs/architecture/identity.md)) gestiona el registro, inicio de sesión, baja lógica y administración de roles (`user`, `maintenance`, `admin`). Es el servicio de referencia de la estructura hexagonal definida en [ADR-008](../docs/adr/ADR-008-estructura-hexagonal-de-referencia.md) (`architecture/{model, ports, usecases}` + `infrastructure/{in, out, health, config}`, verificada automáticamente por `ArchitectureBoundariesTest`). No almacena datos de perfil (propiedad de `profiles`) y publica `UserRegistered` en SNS mediante outbox transaccional.
+
+| Pieza | Dónde está |
+|---|---|
+| Agregado sellado `UserAccount` (`Active` \| `Deleted`) y `Caller` (`Human` \| `Service`) | `architecture/model/account/`, `architecture/model/access/` |
+| Puertos de entrada/salida y casos de uso (registro idempotente, login anti-enumeración, baja lógica, roles, siembra) | `architecture/ports/{in,out}/`, `architecture/usecases/` |
+| Tabla única `urbanmove-identity` (`USER#`, `EMAIL#`, `META#ACTIVE_ADMINS`, `IDEMPOTENCY#` con TTL 24 h, `OUTBOX#`, `gsi1`) | `infrastructure/out/persistence/` |
+| PBKDF2-HMAC-SHA512 ($\ge 210\,000$ iteraciones, OWASP, `verifyDummy`) y emisión JWT HS256 (8 h) | `infrastructure/out/security/` |
+| Envelope `UserRegistered` y relé de outbox a SNS cada 5 s | `infrastructure/out/events/` |
+| Adaptador HTTP Javalin 7, validación acumulada y `TokenVerifier` (`svc-*` rechazado en `/users*`) | `infrastructure/in/http/` |
+| Health check operativo en paralelo ($\le 2\text{ s}$; `dynamodb` crítico, `sns` no crítico) y composición manual | `infrastructure/health/`, `infrastructure/config/IdentityApplication.java` |
+| Semilla demo sin contraseñas (`SEED_USERS_PASSWORD` opcional en entorno) | `infrastructure/out/seeding/`, `resources/seed/users.json` |
+
+## profiles: perfiles, preferencias y baja lógica (bloque A)
+
+`profiles` (puerto local `8092`, contrato [`docs/contracts/openapi/profiles.yaml`](../docs/contracts/openapi/profiles.yaml), arquitectura [`docs/architecture/profiles.md`](../docs/architecture/profiles.md)) sigue la misma estructura hexagonal de referencia ([ADR-008](../docs/adr/ADR-008-estructura-hexagonal-de-referencia.md)), verificada por `ArchitectureBoundariesTest`. No valida credenciales ni emite JWT.
+
+| Pieza | Dónde está |
+|---|---|
+| Agregado sellado `Profile` (`Active` \| `Deleted` sin PII) y `ProfilePatch` con `PatchField.NonNull` | `architecture/model/profile/` |
+| Tabla única `urbanmove-profiles` (`PROFILE#`, `PROCESSED#` con TTL 30 d) y escrituras condicionales/transaccionales | `infrastructure/out/persistence/` |
+| Validación síncrona de `homeZoneId` contra `zones` (timeout 3 s, 3 intentos con *backoff* y *jitter*, propagación de JWT y `X-Correlation-Id`) | `infrastructure/out/zones/HttpZoneCatalog.java` + `infrastructure/http/RequestContextHolder.java` |
+| Consumo idempotente de `UserRegistered` desde `profiles-queue` (+ `profiles-dlq`) con soporte de lápida previa | `infrastructure/in/events/` (`EventTranslator`, `SqsEventConsumer`) |
+| Verificación JWT (`401`/`403` y distinción `Caller.Human` \| `Caller.Service`), validación estricta de `PATCH` y RFC 7807 | `infrastructure/in/http/` (`TokenVerifier`, `RequestParser`, `ProfilesHttpApi`) |
+| Health check operativo en paralelo ($\le 2\text{ s}$; `dynamodb` crítico, `sqs` y `zones` no críticos) | `infrastructure/health/` |
+
 ## Arrancar en local
 
 Desde la raíz del repo:
@@ -107,6 +135,9 @@ curl localhost:8082/health      # availability
 curl localhost:8083/health      # zones
 curl localhost:8084/health      # maintenance
 curl localhost:8088/health      # history
+curl localhost:8091/health      # identity
+curl localhost:8092/health      # profiles
+bash infra/local/smoke/user-flow.sh   # flujo de usuario de principio a fin
 ```
 
 LocalStack crea al arrancar el tópico `urbanmove-domain-events` y una cola por consumidor, con su DLQ y su filtro por `eventType` (`infra/local/localstack/init-aws.sh`). Para ver los mensajes que recibe una cola:

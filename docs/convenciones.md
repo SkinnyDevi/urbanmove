@@ -41,7 +41,7 @@ Estilo Java (el de `zones` y `maintenance`):
 
 La propiedad por bloques está en [`AGENTS.md` §2](../AGENTS.md) y en el [README](../README.md#reparto-por-bloques). Reglas prácticas:
 
-- **No se toca el código de otro bloque** sin avisar a su dueño. Para un cambio fuera de tu bloque (`init-aws.sh`, `docker-compose.yml`, contratos, CI), se abre un PR que lo diga claramente.
+- **No se toca el código de otro bloque** sin avisar a su dueño. Para un cambio fuera de tu bloque (`init-aws.sh`, `docker-compose.yml`, contratos, CI), se indica claramente en la revisión y se aprueba antes del *merge* en `develop`.
 - **Puertos locales**: la tabla de [`docs/contracts/openapi/README.md`](contracts/openapi/README.md) es la fuente de verdad. Hoy están ocupados 8081–8088 (servicios), 8090 (`maintenance-app`) y 4566 (LocalStack).
 
 ---
@@ -86,7 +86,7 @@ com.urbanmove.<servicio>/
                                  # ApiProblem, JwtVerifier, Role, HealthCheckHandler
 ```
 
-Reglas que se cumplen en todos los servicios (y se revisan en cada PR):
+Reglas que se cumplen en todos los servicios (y se comprueban en cada revisión):
 
 1. **`domain/` solo importa `java.*`** y su propio paquete: nada de Javalin, Jackson, AWS ni SLF4J. Se puede comprobar con `grep '^import' …/domain`.
 2. **El handler HTTP solo traduce.** Lee y valida la petición (`RequestParser`), llama a `useCase.execute(command)` y convierte el resultado en respuesta (`*Response.from`). No contiene reglas de negocio ni accede a la base de datos.
@@ -127,14 +127,19 @@ Reglas que se cumplen en todos los servicios (y se revisan en cada PR):
   |---|---|---|
   | `/problems/validation` | 400 | Petición inválida. **Todos** los errores juntos en `errors[]` (`field`, `message`); los campos desconocidos se rechazan |
   | `/problems/unauthorized` | 401 | Falta el JWT o no es válido |
+  | `/problems/invalid-credentials` | 401 | Email desconocido, contraseña errónea o cuenta `DELETED` en `POST /auth/login` (anti-enumeración) |
   | `/problems/forbidden` | 403 | El rol no está permitido o el recurso es de otro usuario |
   | `/problems/not-found` | 404 | El recurso no existe |
   | `/problems/invalid-state-transition` | 409 | Transición ilegal (con `currentState` y `action`) |
   | `/problems/concurrent-update` | 409 | Ha fallado el bloqueo optimista |
   | `/problems/idempotency-key-reused` | 409 | La clave ya se usó para otra operación |
+  | `/problems/email-already-registered` | 409 | Correo ya registrado en otra cuenta activa (`identity`) |
+  | `/problems/last-admin` | 409 | Intento de retirar el rol `admin` o dar de baja al último administrador humano activo (`identity`) |
   | `/problems/active-order-exists` | 409 | Choque con un candado de unicidad (en maintenance) |
   | `/problems/dependency-unavailable` | 503 | Otro servicio no respondió tras los reintentos |
   | `/problems/internal` | 500 | Error inesperado; nunca se exponen detalles internos |
+
+  *(Las respuestas estándar de protocolo HTTP generadas por Javalin —como `405 Method Not Allowed` con `prefer405over404 = true`— se mapean de forma uniforme a `/problems/<estado-http>`, p. ej. `/problems/method-not-allowed`, en todos los servicios.)*
 
 - **Autorización**: cada ruta declara sus roles al registrarse (`config.routes.get(path, handler, roles…)`). La pertenencia (un `user` solo ve lo suyo) se comprueba con el `sub` del JWT y devuelve `403`, como en `GET /history/users/{userId}`.
 - **Paginación**: `limit` (1–200, 50 por defecto) y un `cursor` opaco; la respuesta incluye `nextCursor`.
@@ -148,7 +153,7 @@ Reglas que se cumplen en todos los servicios (y se revisan en cada PR):
 - **Payloads estrictos** (`additionalProperties: false`). Los identificadores llevan prefijo (`veh-`, `usr-`, `res-`, `ride-`, `mnt-`, `rel-`), el dinero se escribe `{"amount": 4.88, "currency": "EUR"}` y las zonas como *slug*.
 - **Bus**: un único tópico, `urbanmove-domain-events`, con una cola SQS por consumidor (`<consumidor>-queue` + `<consumidor>-dlq`, `maxReceiveCount = 3`), filtro por el atributo de mensaje `eventType` y `RawMessageDelivery`. En local lo crea [`infra/local/localstack/init-aws.sh`](../infra/local/localstack/init-aws.sh) con `create_consumer`.
 - **Consumidor nuevo**: una línea `create_consumer` en `init-aws.sh`, una fila en la tabla del catálogo de [`asyncapi/README.md`](contracts/asyncapi/README.md) y la aprobación de C.
-- **Cambiar un esquema**: el proceso está en el README de AsyncAPI (PR con esquema y ejemplo, subida de `schemaVersion` y aprobación del productor y de todos los consumidores).
+- **Cambiar un esquema**: el proceso está en el README de AsyncAPI (revisión con esquema y ejemplo, subida de `schemaVersion` y aprobación del productor y de todos los consumidores antes del *merge* en `develop`).
 
 ---
 
@@ -256,7 +261,7 @@ Referencia: [`apps/maintenance-app`](../apps/maintenance-app/README.md).
 
 ## 15. Git, revisión y CI
 
-- **Ramas**: `main` es la entrega; `develop` es la integración y debe funcionar siempre. Se trabaja en una rama por tarea o en la personal `dev/<nombre>`, y se integra en `develop` con un PR **revisado por otra persona**.
+- **Ramas**: `main` es la entrega; `develop` es la integración y debe funcionar siempre. Se trabaja en una rama por tarea o en la personal `dev/<nombre>`, pasa por una **revisión** y se cierra integrando los cambios con un *merge* en `develop`.
 - **Commits**: Conventional Commits en inglés, en minúscula y en imperativo (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`), un cambio lógico por commit. `[skip ci]` solo en *merges* sin cambios de código.
 - **Los cambios en `docs/contracts/`** los aprueban todos los bloques afectados antes de fusionarse.
 - **CI** (`.github/workflows/`):
@@ -289,7 +294,7 @@ Una pieza (servicio, Lambda, app o herramienta) está terminada cuando cumple **
   - Sección en `services/README.md`.
   - Tablas de los README de contratos.
   - ADR si hubo una decisión.
-- [ ] CI en verde y PR revisado por otra persona.
+- [ ] CI en verde, revisión aprobada y *merge* en `develop`.
 
 ---
 

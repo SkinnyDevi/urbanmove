@@ -26,7 +26,7 @@ Si varios microservicios o Lambdas leen o escriben directamente sobre las mismas
 
 | Bloque | Microservicio | Tabla DynamoDB propia | Datos que posee (resumen) |
 |---|---|---|---|
-| **A** | `identity` | `urbanmove-identity` | Cuentas (`USER#`), unicidad de correo (`EMAIL#`), roles, `IDEMPOTENCY#`, `OUTBOX#` |
+| **A** | `identity` | `urbanmove-identity` | Cuentas (`USER#`), unicidad de correo (`EMAIL#`), contador atómico de admins activos (`META#ACTIVE_ADMINS`), roles, `IDEMPOTENCY#`, `OUTBOX#` |
 | **A** | `profiles` | `urbanmove-profiles` | Datos personales, preferencias y baja lógica (`PROFILE#`), `PROCESSED#` |
 | **A** | `reservations` | `urbanmove-reservations` | Reservas (`RESERVATION#`), candados `VEHICLE#…#HOLD` y `USER#…#HOLD`, marcador de viaje activo `VEHICLE#…#RIDE` y lápida `RIDE_ENDED#`, `IDEMPOTENCY#`, `OUTBOX#`, `PROCESSED#` |
 | **A** | `rides` | `urbanmove-rides` | Viajes (`RIDE#`), candados `VEHICLE#…#RIDE` y `USER#…#RIDE`, tarifas calculadas, `IDEMPOTENCY#`, `OUTBOX#` |

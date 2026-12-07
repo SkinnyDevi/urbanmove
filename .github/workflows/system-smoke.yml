@@ -33,8 +33,10 @@ jobs:
       - name: Generate ephemeral .env for LocalStack smoke test
         run: |
           JWT_SECRET="$(openssl rand -base64 48 | tr -d '\n')"
+          SEED_USERS_PASSWORD="$(openssl rand -base64 24 | tr -d '\n')"
           echo "::add-mask::$JWT_SECRET"
-          printf 'JWT_SECRET=%s\n' "$JWT_SECRET" > .env
+          echo "::add-mask::$SEED_USERS_PASSWORD"
+          printf 'JWT_SECRET=%s\nSEED_USERS_PASSWORD=%s\n' "$JWT_SECRET" "$SEED_USERS_PASSWORD" > .env
 
       - name: Boot Docker Compose stack
         run: docker compose up -d --build --wait --wait-timeout 300
@@ -50,7 +52,9 @@ jobs:
             http://localhost:8086/health \
             http://localhost:8087/health \
             http://localhost:8088/health \
-            http://localhost:8090/health; do
+            http://localhost:8090/health \
+            http://localhost:8091/health \
+            http://localhost:8092/health; do
             echo "Checking $url"
             curl -sf --max-time 5 "$url"
             echo
@@ -62,6 +66,9 @@ jobs:
           echo "::add-mask::$TOKEN"
           curl -sf --max-time 5 -H "Authorization: Bearer $TOKEN" http://localhost:8090/api/zones/zones > /dev/null
           echo "Verified authenticated proxy call to /api/zones/zones"
+
+      - name: Verify end-to-end user flow (identity + profiles + zones)
+        run: bash infra/local/smoke/user-flow.sh
 
       - name: Verify LocalStack S3 Data Lake and Lambdas
         run: |

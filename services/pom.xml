@@ -24,8 +24,10 @@
     <module>acquisitions</module>
     <module>availability</module>
     <module>history</module>
+    <module>identity</module>
     <module>inventory</module>
     <module>maintenance</module>
+    <module>profiles</module>
     <module>relocation</module>
     <module>telemetry</module>
     <module>zones</module>
