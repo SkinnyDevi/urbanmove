@@ -120,6 +120,7 @@ class ReservationsContractTest extends ReservationsApiTestSupport {
                 1,
                 AVAILABILITY.url().toString(),
                 15,
+                ServiceConfig.DEFAULT_LIST_HISTORY_DAYS,
                 TEST_JWT_SECRET);
         try (ReservationsApplication expApp = ReservationsApplication.start(expConfig, clock)) {
             String vehExp = newVehicleId();

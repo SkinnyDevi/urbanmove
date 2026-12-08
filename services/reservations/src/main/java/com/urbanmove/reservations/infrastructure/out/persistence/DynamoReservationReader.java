@@ -8,6 +8,9 @@ import static com.urbanmove.reservations.infrastructure.out.persistence.Reservat
 import static com.urbanmove.reservations.infrastructure.out.persistence.ReservationsTable.GSI2;
 import static com.urbanmove.reservations.infrastructure.out.persistence.ReservationsTable.GSI2_PK;
 import static com.urbanmove.reservations.infrastructure.out.persistence.ReservationsTable.GSI2_SK;
+import static com.urbanmove.reservations.infrastructure.out.persistence.ReservationsTable.GSI3;
+import static com.urbanmove.reservations.infrastructure.out.persistence.ReservationsTable.GSI3_PK;
+import static com.urbanmove.reservations.infrastructure.out.persistence.ReservationsTable.GSI3_SK;
 import static com.urbanmove.reservations.infrastructure.out.persistence.ReservationsTable.PK;
 
 import com.urbanmove.reservations.architecture.model.reservation.Reservation;
@@ -19,8 +22,9 @@ import com.urbanmove.reservations.architecture.model.vehicle.VehicleId;
 import com.urbanmove.reservations.architecture.ports.out.Lookup;
 import com.urbanmove.reservations.architecture.ports.out.persistence.ReservationReader;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -31,18 +35,55 @@ import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 import software.amazon.awssdk.services.dynamodb.model.QueryRequest;
 import software.amazon.awssdk.services.dynamodb.model.QueryResponse;
-import software.amazon.awssdk.services.dynamodb.model.ScanRequest;
-import software.amazon.awssdk.services.dynamodb.model.ScanResponse;
 
-/** Adaptador DynamoDB de lectura consistente por clave, consultas por `gsi1`/`gsi2` y proyección perezosa. */
+/**
+ * Adaptador DynamoDB de lectura consistente por clave, consultas acotadas por `gsi1`/`gsi2`/`gsi3`
+ * y proyección perezosa.
+ *
+ * <p>En el listado global de reservas `ACTIVE` sobre `gsi1`, el orden descendente por `holdExpiresAt`
+ * coincide con el orden descendente por `reservedAt` siempre que `RESERVATION_TTL_MINUTES` se mantenga
+ * constante para las reservas activas.
+ */
 public final class DynamoReservationReader implements ReservationReader {
+
+    public static final int DEFAULT_LIST_HISTORY_DAYS = 90;
+    public static final int DEFAULT_MAX_ITEMS_EXAMINED = 500;
+    public static final int DEFAULT_MAX_DAYS_VISITED = 14;
 
     private final DynamoDbClient dynamo;
     private final String table;
+    private final int listHistoryDays;
+    private final int maxItemsExamined;
+    private final int maxDaysVisited;
 
     public DynamoReservationReader(DynamoDbClient dynamo, String table) {
+        this(dynamo, table, DEFAULT_LIST_HISTORY_DAYS, DEFAULT_MAX_ITEMS_EXAMINED, DEFAULT_MAX_DAYS_VISITED);
+    }
+
+    public DynamoReservationReader(DynamoDbClient dynamo, String table, int listHistoryDays) {
+        this(dynamo, table, listHistoryDays, DEFAULT_MAX_ITEMS_EXAMINED, DEFAULT_MAX_DAYS_VISITED);
+    }
+
+    public DynamoReservationReader(
+            DynamoDbClient dynamo,
+            String table,
+            int listHistoryDays,
+            int maxItemsExamined,
+            int maxDaysVisited) {
         this.dynamo = Objects.requireNonNull(dynamo, "dynamo");
         this.table = Objects.requireNonNull(table, "table");
+        if (listHistoryDays < 1) {
+            throw new IllegalArgumentException("listHistoryDays must be >= 1");
+        }
+        if (maxItemsExamined < 1) {
+            throw new IllegalArgumentException("maxItemsExamined must be >= 1");
+        }
+        if (maxDaysVisited < 1) {
+            throw new IllegalArgumentException("maxDaysVisited must be >= 1");
+        }
+        this.listHistoryDays = listHistoryDays;
+        this.maxItemsExamined = maxItemsExamined;
+        this.maxDaysVisited = maxDaysVisited;
     }
 
     @Override
@@ -135,33 +176,39 @@ public final class DynamoReservationReader implements ReservationReader {
 
     @Override
     public ListOutcome list(SearchQuery query) {
-        String before = null;
+        ReservationCursor.Token cursorToken = null;
         if (query.cursor().isPresent()) {
-            Optional<String> decoded = ReservationCursor.tryDecode(query.cursor().get());
+            Optional<ReservationCursor.Token> decoded = ReservationCursor.tryDecode(query.cursor().get());
             if (decoded.isEmpty()) {
                 return new ListOutcome.InvalidCursor();
             }
-            before = decoded.get();
+            cursorToken = decoded.get();
         }
 
-        List<Reservation> found;
         if (query.userId().isPresent()) {
-            found = listByUserGsi2(query.userId().get(), query, before);
-        } else if (query.statuses().equals(Set.of(StateFilter.ACTIVE))) {
-            found = listActiveGlobalGsi1(query, before);
-        } else {
-            found = listAllAdminScan(query, before);
+            String before = null;
+            if (cursorToken != null) {
+                if (!(cursorToken instanceof ReservationCursor.SortKey sk)) {
+                    return new ListOutcome.InvalidCursor();
+                }
+                before = sk.value();
+            }
+            return listByUserGsi2(query.userId().get(), query, before);
         }
-
-        boolean hasMore = found.size() > query.limit();
-        List<Reservation> pageItems = hasMore ? found.subList(0, query.limit()) : found;
-        Optional<String> nextCursor = hasMore
-                ? Optional.of(ReservationCursor.encode(sortKeyOf(pageItems.get(pageItems.size() - 1))))
-                : Optional.empty();
-        return new ListOutcome.Listed(new ReservationPage(pageItems, nextCursor));
+        if (query.statuses().equals(Set.of(StateFilter.ACTIVE))) {
+            ReservationCursor.ActiveSortKey activeCursor = null;
+            if (cursorToken != null) {
+                if (!(cursorToken instanceof ReservationCursor.ActiveSortKey ask)) {
+                    return new ListOutcome.InvalidCursor();
+                }
+                activeCursor = ask;
+            }
+            return listActiveGlobalGsi1(query, activeCursor);
+        }
+        return listAllAdminGsi3(query, cursorToken);
     }
 
-    private List<Reservation> listByUserGsi2(UserId userId, SearchQuery query, String before) {
+    private ListOutcome listByUserGsi2(UserId userId, SearchQuery query, String before) {
         Map<String, AttributeValue> values = new HashMap<>();
         values.put(":user", s(ReservationsTable.userPartition(userId.value())));
         String keyCondition = GSI2_PK + " = :user";
@@ -170,92 +217,239 @@ public final class DynamoReservationReader implements ReservationReader {
             values.put(":before", s(before));
         }
 
-        int wanted = query.limit() + 1;
+        boolean hasFilters = hasSecondaryFilters(query, true);
         List<Reservation> collected = new ArrayList<>();
+        Optional<String> lastCursor = Optional.empty();
+        int itemsExamined = 0;
         Map<String, AttributeValue> startKey = null;
-        do {
+
+        while (true) {
+            int remainingBudget = maxItemsExamined - itemsExamined;
+            int fetchLimit = computeFetchLimit(remainingBudget, query.limit() - collected.size(), hasFilters);
             QueryResponse response = dynamo.query(QueryRequest.builder()
                     .tableName(table)
                     .indexName(GSI2)
                     .keyConditionExpression(keyCondition)
                     .expressionAttributeValues(values)
                     .scanIndexForward(false)
-                    .limit(Math.max(wanted, 25))
+                    .limit(fetchLimit)
                     .exclusiveStartKey(startKey)
                     .build());
-            for (Map<String, AttributeValue> item : response.items()) {
-                Reservation projected = ReservationItems.fromItem(item).projectIfExpired(query.now());
+
+            List<Map<String, AttributeValue>> items = response.items();
+            boolean hasMoreInDynamo = response.hasLastEvaluatedKey() && !response.lastEvaluatedKey().isEmpty();
+
+            for (int i = 0; i < items.size(); i++) {
+                itemsExamined++;
+                Reservation raw = ReservationItems.fromItem(items.get(i));
+                String sk = sortKeyOf(raw);
+                Reservation projected = raw.projectIfExpired(query.now());
                 if (matchesFilters(projected, query)) {
-                    collected.add(projected);
-                    if (collected.size() >= wanted) {
-                        return collected;
+                    if (collected.size() < query.limit()) {
+                        collected.add(projected);
+                        lastCursor = Optional.of(ReservationCursor.encodeSortKey(sk));
+                    } else {
+                        return new ListOutcome.Listed(new ReservationPage(collected, lastCursor));
                     }
+                } else {
+                    lastCursor = Optional.of(ReservationCursor.encodeSortKey(sk));
+                }
+                if (itemsExamined >= maxItemsExamined) {
+                    boolean morePossible = i < items.size() - 1 || hasMoreInDynamo;
+                    return new ListOutcome.Listed(
+                            new ReservationPage(collected, morePossible ? lastCursor : Optional.empty()));
                 }
             }
-            startKey = response.hasLastEvaluatedKey() && !response.lastEvaluatedKey().isEmpty()
-                    ? response.lastEvaluatedKey()
-                    : null;
-        } while (startKey != null);
-        return collected;
+
+            if (!hasMoreInDynamo) {
+                return new ListOutcome.Listed(new ReservationPage(collected, Optional.empty()));
+            }
+            startKey = response.lastEvaluatedKey();
+        }
     }
 
-    private List<Reservation> listActiveGlobalGsi1(SearchQuery query, String before) {
-        List<Reservation> all = new ArrayList<>();
-        Map<String, AttributeValue> startKey = null;
-        do {
+    private ListOutcome listActiveGlobalGsi1(SearchQuery query, ReservationCursor.ActiveSortKey activeCursor) {
+        String lowerBound = ReservationsTable.activeExpirationUpperBound(query.now());
+        if (activeCursor != null && activeCursor.value().compareTo(lowerBound) <= 0) {
+            return new ListOutcome.Listed(new ReservationPage(List.of(), Optional.empty()));
+        }
+
+        Map<String, AttributeValue> values = Map.of(
+                ":active", s(ACTIVE_EXPIRATIONS_PARTITION),
+                ":lower", s(lowerBound));
+        Map<String, AttributeValue> startKey = activeCursor == null
+                ? null
+                : Map.of(
+                        PK, s(ReservationsTable.reservationKey(activeCursor.reservationId())),
+                        GSI1_PK, s(ACTIVE_EXPIRATIONS_PARTITION),
+                        GSI1_SK, s(activeCursor.value()));
+
+        boolean hasFilters = query.vehicleId().isPresent() || query.zoneId().isPresent();
+        List<Reservation> collected = new ArrayList<>();
+        Optional<String> lastCursor = Optional.empty();
+        int itemsExamined = 0;
+
+        while (true) {
+            int remainingBudget = maxItemsExamined - itemsExamined;
+            int fetchLimit = computeFetchLimit(remainingBudget, query.limit() - collected.size(), hasFilters);
             QueryResponse response = dynamo.query(QueryRequest.builder()
                     .tableName(table)
                     .indexName(GSI1)
-                    .keyConditionExpression(GSI1_PK + " = :active")
-                    .expressionAttributeValues(Map.of(":active", s(ACTIVE_EXPIRATIONS_PARTITION)))
+                    .keyConditionExpression(GSI1_PK + " = :active AND " + GSI1_SK + " > :lower")
+                    .expressionAttributeValues(values)
+                    .scanIndexForward(false)
+                    .limit(fetchLimit)
                     .exclusiveStartKey(startKey)
                     .build());
-            for (Map<String, AttributeValue> item : response.items()) {
-                Reservation projected = ReservationItems.fromItem(item).projectIfExpired(query.now());
+
+            List<Map<String, AttributeValue>> items = response.items();
+            boolean hasMoreInDynamo = response.hasLastEvaluatedKey() && !response.lastEvaluatedKey().isEmpty();
+
+            for (int i = 0; i < items.size(); i++) {
+                itemsExamined++;
+                Reservation raw = ReservationItems.fromItem(items.get(i));
+                String gsi1sk = ReservationsTable.activeExpirationSortKey(
+                        raw.expiresAt(), raw.reservationId().value());
+                Reservation projected = raw.projectIfExpired(query.now());
                 if (matchesFilters(projected, query)) {
-                    String sk = sortKeyOf(projected);
-                    if (before == null || sk.compareTo(before) < 0) {
-                        all.add(projected);
+                    if (collected.size() < query.limit()) {
+                        collected.add(projected);
+                        lastCursor = Optional.of(ReservationCursor.encodeActiveSortKey(gsi1sk));
+                    } else {
+                        return new ListOutcome.Listed(new ReservationPage(collected, lastCursor));
                     }
+                } else {
+                    lastCursor = Optional.of(ReservationCursor.encodeActiveSortKey(gsi1sk));
+                }
+                if (itemsExamined >= maxItemsExamined) {
+                    boolean morePossible = i < items.size() - 1 || hasMoreInDynamo;
+                    return new ListOutcome.Listed(
+                            new ReservationPage(collected, morePossible ? lastCursor : Optional.empty()));
                 }
             }
-            startKey = response.hasLastEvaluatedKey() && !response.lastEvaluatedKey().isEmpty()
-                    ? response.lastEvaluatedKey()
-                    : null;
-        } while (startKey != null);
 
-        all.sort(Comparator.comparing(DynamoReservationReader::sortKeyOf).reversed());
-        int wanted = query.limit() + 1;
-        return all.size() > wanted ? all.subList(0, wanted) : all;
+            if (!hasMoreInDynamo) {
+                return new ListOutcome.Listed(new ReservationPage(collected, Optional.empty()));
+            }
+            startKey = response.lastEvaluatedKey();
+        }
     }
 
-    private List<Reservation> listAllAdminScan(SearchQuery query, String before) {
-        List<Reservation> all = new ArrayList<>();
-        Map<String, AttributeValue> startKey = null;
-        do {
-            ScanResponse response = dynamo.scan(ScanRequest.builder()
-                    .tableName(table)
-                    .filterExpression("entityType = :res")
-                    .expressionAttributeValues(Map.of(":res", s("RESERVATION")))
-                    .exclusiveStartKey(startKey)
-                    .build());
-            for (Map<String, AttributeValue> item : response.items()) {
-                Reservation projected = ReservationItems.fromItem(item).projectIfExpired(query.now());
-                if (matchesFilters(projected, query)) {
-                    String sk = sortKeyOf(projected);
-                    if (before == null || sk.compareTo(before) < 0) {
-                        all.add(projected);
+    private ListOutcome listAllAdminGsi3(SearchQuery query, ReservationCursor.Token cursorToken) {
+        LocalDate today = query.now().atZone(ZoneOffset.UTC).toLocalDate();
+        LocalDate minDay = today.minusDays(listHistoryDays - 1L);
+
+        LocalDate day;
+        String beforeSortKey;
+        if (cursorToken == null) {
+            day = today;
+            beforeSortKey = null;
+        } else if (cursorToken instanceof ReservationCursor.SortKey sk) {
+            if (sk.utcDate().isAfter(today.plusDays(1))) {
+                return new ListOutcome.InvalidCursor();
+            }
+            day = sk.utcDate();
+            beforeSortKey = sk.value();
+        } else if (cursorToken instanceof ReservationCursor.DayBoundary db) {
+            if (db.nextDay().isAfter(today.plusDays(1))) {
+                return new ListOutcome.InvalidCursor();
+            }
+            day = db.nextDay();
+            beforeSortKey = null;
+        } else {
+            return new ListOutcome.InvalidCursor();
+        }
+
+        if (day.isBefore(minDay)) {
+            return new ListOutcome.Listed(new ReservationPage(List.of(), Optional.empty()));
+        }
+
+        boolean hasFilters = hasSecondaryFilters(query, true);
+        List<Reservation> collected = new ArrayList<>();
+        Optional<String> lastCursor = Optional.empty();
+        int itemsExamined = 0;
+        int daysVisited = 0;
+
+        while (!day.isBefore(minDay)) {
+            Map<String, AttributeValue> values = new HashMap<>();
+            values.put(":day", s(ReservationsTable.dailyReservationsPartition(day)));
+            String keyCondition = GSI3_PK + " = :day";
+            if (beforeSortKey != null) {
+                keyCondition += " AND " + GSI3_SK + " < :before";
+                values.put(":before", s(beforeSortKey));
+            }
+
+            Map<String, AttributeValue> startKey = null;
+            while (true) {
+                int remainingBudget = maxItemsExamined - itemsExamined;
+                int fetchLimit = computeFetchLimit(remainingBudget, query.limit() - collected.size(), hasFilters);
+                QueryResponse response = dynamo.query(QueryRequest.builder()
+                        .tableName(table)
+                        .indexName(GSI3)
+                        .keyConditionExpression(keyCondition)
+                        .expressionAttributeValues(values)
+                        .scanIndexForward(false)
+                        .limit(fetchLimit)
+                        .exclusiveStartKey(startKey)
+                        .build());
+
+                List<Map<String, AttributeValue>> items = response.items();
+                boolean hasMoreInDynamo = response.hasLastEvaluatedKey() && !response.lastEvaluatedKey().isEmpty();
+
+                for (int i = 0; i < items.size(); i++) {
+                    itemsExamined++;
+                    Reservation raw = ReservationItems.fromItem(items.get(i));
+                    String sk = sortKeyOf(raw);
+                    Reservation projected = raw.projectIfExpired(query.now());
+                    if (matchesFilters(projected, query)) {
+                        if (collected.size() < query.limit()) {
+                            collected.add(projected);
+                            lastCursor = Optional.of(ReservationCursor.encodeSortKey(sk));
+                        } else {
+                            return new ListOutcome.Listed(new ReservationPage(collected, lastCursor));
+                        }
+                    } else {
+                        lastCursor = Optional.of(ReservationCursor.encodeSortKey(sk));
+                    }
+                    if (itemsExamined >= maxItemsExamined) {
+                        boolean morePossible = i < items.size() - 1 || hasMoreInDynamo || day.isAfter(minDay);
+                        return new ListOutcome.Listed(
+                                new ReservationPage(collected, morePossible ? lastCursor : Optional.empty()));
                     }
                 }
-            }
-            startKey = response.hasLastEvaluatedKey() && !response.lastEvaluatedKey().isEmpty()
-                    ? response.lastEvaluatedKey()
-                    : null;
-        } while (startKey != null);
 
-        all.sort(Comparator.comparing(DynamoReservationReader::sortKeyOf).reversed());
-        int wanted = query.limit() + 1;
-        return all.size() > wanted ? all.subList(0, wanted) : all;
+                if (!hasMoreInDynamo) {
+                    break;
+                }
+                startKey = response.lastEvaluatedKey();
+            }
+
+            daysVisited++;
+            LocalDate nextDay = day.minusDays(1);
+            if (nextDay.isBefore(minDay)) {
+                return new ListOutcome.Listed(new ReservationPage(collected, Optional.empty()));
+            }
+            lastCursor = Optional.of(ReservationCursor.encodeDayBoundary(nextDay));
+            if (daysVisited >= maxDaysVisited) {
+                return new ListOutcome.Listed(new ReservationPage(collected, lastCursor));
+            }
+            day = nextDay;
+            beforeSortKey = null;
+        }
+
+        return new ListOutcome.Listed(new ReservationPage(collected, Optional.empty()));
+    }
+
+    private static int computeFetchLimit(int remainingBudget, int remainingToFill, boolean hasFilters) {
+        int needed = Math.max(remainingToFill, 0) + 1;
+        int desired = hasFilters ? Math.max(needed, 25) : needed;
+        return Math.max(1, Math.min(remainingBudget, desired));
+    }
+
+    private static boolean hasSecondaryFilters(SearchQuery query, boolean includeStatuses) {
+        return (includeStatuses && !query.statuses().isEmpty())
+                || query.vehicleId().isPresent()
+                || query.zoneId().isPresent();
     }
 
     private Map<String, AttributeValue> consistentGet(String pk) {

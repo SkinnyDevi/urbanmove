@@ -7,24 +7,40 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.urbanmove.reservations.architecture.model.reservation.Reservation;
+import com.urbanmove.reservations.architecture.model.reservation.ReservationId;
+import com.urbanmove.reservations.architecture.model.reservation.UserId;
+import com.urbanmove.reservations.architecture.model.reservation.ZoneId;
+import com.urbanmove.reservations.architecture.model.vehicle.VehicleId;
+import com.urbanmove.reservations.architecture.model.vehicle.VehicleType;
+import com.urbanmove.reservations.architecture.ports.out.persistence.ReservationReader;
 import com.urbanmove.reservations.infrastructure.config.ReservationsApplication;
 import com.urbanmove.reservations.infrastructure.config.ServiceConfig;
+import com.urbanmove.reservations.infrastructure.out.persistence.DynamoReservationReader;
+import com.urbanmove.reservations.infrastructure.out.persistence.ReservationItems;
 import com.urbanmove.reservations.infrastructure.out.persistence.ReservationsTable;
 import com.urbanmove.reservations.unit.MutableClock;
+import java.lang.reflect.Proxy;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
+import software.amazon.awssdk.services.dynamodb.model.QueryResponse;
 import software.amazon.awssdk.services.sqs.model.QueueAttributeName;
 
 /** Tests de integración completos contra LocalStack 4.14.0 (DynamoDB, SNS, SQS + DLQ) y FakeAvailability. */
@@ -709,6 +725,237 @@ final class ReservationsApiIntegrationTest extends ReservationsApiTestSupport {
         }
     }
 
+    @Nested
+    class BoundedAdminListing {
+
+        @Test
+        void adminListingUsesGsi3AndGsi1WithBoundedReadsNoScanAndSameMillisecondDeterminism() {
+            String table = "urbanmove-reservations-list-it-" + UUID.randomUUID().toString().substring(0, 8);
+            ReservationsTable.createIfMissing(DYNAMO, table);
+            try {
+                Instant now = Instant.parse("2026-11-15T14:00:00.000Z");
+                UUID corr = UUID.randomUUID();
+                List<String> expectedAdminOrder = new ArrayList<>();
+                List<String> expectedActiveOrder = new ArrayList<>();
+
+                // Dos ítems en el MISMO milisegundo en el día actual (res-tie-b > res-tie-a en orden descendente)
+                Instant tieInstant = Instant.parse("2026-11-15T13:55:00.000Z");
+                Reservation.Active tieB = new Reservation.Active(
+                        new ReservationId("res-tie-b"),
+                        new VehicleId("veh-tie-b"),
+                        VehicleType.SCOOTER,
+                        new UserId("usr-tie-b"),
+                        new ZoneId("tafira"),
+                        tieInstant,
+                        tieInstant.plus(Duration.ofMinutes(15)),
+                        corr,
+                        1L);
+                Reservation.Active tieA = new Reservation.Active(
+                        new ReservationId("res-tie-a"),
+                        new VehicleId("veh-tie-a"),
+                        VehicleType.BIKE,
+                        new UserId("usr-tie-a"),
+                        new ZoneId("tafira"),
+                        tieInstant,
+                        tieInstant.plus(Duration.ofMinutes(15)),
+                        corr,
+                        1L);
+                DYNAMO.putItem(r -> r.tableName(table).item(ReservationItems.toItem(tieA)));
+                DYNAMO.putItem(r -> r.tableName(table).item(ReservationItems.toItem(tieB)));
+                expectedAdminOrder.add("res-tie-b");
+                expectedAdminOrder.add("res-tie-a");
+                expectedActiveOrder.add("res-tie-b");
+                expectedActiveOrder.add("res-tie-a");
+
+                // 30 reservas hoy (activas no vencidas + canceladas)
+                for (int i = 29; i >= 0; i--) {
+                    Instant reservedAt = Instant.parse("2026-11-15T13:50:00.000Z").minusSeconds((29 - i) * 10L);
+                    String id = String.format("res-d0-%02d", i);
+                    Reservation res = (i % 2 == 0)
+                            ? new Reservation.Active(
+                                    new ReservationId(id),
+                                    new VehicleId("veh-d0-" + i),
+                                    VehicleType.SCOOTER,
+                                    new UserId("usr-d0-" + i),
+                                    new ZoneId("tafira"),
+                                    reservedAt,
+                                    reservedAt.plus(Duration.ofMinutes(15)),
+                                    corr,
+                                    1L)
+                            : new Reservation.Cancelled(
+                                    new ReservationId(id),
+                                    new VehicleId("veh-d0-" + i),
+                                    VehicleType.BIKE,
+                                    new UserId("usr-d0-" + i),
+                                    new ZoneId("triana"),
+                                    reservedAt,
+                                    reservedAt.plus(Duration.ofMinutes(15)),
+                                    corr,
+                                    2L,
+                                    reservedAt.plusSeconds(30),
+                                    Optional.empty());
+                    DYNAMO.putItem(r -> r.tableName(table).item(ReservationItems.toItem(res)));
+                    expectedAdminOrder.add(id);
+                    if (res instanceof Reservation.Active && res.expiresAt().isAfter(now)) {
+                        expectedActiveOrder.add(id);
+                    }
+                }
+
+                // 10 reservas activas YA VENCIDAS en día actual (en gsi1 con holdExpiresAt <= now)
+                for (int i = 9; i >= 0; i--) {
+                    Instant reservedAt = Instant.parse("2026-11-15T10:00:00.000Z").minusSeconds((9 - i) * 10L);
+                    String id = String.format("res-exp-%02d", i);
+                    Reservation.Active expiredActive = new Reservation.Active(
+                            new ReservationId(id),
+                            new VehicleId("veh-exp-" + i),
+                            VehicleType.BIKE,
+                            new UserId("usr-exp-" + i),
+                            new ZoneId("tafira"),
+                            reservedAt,
+                            reservedAt.plus(Duration.ofMinutes(15)),
+                            corr,
+                            1L);
+                    DYNAMO.putItem(r -> r.tableName(table).item(ReservationItems.toItem(expiredActive)));
+                    expectedAdminOrder.add(id);
+                }
+
+                // Hueco de 3 días vacíos (14, 13, 12 nov) y 8 reservas el 11 nov (dentro de listHistoryDays=6)
+                for (int i = 7; i >= 0; i--) {
+                    Instant reservedAt = Instant.parse("2026-11-11T12:00:00.000Z").minusSeconds((7 - i) * 10L);
+                    String id = String.format("res-d4-%02d", i);
+                    Reservation.Expired older = new Reservation.Expired(
+                            new ReservationId(id),
+                            new VehicleId("veh-d4-" + i),
+                            VehicleType.SCOOTER,
+                            new UserId("usr-d4-" + i),
+                            new ZoneId("triana"),
+                            reservedAt,
+                            reservedAt.plus(Duration.ofMinutes(15)),
+                            corr,
+                            2L,
+                            reservedAt.plus(Duration.ofMinutes(15)));
+                    DYNAMO.putItem(r -> r.tableName(table).item(ReservationItems.toItem(older)));
+                    expectedAdminOrder.add(id);
+                }
+
+                // 1 reserva fuera de la ventana listHistoryDays=6 (2026-11-01): no debe aparecer
+                Instant outOfWindow = Instant.parse("2026-11-01T10:00:00.000Z");
+                DYNAMO.putItem(r -> r.tableName(table).item(ReservationItems.toItem(new Reservation.Expired(
+                        new ReservationId("res-too-old"),
+                        new VehicleId("veh-old"),
+                        VehicleType.BIKE,
+                        new UserId("usr-old"),
+                        new ZoneId("tafira"),
+                        outOfWindow,
+                        outOfWindow.plus(Duration.ofMinutes(15)),
+                        corr,
+                        2L,
+                        outOfWindow.plus(Duration.ofMinutes(15))))));
+
+                AtomicInteger itemsReadInPage = new AtomicInteger();
+                AtomicInteger scanCalls = new AtomicInteger();
+                DynamoDbClient countingDynamo = (DynamoDbClient) Proxy.newProxyInstance(
+                        DynamoDbClient.class.getClassLoader(),
+                        new Class<?>[] {DynamoDbClient.class},
+                        (proxy, method, args) -> {
+                            if (method.getName().equals("scan")) {
+                                scanCalls.incrementAndGet();
+                            }
+                            Object result = method.invoke(DYNAMO, args);
+                            if (method.getName().equals("query") && result instanceof QueryResponse qr) {
+                                itemsReadInPage.addAndGet(qr.count());
+                            }
+                            return result;
+                        });
+
+                int maxItemsExamined = 10;
+                int maxDaysVisited = 2;
+                DynamoReservationReader reader = new DynamoReservationReader(
+                        countingDynamo, table, 6, maxItemsExamined, maxDaysVisited);
+
+                // 1. Recorrido admin global sobre gsi3 con limit=5 y presupuesto acotado (incluye cruce de hueco de días)
+                List<String> collectedAdmin = new ArrayList<>();
+                Optional<String> cursor = Optional.empty();
+                int pages = 0;
+                boolean sawPartialOrEmptyDayBoundaryPage = false;
+                do {
+                    itemsReadInPage.set(0);
+                    ReservationReader.ListOutcome outcome = reader.list(new ReservationReader.SearchQuery(
+                            Set.of(), Optional.empty(), Optional.empty(), Optional.empty(), 5, cursor, now));
+                    assertTrue(outcome instanceof ReservationReader.ListOutcome.Listed, "Unexpected outcome: " + outcome);
+                    ReservationReader.ReservationPage page = ((ReservationReader.ListOutcome.Listed) outcome).page();
+                    assertTrue(
+                            itemsReadInPage.get() <= maxItemsExamined,
+                            "Expected bounded DynamoDB reads per page <= " + maxItemsExamined + ", got " + itemsReadInPage.get());
+                    if (page.items().size() < 5 && page.nextCursor().isPresent()) {
+                        sawPartialOrEmptyDayBoundaryPage = true;
+                    }
+                    page.items().forEach(r -> collectedAdmin.add(r.reservationId().value()));
+                    cursor = page.nextCursor();
+                    pages++;
+                    assertTrue(pages < 50, "Pagination did not terminate");
+                } while (cursor.isPresent());
+
+                assertEquals(0, scanCalls.get(), "Admin listing must never invoke DynamoDB Scan");
+                assertTrue(sawPartialOrEmptyDayBoundaryPage, "Expected a partial/day-boundary page when crossing empty days");
+                assertEquals(expectedAdminOrder, collectedAdmin);
+                assertEquals(collectedAdmin.size(), new HashSet<>(collectedAdmin).size(), "No duplicate reservations");
+
+                // 2. Paginación con limit=1 sobre los dos ítems en el mismo milisegundo (ni saltos ni duplicados)
+                ReservationReader.ListOutcome tiePage1Out = reader.list(new ReservationReader.SearchQuery(
+                        Set.of(), Optional.empty(), Optional.empty(), Optional.empty(), 1, Optional.empty(), now));
+                ReservationReader.ReservationPage tiePage1 = ((ReservationReader.ListOutcome.Listed) tiePage1Out).page();
+                assertEquals(List.of("res-tie-b"), tiePage1.items().stream().map(r -> r.reservationId().value()).toList());
+                assertTrue(tiePage1.nextCursor().isPresent());
+
+                ReservationReader.ListOutcome tiePage2Out = reader.list(new ReservationReader.SearchQuery(
+                        Set.of(), Optional.empty(), Optional.empty(), Optional.empty(), 1, tiePage1.nextCursor(), now));
+                ReservationReader.ReservationPage tiePage2 = ((ReservationReader.ListOutcome.Listed) tiePage2Out).page();
+                assertEquals(List.of("res-tie-a"), tiePage2.items().stream().map(r -> r.reservationId().value()).toList());
+
+                // 3. Listado ACTIVE global sobre gsi1 (gsi1sk > "<now>#~"): lecturas acotadas y excluye vencidas
+                List<String> collectedActive = new ArrayList<>();
+                Optional<String> activeCursor = Optional.empty();
+                Optional<String> firstActiveCursor = Optional.empty();
+                int activePages = 0;
+                do {
+                    itemsReadInPage.set(0);
+                    ReservationReader.ListOutcome outcome = reader.list(new ReservationReader.SearchQuery(
+                            Set.of(ReservationReader.StateFilter.ACTIVE),
+                            Optional.empty(),
+                            Optional.empty(),
+                            Optional.empty(),
+                            3,
+                            activeCursor,
+                            now));
+                    assertTrue(outcome instanceof ReservationReader.ListOutcome.Listed);
+                    ReservationReader.ReservationPage page = ((ReservationReader.ListOutcome.Listed) outcome).page();
+                    assertTrue(
+                            itemsReadInPage.get() <= maxItemsExamined,
+                            "Expected bounded gsi1 reads per page <= " + maxItemsExamined + ", got " + itemsReadInPage.get());
+                    page.items().forEach(r -> collectedActive.add(r.reservationId().value()));
+                    if (firstActiveCursor.isEmpty() && page.nextCursor().isPresent()) {
+                        firstActiveCursor = page.nextCursor();
+                    }
+                    activeCursor = page.nextCursor();
+                    activePages++;
+                    assertTrue(activePages < 30, "Active pagination did not terminate");
+                } while (activeCursor.isPresent());
+
+                assertEquals(0, scanCalls.get());
+                assertEquals(expectedActiveOrder, collectedActive);
+
+                // 4. Cursor de modo incorrecto (cursor gsi1 usado en gsi3) debe rechazarse como InvalidCursor
+                assertTrue(firstActiveCursor.isPresent());
+                ReservationReader.ListOutcome crossMode = reader.list(new ReservationReader.SearchQuery(
+                        Set.of(), Optional.empty(), Optional.empty(), Optional.empty(), 5, firstActiveCursor, now));
+                assertTrue(crossMode instanceof ReservationReader.ListOutcome.InvalidCursor);
+            } finally {
+                DYNAMO.deleteTable(r -> r.tableName(table));
+            }
+        }
+    }
+
     /** Instancia aislada con tabla DynamoDB, cola SQS+DLQ y reloj mutable propios para tests de tiempo y carreras. */
     private static final class IsolatedInstance implements AutoCloseable {
         final String table;
@@ -762,6 +1009,7 @@ final class ReservationsApiIntegrationTest extends ReservationsApiTestSupport {
                     1,
                     AVAILABILITY.url().toString(),
                     15,
+                    ServiceConfig.DEFAULT_LIST_HISTORY_DAYS,
                     TEST_JWT_SECRET);
             ReservationsApplication app = ReservationsApplication.start(config, clock);
             return new IsolatedInstance(table, queueUrl, dlqUrl, clock, config, app);

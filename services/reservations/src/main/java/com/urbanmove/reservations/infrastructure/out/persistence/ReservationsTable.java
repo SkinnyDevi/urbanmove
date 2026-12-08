@@ -2,6 +2,7 @@ package com.urbanmove.reservations.infrastructure.out.persistence;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import org.slf4j.Logger;
@@ -18,7 +19,7 @@ import software.amazon.awssdk.services.dynamodb.model.ResourceInUseException;
 import software.amazon.awssdk.services.dynamodb.model.ResourceNotFoundException;
 import software.amazon.awssdk.services.dynamodb.model.ScalarAttributeType;
 
-/** Diseño de claves, índices (`gsi1`, `gsi2`), formateo UTC fijo y creación local de `urbanmove-reservations`. */
+/** Diseño de claves, índices (`gsi1`, `gsi2`, `gsi3`), formateo UTC fijo y creación local de `urbanmove-reservations`. */
 public final class ReservationsTable {
 
     public static final String TABLE_NAME = "urbanmove-reservations";
@@ -29,15 +30,21 @@ public final class ReservationsTable {
     public static final String GSI2 = "gsi2";
     public static final String GSI2_PK = "gsi2pk";
     public static final String GSI2_SK = "gsi2sk";
+    public static final String GSI3 = "gsi3";
+    public static final String GSI3_PK = "gsi3pk";
+    public static final String GSI3_SK = "gsi3sk";
     public static final String EXPIRES_AT = "expiresAt";
     public static final String HOLD_EXPIRES_AT = "holdExpiresAt";
 
     public static final String ACTIVE_EXPIRATIONS_PARTITION = "ACTIVE_EXPIRATIONS";
     public static final String OUTBOX_PARTITION = "OUTBOX";
     public static final String RESERVATION_PREFIX = "RESERVATION#";
+    public static final String DAILY_RESERVATIONS_PREFIX = "RESERVATIONS#";
 
     private static final DateTimeFormatter FIXED_UTC =
             DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC);
+    private static final DateTimeFormatter UTC_DATE =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneOffset.UTC);
     private static final Logger log = LoggerFactory.getLogger(ReservationsTable.class);
     private static final Duration SETUP_TIMEOUT = Duration.ofSeconds(60);
 
@@ -96,6 +103,18 @@ public final class ReservationsTable {
         return timestamp(reservedAt) + "#" + reservationId;
     }
 
+    public static String dailyReservationsPartition(Instant reservedAt) {
+        return DAILY_RESERVATIONS_PREFIX + UTC_DATE.format(reservedAt);
+    }
+
+    public static String dailyReservationsPartition(LocalDate utcDate) {
+        return DAILY_RESERVATIONS_PREFIX + utcDate;
+    }
+
+    public static String dailyReservationSortKey(Instant reservedAt, String reservationId) {
+        return userReservationSortKey(reservedAt, reservationId);
+    }
+
     public static void createIfMissing(DynamoDbClient dynamo, String tableName) {
         try {
             dynamo.describeTable(r -> r.tableName(tableName)
@@ -113,7 +132,9 @@ public final class ReservationsTable {
                             attribute(GSI1_PK),
                             attribute(GSI1_SK),
                             attribute(GSI2_PK),
-                            attribute(GSI2_SK))
+                            attribute(GSI2_SK),
+                            attribute(GSI3_PK),
+                            attribute(GSI3_SK))
                     .keySchema(KeySchemaElement.builder().attributeName(PK).keyType(KeyType.HASH).build())
                     .globalSecondaryIndexes(
                             GlobalSecondaryIndex.builder()
@@ -128,6 +149,13 @@ public final class ReservationsTable {
                                     .keySchema(
                                             KeySchemaElement.builder().attributeName(GSI2_PK).keyType(KeyType.HASH).build(),
                                             KeySchemaElement.builder().attributeName(GSI2_SK).keyType(KeyType.RANGE).build())
+                                    .projection(Projection.builder().projectionType(ProjectionType.ALL).build())
+                                    .build(),
+                            GlobalSecondaryIndex.builder()
+                                    .indexName(GSI3)
+                                    .keySchema(
+                                            KeySchemaElement.builder().attributeName(GSI3_PK).keyType(KeyType.HASH).build(),
+                                            KeySchemaElement.builder().attributeName(GSI3_SK).keyType(KeyType.RANGE).build())
                                     .projection(Projection.builder().projectionType(ProjectionType.ALL).build())
                                     .build())
                     .overrideConfiguration(c -> c.apiCallTimeout(SETUP_TIMEOUT)));

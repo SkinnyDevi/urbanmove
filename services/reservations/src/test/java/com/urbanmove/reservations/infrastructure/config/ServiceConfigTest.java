@@ -38,6 +38,7 @@ final class ServiceConfigTest {
         assertEquals(20, config.sqsWaitSeconds());
         assertEquals(AVAILABILITY_URL, config.availabilityUrl());
         assertEquals(15, config.reservationTtlMinutes());
+        assertEquals(90, config.listHistoryDays());
     }
 
     @Test
@@ -70,6 +71,19 @@ final class ServiceConfigTest {
         for (String invalidTtl : new String[] {"0", "-5", "abc"}) {
             Map<String, String> invalid = baseEnv();
             invalid.put("RESERVATION_TTL_MINUTES", invalidTtl);
+            assertThrows(IllegalArgumentException.class, () -> ServiceConfig.fromEnvironment(invalid));
+        }
+    }
+
+    @Test
+    void validatesAndReadsListHistoryDays() {
+        Map<String, String> valid = baseEnv();
+        valid.put("LIST_HISTORY_DAYS", "30");
+        assertEquals(30, ServiceConfig.fromEnvironment(valid).listHistoryDays());
+
+        for (String invalidDays : new String[] {"0", "-1", "xyz"}) {
+            Map<String, String> invalid = baseEnv();
+            invalid.put("LIST_HISTORY_DAYS", invalidDays);
             assertThrows(IllegalArgumentException.class, () -> ServiceConfig.fromEnvironment(invalid));
         }
     }

@@ -19,6 +19,7 @@ public record ServiceConfig(
         int sqsWaitSeconds,
         String availabilityUrl,
         int reservationTtlMinutes,
+        int listHistoryDays,
         String jwtSecret) {
 
     public static final String DEFAULT_SERVICE_NAME = "reservations-service";
@@ -27,6 +28,7 @@ public record ServiceConfig(
     public static final String DEFAULT_DYNAMO_TABLE = "urbanmove-reservations";
     public static final int DEFAULT_SQS_WAIT_SECONDS = 20;
     public static final int DEFAULT_RESERVATION_TTL_MINUTES = 15;
+    public static final int DEFAULT_LIST_HISTORY_DAYS = 90;
 
     public ServiceConfig {
         Objects.requireNonNull(serviceName, "serviceName");
@@ -70,6 +72,9 @@ public record ServiceConfig(
         if (reservationTtlMinutes < 1) {
             throw new IllegalArgumentException("RESERVATION_TTL_MINUTES must be >= 1");
         }
+        if (listHistoryDays < 1) {
+            throw new IllegalArgumentException("LIST_HISTORY_DAYS must be >= 1");
+        }
         JwtSecretPolicy.validate(jwtSecret);
         awsEndpointUrl = blankToNull(awsEndpointUrl);
     }
@@ -91,6 +96,10 @@ public record ServiceConfig(
                         env.get("RESERVATION_TTL_MINUTES"),
                         DEFAULT_RESERVATION_TTL_MINUTES,
                         "RESERVATION_TTL_MINUTES"),
+                parseIntOrDefault(
+                        env.get("LIST_HISTORY_DAYS"),
+                        DEFAULT_LIST_HISTORY_DAYS,
+                        "LIST_HISTORY_DAYS"),
                 required(env, "JWT_SECRET"));
     }
 
@@ -142,6 +151,7 @@ public record ServiceConfig(
                 + ", sqsWaitSeconds=" + sqsWaitSeconds
                 + ", availabilityUrl=" + availabilityUrl
                 + ", reservationTtlMinutes=" + reservationTtlMinutes
+                + ", listHistoryDays=" + listHistoryDays
                 + ", jwtSecret=[REDACTED]]";
     }
 }

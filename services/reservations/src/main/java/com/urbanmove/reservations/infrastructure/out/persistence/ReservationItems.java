@@ -6,6 +6,8 @@ import static com.urbanmove.reservations.infrastructure.out.persistence.Reservat
 import static com.urbanmove.reservations.infrastructure.out.persistence.ReservationsTable.GSI1_SK;
 import static com.urbanmove.reservations.infrastructure.out.persistence.ReservationsTable.GSI2_PK;
 import static com.urbanmove.reservations.infrastructure.out.persistence.ReservationsTable.GSI2_SK;
+import static com.urbanmove.reservations.infrastructure.out.persistence.ReservationsTable.GSI3_PK;
+import static com.urbanmove.reservations.infrastructure.out.persistence.ReservationsTable.GSI3_SK;
 import static com.urbanmove.reservations.infrastructure.out.persistence.ReservationsTable.HOLD_EXPIRES_AT;
 import static com.urbanmove.reservations.infrastructure.out.persistence.ReservationsTable.PK;
 import static com.urbanmove.reservations.infrastructure.out.persistence.ReservationsTable.timestamp;
@@ -59,6 +61,11 @@ public final class ReservationItems {
         item.put(
                 GSI2_SK,
                 s(ReservationsTable.userReservationSortKey(
+                        reservation.reservedAt(), reservation.reservationId().value())));
+        item.put(GSI3_PK, s(ReservationsTable.dailyReservationsPartition(reservation.reservedAt())));
+        item.put(
+                GSI3_SK,
+                s(ReservationsTable.dailyReservationSortKey(
                         reservation.reservedAt(), reservation.reservationId().value())));
 
         switch (reservation) {

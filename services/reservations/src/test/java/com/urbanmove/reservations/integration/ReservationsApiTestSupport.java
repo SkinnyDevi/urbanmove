@@ -140,6 +140,7 @@ public abstract class ReservationsApiTestSupport {
                 1,
                 AVAILABILITY.url().toString(),
                 15,
+                ServiceConfig.DEFAULT_LIST_HISTORY_DAYS,
                 TEST_JWT_SECRET);
         APP = ReservationsApplication.start(CONFIG);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {

@@ -148,7 +148,8 @@ public final class ReservationsApplication implements AutoCloseable {
             EventEnvelopes envelopes = new EventEnvelopes(json);
             SnsOutboxPublisher outboxPublisher =
                     new SnsOutboxPublisher(dynamo, sns, config.dynamoTable(), config.eventsTopicArn());
-            DynamoReservationReader reader = new DynamoReservationReader(dynamo, config.dynamoTable());
+            DynamoReservationReader reader =
+                    new DynamoReservationReader(dynamo, config.dynamoTable(), config.listHistoryDays());
             DynamoReservationWriter writer =
                     new DynamoReservationWriter(dynamo, config.dynamoTable(), envelopes, clock);
             DynamoIdempotencyStore idempotencyStore =

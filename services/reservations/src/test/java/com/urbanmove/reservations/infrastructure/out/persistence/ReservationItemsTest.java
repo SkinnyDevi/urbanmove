@@ -48,6 +48,8 @@ final class ReservationItemsTest {
         assertEquals("2026-11-15T09:15:00.000Z#res-0123", resItem.get("gsi1sk").s());
         assertEquals("USER#usr-0007", resItem.get("gsi2pk").s());
         assertEquals("2026-11-15T09:00:00.000Z#res-0123", resItem.get("gsi2sk").s());
+        assertEquals("RESERVATIONS#2026-11-15", resItem.get("gsi3pk").s());
+        assertEquals("2026-11-15T09:00:00.000Z#res-0123", resItem.get("gsi3sk").s());
         assertEquals(active, ReservationItems.fromItem(resItem));
 
         Map<String, AttributeValue> vehHold = ReservationItems.vehicleHoldItem(active);
@@ -78,6 +80,8 @@ final class ReservationItemsTest {
         assertFalse(cancelledItem.containsKey("gsi1sk"));
         assertFalse(cancelledItem.containsKey("expiresAt"));
         assertTrue(cancelledItem.containsKey("gsi2pk"));
+        assertEquals("RESERVATIONS#2026-11-15", cancelledItem.get("gsi3pk").s());
+        assertEquals("2026-11-15T09:00:00.000Z#res-1", cancelledItem.get("gsi3sk").s());
         assertEquals(cancelled, ReservationItems.fromItem(cancelledItem));
 
         Reservation.Expired expired = new Reservation.Expired(
@@ -94,6 +98,7 @@ final class ReservationItemsTest {
         Map<String, AttributeValue> expiredItem = ReservationItems.toItem(expired);
         assertFalse(expiredItem.containsKey("gsi1pk"));
         assertFalse(expiredItem.containsKey("expiresAt"));
+        assertEquals("RESERVATIONS#2026-11-15", expiredItem.get("gsi3pk").s());
         assertEquals(expired, ReservationItems.fromItem(expiredItem));
 
         Reservation.Converted converted = new Reservation.Converted(
@@ -111,6 +116,7 @@ final class ReservationItemsTest {
         Map<String, AttributeValue> convertedItem = ReservationItems.toItem(converted);
         assertFalse(convertedItem.containsKey("gsi1pk"));
         assertFalse(convertedItem.containsKey("expiresAt"));
+        assertEquals("RESERVATIONS#2026-11-15", convertedItem.get("gsi3pk").s());
         assertEquals(converted, ReservationItems.fromItem(convertedItem));
     }
 
