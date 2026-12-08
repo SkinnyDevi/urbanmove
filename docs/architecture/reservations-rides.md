@@ -4,7 +4,7 @@ Bloque A. Documentación arquitectónica del flujo transaccional de reservas, vi
 
 * **Contratos REST (OpenAPI 3.1):** [`reservations.yaml`](../contracts/openapi/reservations.yaml) (puerto local `:8093`), [`rides.yaml`](../contracts/openapi/rides.yaml) (puerto local `:8094`), [`availability.yaml`](../contracts/openapi/availability.yaml) (`:8082`) y [`zones.yaml`](../contracts/openapi/zones.yaml) (`:8083`).
 * **Contratos de eventos (AsyncAPI 3.0):** [`asyncapi.yaml`](../contracts/asyncapi/asyncapi.yaml) y catálogo en [`docs/contracts/asyncapi/README.md`](../contracts/asyncapi/README.md).
-* **Decisiones arquitectónicas relacionadas:** [ADR-001 (Base de datos por servicio)](../adr/ADR-001-base-de-datos-por-servicio.md), [ADR-004 (Propiedad del estado del vehículo)](../adr/ADR-004-propiedad-estado-vehiculo.md), [ADR-005 (DynamoDB y outbox)](../adr/ADR-005-dynamodb-y-outbox.md), [ADR-007 (Reservas sin doble reserva)](../adr/ADR-007-reservas-sin-doble-reserva.md) y [`vehicle-state-machine.md`](vehicle-state-machine.md).
+* **Decisiones arquitectónicas relacionadas:** [ADR-001 (Base de datos por servicio)](../adr/ADR-001-base-de-datos-por-servicio.md), [ADR-004 (Propiedad del estado del vehículo)](../adr/ADR-004-propiedad-estado-vehiculo.md), [ADR-005 (DynamoDB y outbox)](../adr/ADR-005-dynamodb-y-outbox.md), [ADR-007 (Reservas sin doble reserva)](../adr/ADR-007-reservas-sin-doble-reserva.md), [ADR-009 (Audiencias JWT — Propuesto)](../adr/ADR-009-audiencias-jwt.md) y [`vehicle-state-machine.md`](vehicle-state-machine.md).
 
 ---
 
@@ -18,7 +18,7 @@ El ciclo transaccional de uso de un vehículo eléctrico (bicicleta o patinete) 
 | `rides` | Microservicio HTTP (`:8094`) | Inicia y finaliza viajes (por el dueño o cierre administrativo por `admin`), garantiza un único viaje activo por usuario y por vehículo, valida la zona de destino contra `zones` y calcula duración y coste preliminar con `RidePricingStrategy` (D6). No consume eventos. | `urbanmove-rides` |
 | `reservation-expiration` | Función AWS Lambda (EventBridge `rate(1 minute)`) | Dispara cada minuto `POST /reservations/expirations` (`expireReservations`) con token de servicio `svc-reservation-expiration` (rol `admin`) y `RetryPolicy` (D3). Nunca accede directamente a DynamoDB. | Ninguna |
 
-**Control de acceso por ruta y tipo de invocador en `reservations` (mitigación de R2-A1):** los tokens técnicos de servicio (`Caller.Service`, `sub` con prefijo `svc-`) **solo** se aceptan en `POST /reservations/expirations` (rol `admin`). Todas las demás rutas exigen cuentas humanas (`Caller.Human`), devolviendo `403 Forbidden` a cualquier `Caller.Service` (incluyendo `svc-reservation-expiration` con rol `admin`):
+**Control de acceso por ruta y tipo de invocador en `reservations` (mitigación de R2-A1; evolución de `aud` propuesta en [ADR-009](../adr/ADR-009-audiencias-jwt.md)):** los tokens técnicos de servicio (`Caller.Service`, `sub` con prefijo `svc-`) **solo** se aceptan en `POST /reservations/expirations` (rol `admin`). Todas las demás rutas exigen cuentas humanas (`Caller.Human`), devolviendo `403 Forbidden` a cualquier `Caller.Service` (incluyendo `svc-reservation-expiration` con rol `admin`):
 
 | Ruta | `Caller.Human` permitido | `Caller.Service` |
 |---|---|---|
