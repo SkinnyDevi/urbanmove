@@ -165,7 +165,7 @@ Usada en: (a) cada elemento del barrido `POST /reservations/expirations`, (b) ex
 | **4** | `IDEMPOTENCY#<key>` | `Put` (`operation`, `fingerprint`, `resourceId`, `expiresAt = now + 24h`) | `attribute_not_exists(pk)` | TTL numérico de 24 h. |
 | **5** | `OUTBOX#<eventId>` | `Put` (`VehicleReserved`, `correlationId = requestCorrelationId`) | `attribute_not_exists(pk)` | `gsi1pk = "OUTBOX"`. |
 
-* **Traducción de `CancellationReasons` (en este orden estricto de prioridad):**
+* **Traducción de `CancellationReasons` (en este orden estricto de prioridad; cualquier `ConditionalCheckFailed` se evalúa siempre antes que `TransactionConflict`):**
   1. **Índice `4` (`IDEMPOTENCY#`)** → `IdempotencyKeyConflict` *(antes que los candados para que dos peticiones idénticas simultáneas resuelvan a `200 OK`)*. Relee `IDEMPOTENCY#<key>` consistentemente y devuelve `200 OK` o `409 /problems/idempotency-key-reused`.
   2. **Índice `3` (`VEHICLE#<vehId>#RIDE`)** → `VehicleInUseConflict` → `409 /problems/vehicle-not-available` (`currentState = IN_USE`, carrera 5B).
   3. **Índice `1` (`VEHICLE#<vehId>#HOLD`)** → `VehicleHoldConflict`. Relee consistentemente `VEHICLE#<vehId>#HOLD`:
@@ -176,7 +176,7 @@ Usada en: (a) cada elemento del barrido `POST /reservations/expirations`, (b) ex
      * si **no existe**: reintenta `TX-CREATE` si queda presupuesto (máx. 1 reintento acotado), o devuelve `409 /problems/concurrent-update` si se agotó;
      * si existe y **ya venció** (`holdExpiresAt <= now`): ejecuta `TX-EXP` + dispatch y reintenta `TX-CREATE` si queda presupuesto, o devuelve `409 /problems/concurrent-update` si se agotó (nunca devuelve el `existingReservationId` de una reserva vencida);
      * si sigue vigente → `409 /problems/active-reservation-exists` con `existingReservationId = hold.reservationId`.
-  5. **`TransactionConflict` tras 3 reintentos** → `ConcurrentConflict` → `409 /problems/concurrent-update`.
+  5. **`TransactionConflict` tras 3 reintentos** (sin `ConditionalCheckFailed` en índices 4/3/1/2) → `ConcurrentConflict`. Antes de contestar `409 /problems/concurrent-update`, el caso de uso relee consistentemente `IDEMPOTENCY#<key>`, `VEHICLE#<vehId>#RIDE`, `VEHICLE#<vehId>#HOLD` y `USER#<usrId>#HOLD` en ese mismo orden (cumpliendo §4: la petición repetida de la Carrera 4 recibe `200 OK` y las perdedoras de la Carrera 1 reciben `409 /problems/vehicle-not-available`).
   6. **Índices `0` o `5`** → fallo inesperado, se relanza.
 
 ---
@@ -265,7 +265,7 @@ Al recibir `RideStarted(eventId, rideId, vehicleId, vehicleType, userId, reserva
 * **Traducción tipada de `CancellationReasons` (dentro de `DynamoReservationWriter`, devolviendo `ReservationWriter.RideStartedWriteOutcome`, N8) y reintentos idempotentes:**
   1. **Índice `0` (`PROCESSED#<eventId>`)** → `ReservationWriter.RideStartedWriteOutcome.Duplicate` (traducido por el caso de uso a `ApplyRideStarted.Result.Duplicate`, log `INFO "Duplicate event ignored"` + ACK).
   2. **Índices de R2 (`VEHICLE#<vehicleId>#RIDE` o `RIDE_ENDED#<rideId>`)** (sin fallo en índice 0) → `ReservationWriter.RideStartedWriteOutcome.ActiveRideMarkerConflict`. El caso de uso relee todo el contexto (comprobando si apareció `RIDE_ENDED#` con `finishedAt <= reservedAt` o un marcador más reciente por C1) y reejecuta con `includeActiveRideMarker = false`, sin abortar conversiones/compensaciones legítimas ni enviar a DLQ.
-  3. **Índices de R3a, R3b, R4 o de la guarda A1 (`VEHICLE#HOLD`)** (sin fallo en índice 0) → `ReservationWriter.RideStartedWriteOutcome.HoldStateConflict`. Como `TX-RIDE-STARTED` es todo-o-nada (incluye `PROCESSED#<eventId>`), no se ha confirmado ningún efecto parcial: el caso de uso relee todo el contexto consistentemente y reintenta (máximo **5** intentos acotados). Si persiste la contención extrema, lanza excepción sin ACK para que SQS reintente sin duplicar efectos.
+  3. **Índices de R3a, R3b, R4 o de la guarda A1 (`VEHICLE#HOLD`)** (sin fallo en índice 0) → `ReservationWriter.RideStartedWriteOutcome.HoldStateConflict`. Como `TX-RIDE-STARTED` es todo-o-nada (incluye `PROCESSED#<eventId>`), no se ha confirmado ningún efecto parcial: el caso de uso relee todo el contexto consistentemente y reintenta dentro de un presupuesto total de **6 intentos** (`ApplyRideStartedUseCase.MAX_ATTEMPTS = 6`), repartidos en **1 intento inicial + hasta 5 reintentos** (como máximo **1 reintento** por `ActiveRideMarkerConflict`, que pone `includeActiveRideMarker = false` de forma definitiva para el resto del bucle, más hasta **4 reintentos** por `HoldStateConflict`, o hasta **5 reintentos** por `HoldStateConflict` si R2 no entra en conflicto). Si persiste la contención extrema, lanza excepción sin ACK para que SQS reintente sin duplicar efectos.
 * **Despacho tras commit:** una vez confirmada `TX-RIDE-STARTED`, el caso de uso despacha inmediatamente los eventos `OUTBOX#` encolados (0, 1 o 2 eventos).
 
 ---

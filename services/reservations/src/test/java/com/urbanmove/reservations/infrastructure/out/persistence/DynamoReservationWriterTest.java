@@ -332,6 +332,74 @@ final class DynamoReservationWriterTest {
                         + " must be strictly below Lambda HTTP_TIMEOUT " + lambdaDefaultHttpTimeout);
     }
 
+    @Test
+    void translatesConditionalCheckFailedBeforeTransactionConflictWhenReasonsAreMixedN1() {
+        Reservation.Active active = sampleActive();
+        IdempotencyStore.IdempotencyRecord createRecord =
+                new IdempotencyStore.IdempotencyRecord("CREATE_RESERVATION", "usr-1:veh-1", active.reservationId());
+        IdempotencyStore.IdempotencyRecord cancelRecord =
+                new IdempotencyStore.IdempotencyRecord("CANCEL_RESERVATION", "usr-1:res-1:", active.reservationId());
+        Reservation.Cancelled cancelled = new Reservation.Cancelled(
+                active.reservationId(),
+                active.vehicleId(),
+                active.vehicleType(),
+                active.userId(),
+                active.zoneId(),
+                T0,
+                EXP,
+                active.originCorrelationId(),
+                2L,
+                T0.plusSeconds(10),
+                Optional.empty());
+        Reservation.Expired expired = new Reservation.Expired(
+                active.reservationId(),
+                active.vehicleId(),
+                active.vehicleType(),
+                active.userId(),
+                active.zoneId(),
+                T0,
+                EXP,
+                active.originCorrelationId(),
+                2L,
+                EXP);
+
+        // TX-CREATE: mezcla TransactionConflict en índice 1 + ConditionalCheckFailed en índice 4 -> IdempotencyKeyConflict
+        assertInstanceOf(
+                ReservationWriter.CreateOutcome.IdempotencyKeyConflict.class,
+                writerReturning(txCanceled("None", "TransactionConflict", "None", "None", "ConditionalCheckFailed", "None"))
+                        .create(active, UUID.randomUUID(), createRecord, List.of(), T0));
+
+        // TX-CREATE: mezcla ConditionalCheckFailed en índice 1 + TransactionConflict en índice 2 -> VehicleHoldConflict
+        assertInstanceOf(
+                ReservationWriter.CreateOutcome.VehicleHoldConflict.class,
+                writerReturning(txCanceled("None", "ConditionalCheckFailed", "TransactionConflict", "None", "None", "None"))
+                        .create(active, UUID.randomUUID(), createRecord, List.of(), T0));
+
+        // TX-CANCEL: mezcla TransactionConflict en índice 0 + ConditionalCheckFailed en índice 3 -> IdempotencyKeyConflict
+        assertInstanceOf(
+                ReservationWriter.CancelOutcome.IdempotencyKeyConflict.class,
+                writerReturning(txCanceled("TransactionConflict", "None", "None", "ConditionalCheckFailed", "None"))
+                        .cancel(cancelled, 1L, T0.plusSeconds(10), UUID.randomUUID(), cancelRecord, List.of()));
+
+        // TX-CANCEL: mezcla ConditionalCheckFailed en índice 0 + TransactionConflict en índice 3 -> StateOrVersionConflict
+        assertInstanceOf(
+                ReservationWriter.CancelOutcome.StateOrVersionConflict.class,
+                writerReturning(txCanceled("ConditionalCheckFailed", "None", "None", "TransactionConflict", "None"))
+                        .cancel(cancelled, 1L, T0.plusSeconds(10), UUID.randomUUID(), cancelRecord, List.of()));
+
+        // TX-EXP: mezcla ConditionalCheckFailed en índice 0 + TransactionConflict en índice 1 -> AlreadyClosedOrModified
+        assertInstanceOf(
+                ReservationWriter.ExpireOutcome.AlreadyClosedOrModified.class,
+                writerReturning(txCanceled("ConditionalCheckFailed", "TransactionConflict", "None", "None"))
+                        .expireForSweep(expired, 1L, List.of()));
+
+        // TX-EXP: mezcla TransactionConflict en índice 2 + ConditionalCheckFailed en índice 1 -> BrokenHoldInvariant
+        assertInstanceOf(
+                ReservationWriter.ExpireOutcome.BrokenHoldInvariant.class,
+                writerReturning(txCanceled("None", "ConditionalCheckFailed", "TransactionConflict", "None"))
+                        .expire(expired, 1L, List.of()));
+    }
+
     private static Reservation.Active sampleActive() {
         return new Reservation.Active(
                 new ReservationId("res-1"),

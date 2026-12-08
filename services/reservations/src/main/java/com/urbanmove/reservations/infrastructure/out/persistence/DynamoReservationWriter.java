@@ -123,10 +123,7 @@ public final class DynamoReservationWriter implements ReservationWriter {
             return new CreateOutcome.ConcurrentConflict();
         } catch (TransactionCanceledException e) {
             List<CancellationReason> reasons = e.cancellationReasons();
-            if (hasTransactionConflict(reasons)) {
-                return new CreateOutcome.ConcurrentConflict();
-            }
-            // Orden estricto de prioridad §1.5: 4 -> 3 -> 1 -> 2
+            // Orden estricto de prioridad §1.5: cualquier ConditionalCheckFailed (4 -> 3 -> 1 -> 2) antes que TransactionConflict
             if (failed(reasons, 4)) {
                 return new CreateOutcome.IdempotencyKeyConflict();
             }
@@ -138,6 +135,9 @@ public final class DynamoReservationWriter implements ReservationWriter {
             }
             if (failed(reasons, 2)) {
                 return new CreateOutcome.UserHoldConflict();
+            }
+            if (hasTransactionConflict(reasons)) {
+                return new CreateOutcome.ConcurrentConflict();
             }
             throw e;
         }
@@ -187,15 +187,15 @@ public final class DynamoReservationWriter implements ReservationWriter {
             return new CancelOutcome.ConcurrentConflict();
         } catch (TransactionCanceledException e) {
             List<CancellationReason> reasons = e.cancellationReasons();
-            if (hasTransactionConflict(reasons)) {
-                return new CancelOutcome.ConcurrentConflict();
-            }
-            // Prioridad §1.5: índice 3 (IDEMPOTENCY) antes que 0/1/2
+            // Prioridad §1.5: cualquier ConditionalCheckFailed (índice 3 antes que 0/1/2) antes que TransactionConflict
             if (failed(reasons, 3)) {
                 return new CancelOutcome.IdempotencyKeyConflict();
             }
             if (failed(reasons, 0) || failed(reasons, 1) || failed(reasons, 2)) {
                 return new CancelOutcome.StateOrVersionConflict();
+            }
+            if (hasTransactionConflict(reasons)) {
+                return new CancelOutcome.ConcurrentConflict();
             }
             throw e;
         }
@@ -300,12 +300,7 @@ public final class DynamoReservationWriter implements ReservationWriter {
             return new ExpireOutcome.ConcurrentConflict();
         } catch (TransactionCanceledException e) {
             List<CancellationReason> reasons = e.cancellationReasons();
-            if (hasTransactionConflict(reasons)) {
-                log.atWarn()
-                        .addKeyValue("reservationId", expired.reservationId().value())
-                        .log("TX-EXP hit TransactionConflict");
-                return new ExpireOutcome.ConcurrentConflict();
-            }
+            // Prioridad §1.5: cualquier ConditionalCheckFailed (0 antes que 1/2) antes que TransactionConflict
             if (failed(reasons, 0)) {
                 log.atInfo()
                         .addKeyValue("reservationId", expired.reservationId().value())
@@ -319,6 +314,12 @@ public final class DynamoReservationWriter implements ReservationWriter {
                         .addKeyValue("userId", expired.userId().value())
                         .log("Broken hold invariant detected during TX-EXP: active reservation hold points to another reservation");
                 return new ExpireOutcome.BrokenHoldInvariant();
+            }
+            if (hasTransactionConflict(reasons)) {
+                log.atWarn()
+                        .addKeyValue("reservationId", expired.reservationId().value())
+                        .log("TX-EXP hit TransactionConflict");
+                return new ExpireOutcome.ConcurrentConflict();
             }
             throw e;
         }
@@ -414,10 +415,6 @@ public final class DynamoReservationWriter implements ReservationWriter {
             return new RideStartedWriteOutcome.Applied();
         } catch (TransactionCanceledException e) {
             List<CancellationReason> reasons = e.cancellationReasons();
-            if (hasTransactionConflict(reasons)) {
-                // Propaga SdkException tras agotar reintentos para que SQS reintente sin ACK (§1.5).
-                throw e;
-            }
             if (failed(reasons, 0)) {
                 return new RideStartedWriteOutcome.Duplicate();
             }
@@ -429,6 +426,10 @@ public final class DynamoReservationWriter implements ReservationWriter {
                 if (failed(reasons, index)) {
                     return new RideStartedWriteOutcome.HoldStateConflict();
                 }
+            }
+            if (hasTransactionConflict(reasons)) {
+                // Propaga SdkException tras agotar reintentos para que SQS reintente sin ACK (§1.5).
+                throw e;
             }
             throw e;
         }
@@ -465,9 +466,6 @@ public final class DynamoReservationWriter implements ReservationWriter {
             return new RideFinishedWriteOutcome.MarkerReleasedOrAbsent();
         } catch (TransactionCanceledException e) {
             List<CancellationReason> reasons = e.cancellationReasons();
-            if (hasTransactionConflict(reasons)) {
-                throw e;
-            }
             if (failed(reasons, 0)) {
                 return new RideFinishedWriteOutcome.Duplicate();
             }
@@ -482,7 +480,7 @@ public final class DynamoReservationWriter implements ReservationWriter {
             return new RideFinishedWriteOutcome.MarkerOwnedByOtherRide();
         } catch (TransactionCanceledException e) {
             List<CancellationReason> reasons = e.cancellationReasons();
-            if (!hasTransactionConflict(reasons) && failed(reasons, 0)) {
+            if (failed(reasons, 0)) {
                 return new RideFinishedWriteOutcome.Duplicate();
             }
             throw e;

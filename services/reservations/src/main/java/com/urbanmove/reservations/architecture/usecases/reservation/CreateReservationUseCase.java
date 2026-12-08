@@ -188,10 +188,45 @@ public final class CreateReservationUseCase implements CreateReservation {
                     return new Result.ConcurrentConflict();
                 }
                 case ReservationWriter.CreateOutcome.ConcurrentConflict ignored -> {
-                    return new Result.ConcurrentConflict();
+                    return resolveConcurrentConflictAfterRetries(command, userId, fingerprint);
                 }
             }
         }
+        return new Result.ConcurrentConflict();
+    }
+
+    private Result resolveConcurrentConflictAfterRetries(Command command, UserId userId, String fingerprint) {
+        // Prioridad §1.5 / §4: relectura consistente de IDEMPOTENCY#, VEHICLE#RIDE, VEHICLE#HOLD y USER#HOLD
+        // antes de devolver 409 concurrent-update (asegura 200 en Carrera 4 y vehicle-not-available en Carrera 1).
+        if (idempotencyStore.find(command.idempotencyKey())
+                instanceof Lookup.Found<IdempotencyStore.IdempotencyRecord>(var existing)) {
+            return resolveExistingIdempotency(existing, fingerprint);
+        }
+
+        Instant recheckNow = clock.instant();
+        if (reservationReader.findActiveRide(command.vehicleId())
+                        instanceof Lookup.Found<ReservationReader.ActiveRideMarker>(var activeRide)
+                && !(activeRide.expiresAt().getEpochSecond() < recheckNow.getEpochSecond())) {
+            return new Result.VehicleNotAvailable(command.vehicleId(), Optional.of(VehicleState.IN_USE));
+        }
+
+        if (reservationReader.findVehicleHold(command.vehicleId()) instanceof VehicleHold.Active activeVehHold) {
+            if (activeVehHold.isExpiredAt(recheckNow)) {
+                expireInlineIfActiveAndExpired(activeVehHold.reservationId(), recheckNow);
+            } else {
+                return new Result.VehicleNotAvailable(command.vehicleId(), Optional.of(VehicleState.RESERVED));
+            }
+        }
+
+        if (reservationReader.findUserHold(userId)
+                instanceof Lookup.Found<ReservationReader.UserHold>(var activeUserHold)) {
+            if (!recheckNow.isBefore(activeUserHold.expiresAt())) {
+                expireInlineIfActiveAndExpired(activeUserHold.reservationId(), recheckNow);
+            } else {
+                return new Result.ActiveReservationExists(userId, Optional.of(activeUserHold.reservationId()));
+            }
+        }
+
         return new Result.ConcurrentConflict();
     }
 

@@ -27,6 +27,7 @@ import com.urbanmove.reservations.architecture.ports.in.reservation.GetVehicleHo
 import com.urbanmove.reservations.architecture.ports.in.reservation.ListReservations;
 import com.urbanmove.reservations.architecture.ports.out.Lookup;
 import com.urbanmove.reservations.architecture.ports.out.events.EventDispatcher;
+import com.urbanmove.reservations.architecture.ports.out.persistence.IdempotencyStore;
 import com.urbanmove.reservations.architecture.ports.out.persistence.ReservationReader;
 import com.urbanmove.reservations.architecture.usecases.reservation.CancelReservationUseCase;
 import com.urbanmove.reservations.architecture.usecases.reservation.CreateReservationUseCase;
@@ -35,6 +36,7 @@ import com.urbanmove.reservations.architecture.usecases.reservation.GetVehicleHo
 import com.urbanmove.reservations.architecture.usecases.reservation.ListReservationsUseCase;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -362,6 +364,63 @@ final class ReservationUseCasesTest {
                             Optional.empty(),
                             UUID.randomUUID(),
                             UUID.randomUUID())));
+        }
+
+        @Test
+        void rereadsIdempotencyAndHoldsAfterConcurrentConflictOnCreateN1() {
+            // Carrera 4: la petición gemela gana y escribe IDEMPOTENCY# mientras esta agota reintentos -> 200 Replayed
+            UUID sharedKey = UUID.randomUUID();
+            Reservation.Active winnerSameKey = new Reservation.Active(
+                    new ReservationId("res-race4-winner"),
+                    VEH_1,
+                    VehicleType.SCOOTER,
+                    USER_A,
+                    ZONE,
+                    T0,
+                    T0.plus(Duration.ofMinutes(15)),
+                    UUID.randomUUID(),
+                    1L);
+            store.beforeNextCreate(() -> {
+                store.create(
+                        winnerSameKey,
+                        sharedKey,
+                        new IdempotencyStore.IdempotencyRecord(
+                                CreateReservationUseCase.OPERATION, USER_A.value() + ":" + VEH_1.value(), winnerSameKey.reservationId()),
+                        List.of(),
+                        T0);
+                store.failNextCreateWithConcurrentConflict();
+            });
+            var replayed = assertInstanceOf(
+                    CreateReservation.Result.Replayed.class,
+                    createUseCase.execute(new CreateReservation.Command(CALLER_A, VEH_1, sharedKey, UUID.randomUUID())));
+            assertEquals(winnerSameKey.reservationId(), replayed.reservation().reservationId());
+
+            // Carrera 1: usuario B pierde frente a usuario A en VEH_1 con ConcurrentConflict -> 409 vehicle-not-available (RESERVED)
+            store.failNextCreateWithConcurrentConflict();
+            var race1 = assertInstanceOf(
+                    CreateReservation.Result.VehicleNotAvailable.class,
+                    createUseCase.execute(new CreateReservation.Command(CALLER_B, VEH_1, UUID.randomUUID(), UUID.randomUUID())));
+            assertEquals(Optional.of(VehicleState.RESERVED), race1.currentState());
+
+            // USER#HOLD ganado concurrentemente en otro vehículo -> 409 active-reservation-exists
+            store.failNextCreateWithConcurrentConflict();
+            var userConflict = assertInstanceOf(
+                    CreateReservation.Result.ActiveReservationExists.class,
+                    createUseCase.execute(new CreateReservation.Command(CALLER_A, VEH_2, UUID.randomUUID(), UUID.randomUUID())));
+            assertEquals(Optional.of(winnerSameKey.reservationId()), userConflict.existingReservationId());
+
+            // VEHICLE#RIDE activo escrito concurrentemente -> 409 vehicle-not-available (IN_USE)
+            VehicleId veh3 = new VehicleId("veh-0003");
+            availability.putAvailable(veh3, VehicleType.SCOOTER, ZONE);
+            store.beforeNextCreate(() -> {
+                store.seedActiveRide(new ReservationReader.ActiveRideMarker(
+                        veh3, new RideId("ride-in-progress"), USER_B, T0, T0.plus(Duration.ofHours(24))));
+                store.failNextCreateWithConcurrentConflict();
+            });
+            var inUse = assertInstanceOf(
+                    CreateReservation.Result.VehicleNotAvailable.class,
+                    createUseCase.execute(new CreateReservation.Command(CALLER_B, veh3, UUID.randomUUID(), UUID.randomUUID())));
+            assertEquals(Optional.of(VehicleState.IN_USE), inUse.currentState());
         }
     }
 
