@@ -33,7 +33,7 @@ Las reglas de arquitectura y de código están en [`AGENTS.md`](AGENTS.md).
 Necesitas Docker y Java 21 (IntelliJ trae Maven).
 
 ```bash
-cp .env.example .env            # rellena JWT_SECRET (nunca se sube al repo)
+cp .env.example .env            # rellena JWT_SECRET (y HOST_UID/HOST_GID si `id -u`/`id -g` != 1000; nunca se sube al repo)
 docker compose up -d --build
 docker compose ps               # todos los servicios deben acabar en "healthy"
 curl localhost:8081/health      # servicio inventory

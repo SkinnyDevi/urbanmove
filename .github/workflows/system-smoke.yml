@@ -38,8 +38,9 @@ jobs:
           echo "::add-mask::$SEED_USERS_PASSWORD"
           # TTL=2 min (120 s) evita carreras entre la cancelación de RES_1 y su expiración en CI lento
           # mientras mantiene la espera del barrido automático acotada (~225 s).
-          printf 'JWT_SECRET=%s\nSEED_USERS_PASSWORD=%s\nRESERVATION_TTL_MINUTES=2\n' \
-            "$JWT_SECRET" "$SEED_USERS_PASSWORD" > .env
+          # HOST_UID/HOST_GID (el runner usa uid 1001) permite a lambda-build escribir en lambdas/*/target.
+          printf 'JWT_SECRET=%s\nSEED_USERS_PASSWORD=%s\nRESERVATION_TTL_MINUTES=2\nHOST_UID=%s\nHOST_GID=%s\n' \
+            "$JWT_SECRET" "$SEED_USERS_PASSWORD" "$(id -u)" "$(id -g)" > .env
 
       - name: Boot Docker Compose stack
         run: docker compose up -d --build --wait --wait-timeout 300

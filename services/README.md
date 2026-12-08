@@ -159,7 +159,7 @@ Qué hace con cada mensaje:
 Desde la raíz del repo:
 
 ```bash
-cp .env.example .env     # rellena JWT_SECRET
+cp .env.example .env     # rellena JWT_SECRET (y HOST_UID/HOST_GID si `id -u`/`id -g` != 1000)
 docker compose up -d --build
 docker compose ps        # localstack y los servicios deben estar "healthy"
 curl localhost:8082/health      # availability
