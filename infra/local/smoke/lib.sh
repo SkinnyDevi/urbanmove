@@ -142,6 +142,8 @@ register_and_login_user() {
     -H "X-Correlation-Id: $(uuid4)" \
     -d "{\"email\":\"${SMOKE_EMAIL}\",\"password\":\"${SMOKE_PASSWORD}\",\"fullName\":\"${SMOKE_FULL_NAME}\"}"
   assert_status 201 "POST /auth/register"
+  # Variable de salida consumida por los scripts que cargan lib.sh (user-flow.sh, reservation-flow.sh).
+  # shellcheck disable=SC2034
   SMOKE_USER_ID="$(json_field userId)"
 
   http_call POST "${identity_url}/auth/login" \
