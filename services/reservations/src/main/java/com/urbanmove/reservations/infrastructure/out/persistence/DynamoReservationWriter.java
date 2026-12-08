@@ -18,7 +18,6 @@ import com.urbanmove.reservations.architecture.ports.out.persistence.Idempotency
 import com.urbanmove.reservations.architecture.ports.out.persistence.ReservationWriter;
 import com.urbanmove.reservations.infrastructure.aws.AwsClients;
 import com.urbanmove.reservations.infrastructure.out.events.EventEnvelopes;
-import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -63,26 +62,22 @@ public final class DynamoReservationWriter implements ReservationWriter {
     private final DynamoDbClient dynamo;
     private final String table;
     private final EventEnvelopes envelopes;
-    private final Clock clock;
     private final int maxTxConflictRetries;
     private final LongConsumer sleeper;
 
-    public DynamoReservationWriter(
-            DynamoDbClient dynamo, String table, EventEnvelopes envelopes, Clock clock) {
-        this(dynamo, table, envelopes, clock, DEFAULT_MAX_TX_CONFLICT_RETRIES, DynamoReservationWriter::sleep);
+    public DynamoReservationWriter(DynamoDbClient dynamo, String table, EventEnvelopes envelopes) {
+        this(dynamo, table, envelopes, DEFAULT_MAX_TX_CONFLICT_RETRIES, DynamoReservationWriter::sleep);
     }
 
     DynamoReservationWriter(
             DynamoDbClient dynamo,
             String table,
             EventEnvelopes envelopes,
-            Clock clock,
             int maxTxConflictRetries,
             LongConsumer sleeper) {
         this.dynamo = Objects.requireNonNull(dynamo, "dynamo");
         this.table = Objects.requireNonNull(table, "table");
         this.envelopes = Objects.requireNonNull(envelopes, "envelopes");
-        this.clock = Objects.requireNonNull(clock, "clock");
         if (maxTxConflictRetries < 0) {
             throw new IllegalArgumentException("maxTxConflictRetries must be >= 0");
         }

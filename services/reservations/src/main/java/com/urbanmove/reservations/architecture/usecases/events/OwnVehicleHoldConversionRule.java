@@ -7,11 +7,12 @@ import com.urbanmove.reservations.architecture.ports.in.events.ApplyRideStarted;
 import com.urbanmove.reservations.architecture.ports.out.Lookup;
 import com.urbanmove.reservations.architecture.ports.out.persistence.ReservationWriter;
 import java.time.Duration;
+import java.time.Instant;
 
 /** Regla R3a: convierte a `CONVERTED` un hold propio del usuario sobre `vehicleId` si cumple C1 y cota N1 (30 s). */
 public final class OwnVehicleHoldConversionRule implements RideStartedRule {
 
-    public static final Duration MAX_START_SKEW = Duration.ofSeconds(30);
+    public static final Duration MAX_START_SKEW = RideStartedContext.OWN_HOLD_MAX_START_SKEW;
 
     @Override
     public void evaluate(RideStartedContext context, RideStartedPlanAccumulator accumulator) {
@@ -37,7 +38,7 @@ public final class OwnVehicleHoldConversionRule implements RideStartedRule {
             return;
         }
         // Asimetría deliberada M1c: convierte aunque holdExpiresAt <= now porque rides ya validó la reserva.
-        java.time.Instant convertedAt =
+        Instant convertedAt =
                 context.now().isBefore(active.reservedAt()) ? active.reservedAt() : context.now();
         if (active.convert(command.rideId(), convertedAt)
                 instanceof TransitionResult.Transitioned<Reservation.Converted, Reservation.Action>(var converted)) {

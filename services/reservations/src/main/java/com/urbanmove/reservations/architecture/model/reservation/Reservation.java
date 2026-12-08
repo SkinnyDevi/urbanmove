@@ -33,7 +33,10 @@ public sealed interface Reservation
 
     TransitionResult<Transitioned<Cancelled>, Action> cancel(Optional<CancellationReason> reason, Instant now);
 
-    TransitionResult<Transitioned<Expired>, Action> expire();
+    TransitionResult<Transitioned<Cancelled>, Action> compensate(
+            CancellationReason reason, Instant now, Instant overlapAt);
+
+    TransitionResult<Transitioned<Expired>, Action> expire(Instant asOf);
 
     TransitionResult<Converted, Action> convert(RideId rideId, Instant now);
 
@@ -138,6 +141,10 @@ public sealed interface Reservation
         @Override
         public TransitionResult<Transitioned<Cancelled>, Action> cancel(
                 Optional<CancellationReason> reason, Instant now) {
+            if (isExpiredAt(now)) {
+                return new TransitionResult.Rejected<>(
+                        Action.CANCEL, "Cannot cancel an expired reservation.");
+            }
             Cancelled cancelled = new Cancelled(
                     reservationId,
                     vehicleId,
@@ -156,7 +163,39 @@ public sealed interface Reservation
         }
 
         @Override
-        public TransitionResult<Transitioned<Expired>, Action> expire() {
+        public TransitionResult<Transitioned<Cancelled>, Action> compensate(
+                CancellationReason reason, Instant now, Instant overlapAt) {
+            if (!reason.isSystemCompensation()) {
+                return new TransitionResult.Rejected<>(
+                        Action.CANCEL, "Compensation requires a SYSTEM_COMPENSATION reason.");
+            }
+            if (!expiresAt.isAfter(overlapAt)) {
+                return new TransitionResult.Rejected<>(
+                        Action.CANCEL, "Cannot compensate a reservation already expired at overlap instant.");
+            }
+            Cancelled cancelled = new Cancelled(
+                    reservationId,
+                    vehicleId,
+                    vehicleType,
+                    userId,
+                    zoneId,
+                    reservedAt,
+                    expiresAt,
+                    originCorrelationId,
+                    version + 1L,
+                    now,
+                    Optional.of(reason));
+            DomainEvent event = new DomainEvent.ReservationCancelled(
+                    reservationId, vehicleId, vehicleType, userId, zoneId, Optional.of(reason), now);
+            return new TransitionResult.Transitioned<>(new Transitioned<>(cancelled, List.of(event)));
+        }
+
+        @Override
+        public TransitionResult<Transitioned<Expired>, Action> expire(Instant asOf) {
+            if (!isExpiredAt(asOf)) {
+                return new TransitionResult.Rejected<>(
+                        Action.EXPIRE, "Cannot expire an ACTIVE reservation before expiresAt.");
+            }
             Expired expired = new Expired(
                     reservationId,
                     vehicleId,
@@ -224,7 +263,13 @@ public sealed interface Reservation
         }
 
         @Override
-        public TransitionResult<Transitioned<Expired>, Action> expire() {
+        public TransitionResult<Transitioned<Cancelled>, Action> compensate(
+                CancellationReason reason, Instant now, Instant overlapAt) {
+            return new TransitionResult.Rejected<>(Action.CANCEL, "Reservation is already CANCELLED.");
+        }
+
+        @Override
+        public TransitionResult<Transitioned<Expired>, Action> expire(Instant asOf) {
             return new TransitionResult.Rejected<>(Action.EXPIRE, "Cannot expire a CANCELLED reservation.");
         }
 
@@ -266,7 +311,13 @@ public sealed interface Reservation
         }
 
         @Override
-        public TransitionResult<Transitioned<Expired>, Action> expire() {
+        public TransitionResult<Transitioned<Cancelled>, Action> compensate(
+                CancellationReason reason, Instant now, Instant overlapAt) {
+            return new TransitionResult.Rejected<>(Action.CANCEL, "Cannot compensate an EXPIRED reservation.");
+        }
+
+        @Override
+        public TransitionResult<Transitioned<Expired>, Action> expire(Instant asOf) {
             return new TransitionResult.Rejected<>(Action.EXPIRE, "Reservation is already EXPIRED.");
         }
 
@@ -309,7 +360,13 @@ public sealed interface Reservation
         }
 
         @Override
-        public TransitionResult<Transitioned<Expired>, Action> expire() {
+        public TransitionResult<Transitioned<Cancelled>, Action> compensate(
+                CancellationReason reason, Instant now, Instant overlapAt) {
+            return new TransitionResult.Rejected<>(Action.CANCEL, "Cannot compensate a CONVERTED reservation.");
+        }
+
+        @Override
+        public TransitionResult<Transitioned<Expired>, Action> expire(Instant asOf) {
             return new TransitionResult.Rejected<>(Action.EXPIRE, "Cannot expire a CONVERTED reservation.");
         }
 

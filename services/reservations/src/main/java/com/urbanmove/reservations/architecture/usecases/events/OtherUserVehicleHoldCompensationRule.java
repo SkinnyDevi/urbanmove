@@ -8,8 +8,8 @@ import com.urbanmove.reservations.architecture.ports.in.events.ApplyRideStarted;
 import com.urbanmove.reservations.architecture.ports.out.Lookup;
 import com.urbanmove.reservations.architecture.ports.out.events.EventDispatcher;
 import com.urbanmove.reservations.architecture.ports.out.persistence.ReservationWriter;
+import java.time.Instant;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -41,9 +41,9 @@ public final class OtherUserVehicleHoldCompensationRule implements RideStartedRu
         }
         if (active.expiresAt().isAfter(command.startedAt())) {
             CancellationReason reason = CancellationReason.systemCompensationVehicleTaken(command.rideId());
-            java.time.Instant cancelledAt =
+            Instant cancelledAt =
                     context.now().isBefore(active.reservedAt()) ? active.reservedAt() : context.now();
-            if (active.cancel(Optional.of(reason), cancelledAt)
+            if (active.compensate(reason, cancelledAt, command.startedAt())
                     instanceof TransitionResult.Transitioned<
                             Reservation.Transitioned<Reservation.Cancelled>, Reservation.Action>(var transitioned)) {
                 EventDispatcher.OutgoingEvent outgoing = new EventDispatcher.OutgoingEvent(
@@ -52,7 +52,7 @@ public final class OtherUserVehicleHoldCompensationRule implements RideStartedRu
                         transitioned.reservation(), active.version(), outgoing));
             }
         } else {
-            if (active.expire()
+            if (active.expire(command.startedAt())
                     instanceof TransitionResult.Transitioned<
                             Reservation.Transitioned<Reservation.Expired>, Reservation.Action>(var transitioned)) {
                 EventDispatcher.OutgoingEvent outgoing = new EventDispatcher.OutgoingEvent(

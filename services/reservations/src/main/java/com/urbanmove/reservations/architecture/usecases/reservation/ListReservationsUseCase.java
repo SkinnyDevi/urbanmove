@@ -29,7 +29,7 @@ public final class ListReservationsUseCase implements ListReservations {
         if (caller.hasRole(Role.ADMIN)) {
             effectiveUserId = command.userId();
         } else if (caller instanceof Caller.Human human && human.hasRole(Role.USER)) {
-            if (command.userId().isPresent() && !command.userId().get().equals(human.userId())) {
+            if (command.userId().filter(requested -> !requested.equals(human.userId())).isPresent()) {
                 return new Result.Forbidden();
             }
             effectiveUserId = Optional.of(human.userId());

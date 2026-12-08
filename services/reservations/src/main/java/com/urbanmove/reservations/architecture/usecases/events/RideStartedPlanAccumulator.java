@@ -47,14 +47,6 @@ public final class RideStartedPlanAccumulator {
         auditWarnings.add(message);
     }
 
-    public boolean hasOwnVehicleHoldConversion() {
-        return convertedReservationId.isPresent();
-    }
-
-    public Optional<ReservationId> convertedReservationId() {
-        return convertedReservationId;
-    }
-
     public List<EventDispatcher.OutgoingEvent> outgoingEvents() {
         return List.copyOf(outgoingEvents);
     }

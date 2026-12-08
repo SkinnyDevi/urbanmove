@@ -118,7 +118,7 @@ final class ReservationStateMachineTest {
             }
             case EXPIRE -> {
                 TransitionResult<Reservation.Transitioned<Reservation.Expired>, Reservation.Action> result =
-                        reservation.expire();
+                        reservation.expire(EXPIRES_AT);
                 if (allowed) {
                     if (result instanceof TransitionResult.Transitioned<
                             Reservation.Transitioned<Reservation.Expired>, Reservation.Action>(var payload)) {
@@ -272,6 +272,55 @@ final class ReservationStateMachineTest {
             assertThrows(IllegalArgumentException.class, () -> new Reservation.Converted(
                     RES_ID, VEH_ID, VehicleType.BIKE, USER_ID, ZONE_ID,
                     RESERVED_AT, EXPIRES_AT, ORIGIN_CORRELATION, 2L, before, RIDE_ID));
+        }
+
+        @Test
+        void enforcesTemporalGuardsOnExpireCancelCompensateAndPreservesConvertM1c() {
+            Reservation.Active active = active();
+
+            // expire(asOf) rechaza antes de expiresAt y acepta en/después de expiresAt
+            var earlyExpire = assertInstanceOf(
+                    TransitionResult.Rejected.class, active.expire(EXPIRES_AT.minusMillis(1)));
+            assertEquals(Reservation.Action.EXPIRE, earlyExpire.action());
+            assertInstanceOf(TransitionResult.Transitioned.class, active.expire(EXPIRES_AT));
+
+            // cancel de usuario rechaza en/después de expiresAt
+            var expiredCancelAtBoundary = assertInstanceOf(
+                    TransitionResult.Rejected.class, active.cancel(Optional.of(USER_REASON), EXPIRES_AT));
+            assertEquals(Reservation.Action.CANCEL, expiredCancelAtBoundary.action());
+            var expiredCancelAfter = assertInstanceOf(
+                    TransitionResult.Rejected.class, active.cancel(Optional.of(USER_REASON), EXPIRES_AT.plusSeconds(1)));
+            assertEquals(Reservation.Action.CANCEL, expiredCancelAfter.action());
+
+            // compensate cancela aunque now >= expiresAt si existe solape (expiresAt > overlapAt)
+            CancellationReason sysReason = CancellationReason.systemCompensationVehicleTaken(RIDE_ID);
+            var compensated = assertInstanceOf(
+                    TransitionResult.Transitioned.class,
+                    active.compensate(sysReason, EXPIRES_AT.plusSeconds(30), EXPIRES_AT.minusSeconds(1)));
+            Reservation.Transitioned<?> payload = (Reservation.Transitioned<?>) compensated.value();
+            assertInstanceOf(Reservation.Cancelled.class, payload.reservation());
+
+            // compensate rechaza si no hay solape (expiresAt <= overlapAt) o si el motivo no es SYSTEM_COMPENSATION
+            assertInstanceOf(
+                    TransitionResult.Rejected.class,
+                    active.compensate(sysReason, EXPIRES_AT.plusSeconds(30), EXPIRES_AT));
+            assertInstanceOf(
+                    TransitionResult.Rejected.class,
+                    active.compensate(USER_REASON, ACTION_AT, ACTION_AT));
+            assertInstanceOf(
+                    TransitionResult.Rejected.class,
+                    cancelled().compensate(sysReason, ACTION_AT, ACTION_AT));
+            assertInstanceOf(
+                    TransitionResult.Rejected.class,
+                    expired().compensate(sysReason, ACTION_AT, ACTION_AT));
+            assertInstanceOf(
+                    TransitionResult.Rejected.class,
+                    converted().compensate(sysReason, ACTION_AT, ACTION_AT));
+
+            // convert (R3a / M1c) sigue convirtiendo aunque now >= expiresAt
+            assertInstanceOf(
+                    TransitionResult.Transitioned.class,
+                    active.convert(RIDE_ID, EXPIRES_AT.plusSeconds(20)));
         }
     }
 }

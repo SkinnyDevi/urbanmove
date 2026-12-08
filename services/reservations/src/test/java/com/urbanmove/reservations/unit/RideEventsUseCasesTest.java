@@ -302,6 +302,41 @@ final class RideEventsUseCasesTest {
         assertInstanceOf(Lookup.Found.class, store.findEndedRide(oldRide));
     }
 
+    @Test
+    void rulesProduceIdenticalOutcomeWhenEvaluatedInReversedOrderB6() {
+        ApplyRideStartedUseCase reversedRulesUseCase = new ApplyRideStartedUseCase(
+                store,
+                store,
+                store,
+                dispatcher,
+                List.of(
+                        new ClosedReservationAuditRule(),
+                        new OtherVehicleUserHoldCompensationRule(UUID::randomUUID),
+                        new OtherUserVehicleHoldCompensationRule(UUID::randomUUID),
+                        new OwnVehicleHoldConversionRule(),
+                        new ActiveRideMarkerRule()),
+                clock);
+
+        // Escenario 1: R3a aplica sobre res-own (referenciada por el evento) ->
+        // aunque R5 y R4 se evalúen ANTES que R3a, R5 no emite aviso falso y R4 no dispara compensación.
+        ReservationId ownId = new ReservationId("res-own");
+        store.seedReservation(active(ownId, V1, USER_A, T0, T0.plus(Duration.ofMinutes(15))), true);
+
+        clock.advance(Duration.ofSeconds(10));
+        var applied = assertInstanceOf(
+                ApplyRideStarted.Result.Applied.class,
+                reversedRulesUseCase.execute(rideStarted(
+                        UUID.randomUUID(), RIDE_1, V1, USER_A, Optional.of(ownId), clock.instant())));
+
+        assertEquals(Optional.of(ownId), applied.summary().convertedReservationId());
+        assertTrue(applied.summary().compensatedReservationIds().isEmpty());
+        assertTrue(applied.summary().auditWarnings().isEmpty());
+        assertTrue(applied.summary().activeRideMarkerWritten());
+        assertInstanceOf(
+                Reservation.Converted.class,
+                assertInstanceOf(Lookup.Found.class, store.findById(ownId)).value());
+    }
+
     private static Reservation.Active active(
             ReservationId resId, VehicleId vehId, UserId usrId, Instant reservedAt, Instant expiresAt) {
         return active(resId, vehId, usrId, reservedAt, expiresAt, UUID.randomUUID());

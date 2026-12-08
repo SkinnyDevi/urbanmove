@@ -149,7 +149,7 @@ public final class ExpireReservationsUseCase implements ExpireReservations {
                 if (!candidate.isExpiredAt(sweepStartedAt)) {
                     continue;
                 }
-                if (candidate.expire()
+                if (candidate.expire(sweepStartedAt)
                         instanceof TransitionResult.Transitioned<
                                 Reservation.Transitioned<Reservation.Expired>, Reservation.Action>(var transitioned)) {
                     List<EventDispatcher.OutgoingEvent> outgoing = transitioned.events().stream()

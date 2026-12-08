@@ -6,6 +6,7 @@ import java.util.regex.Pattern;
 /** Identificador único de un viaje (`ride-...`). */
 public record RideId(String value) {
 
+    public static final int MAX_LENGTH = 64;
     private static final Pattern PATTERN = Pattern.compile("^ride-[a-z0-9-]+$");
 
     public RideId {
@@ -24,6 +25,9 @@ public record RideId(String value) {
     private static ParseResult<String> validate(String raw) {
         if (raw == null || !PATTERN.matcher(raw).matches()) {
             return new ParseResult.Invalid<>("must match ^ride-[a-z0-9-]+$");
+        }
+        if (raw.length() > MAX_LENGTH) {
+            return new ParseResult.Invalid<>("must be at most " + MAX_LENGTH + " characters");
         }
         return new ParseResult.Valid<>(raw);
     }

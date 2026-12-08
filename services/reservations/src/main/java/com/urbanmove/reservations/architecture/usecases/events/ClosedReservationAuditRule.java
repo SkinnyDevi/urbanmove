@@ -9,11 +9,12 @@ public final class ClosedReservationAuditRule implements RideStartedRule {
 
     @Override
     public void evaluate(RideStartedContext context, RideStartedPlanAccumulator accumulator) {
-        if (context.command().reservationId().isEmpty()) {
-            return;
-        }
-        ReservationId referencedId = context.command().reservationId().get();
-        if (accumulator.convertedReservationId().map(referencedId::equals).orElse(false)) {
+        context.command().reservationId().ifPresent(referencedId -> evaluateReferenced(referencedId, context, accumulator));
+    }
+
+    private static void evaluateReferenced(
+            ReservationId referencedId, RideStartedContext context, RideStartedPlanAccumulator accumulator) {
+        if (context.ownVehicleHoldConvertedReservationId().map(referencedId::equals).orElse(false)) {
             return;
         }
         switch (context.referencedReservation()) {

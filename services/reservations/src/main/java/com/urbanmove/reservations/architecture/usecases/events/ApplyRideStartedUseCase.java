@@ -111,34 +111,39 @@ public final class ApplyRideStartedUseCase implements ApplyRideStarted {
                 reservationReader.findActiveRide(command.vehicleId());
         VehicleHold vehicleHold = reservationReader.findVehicleHold(command.vehicleId());
 
-        ReservationId vehicleHoldResId = null;
+        Optional<ReservationId> vehicleHoldResId = Optional.empty();
         Lookup<Reservation> vehicleHoldReservation = new Lookup.NotFound<>();
         if (vehicleHold instanceof VehicleHold.Active activeVehHold) {
-            vehicleHoldResId = activeVehHold.reservationId();
-            vehicleHoldReservation = reservationReader.findById(vehicleHoldResId);
+            vehicleHoldResId = Optional.of(activeVehHold.reservationId());
+            vehicleHoldReservation = reservationReader.findById(activeVehHold.reservationId());
         }
 
         Lookup<ReservationReader.UserHold> userHold = reservationReader.findUserHold(command.userId());
-        ReservationId userHoldResId = null;
+        Optional<ReservationId> userHoldResId = Optional.empty();
         Lookup<Reservation> userHoldReservation = new Lookup.NotFound<>();
         if (userHold instanceof Lookup.Found<ReservationReader.UserHold>(var activeUserHold)) {
-            userHoldResId = activeUserHold.reservationId();
-            userHoldReservation = userHoldResId.equals(vehicleHoldResId)
+            ReservationId foundUserHoldResId = activeUserHold.reservationId();
+            userHoldResId = Optional.of(foundUserHoldResId);
+            userHoldReservation = vehicleHoldResId.map(foundUserHoldResId::equals).orElse(false)
                     ? vehicleHoldReservation
-                    : reservationReader.findById(userHoldResId);
+                    : reservationReader.findById(foundUserHoldResId);
         }
 
-        Lookup<Reservation> referencedReservation = new Lookup.NotFound<>();
-        if (command.reservationId().isPresent()) {
-            ReservationId refId = command.reservationId().get();
-            if (refId.equals(vehicleHoldResId)) {
-                referencedReservation = vehicleHoldReservation;
-            } else if (refId.equals(userHoldResId)) {
-                referencedReservation = userHoldReservation;
-            } else {
-                referencedReservation = reservationReader.findById(refId);
-            }
-        }
+        Optional<ReservationId> vehHoldIdFinal = vehicleHoldResId;
+        Lookup<Reservation> vehHoldResFinal = vehicleHoldReservation;
+        Optional<ReservationId> usrHoldIdFinal = userHoldResId;
+        Lookup<Reservation> usrHoldResFinal = userHoldReservation;
+        Lookup<Reservation> referencedReservation = command.reservationId()
+                .map(refId -> {
+                    if (vehHoldIdFinal.map(refId::equals).orElse(false)) {
+                        return vehHoldResFinal;
+                    }
+                    if (usrHoldIdFinal.map(refId::equals).orElse(false)) {
+                        return usrHoldResFinal;
+                    }
+                    return reservationReader.findById(refId);
+                })
+                .orElseGet(Lookup.NotFound::new);
 
         return new RideStartedContext(
                 command,

@@ -23,10 +23,8 @@ import com.urbanmove.reservations.architecture.usecases.expiration.ExpireReserva
 import com.urbanmove.reservations.infrastructure.aws.AwsClients;
 import com.urbanmove.reservations.infrastructure.out.events.EventEnvelopes;
 import java.lang.reflect.Proxy;
-import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -56,7 +54,6 @@ final class DynamoReservationWriterTest {
 
     private static final Instant T0 = Instant.parse("2026-11-15T09:00:00.000Z");
     private static final Instant EXP = Instant.parse("2026-11-15T09:15:00.000Z");
-    private static final Clock CLOCK = Clock.fixed(T0, ZoneOffset.UTC);
     private static final EventEnvelopes ENVELOPES = new EventEnvelopes(new ObjectMapper());
 
     @Test
@@ -149,7 +146,7 @@ final class DynamoReservationWriterTest {
             throw txCanceled("TransactionConflict", "None", "None", "None", "None", "None");
         });
         DynamoReservationWriter writer =
-                new DynamoReservationWriter(stub, "urbanmove-reservations", ENVELOPES, CLOCK, 3, ms -> sleeps.incrementAndGet());
+                new DynamoReservationWriter(stub, "urbanmove-reservations", ENVELOPES, 3, ms -> sleeps.incrementAndGet());
 
         // En TX-CREATE tras 3 reintentos (4 intentos totales) devuelve ConcurrentConflict
         Reservation.Active active = sampleActive();
@@ -188,7 +185,7 @@ final class DynamoReservationWriterTest {
         });
 
         DynamoReservationWriter writer =
-                new DynamoReservationWriter(stub, "urbanmove-reservations", ENVELOPES, CLOCK, 3, ms -> {});
+                new DynamoReservationWriter(stub, "urbanmove-reservations", ENVELOPES, 3, ms -> {});
         assertInstanceOf(
                 ReservationWriter.RideFinishedWriteOutcome.MarkerOwnedByOtherRide.class,
                 writer.applyRideFinished(
@@ -201,7 +198,6 @@ final class DynamoReservationWriterTest {
                 stubDynamo(req -> TransactWriteItemsResponse.builder().build()),
                 "urbanmove-reservations",
                 ENVELOPES,
-                CLOCK,
                 3,
                 ms -> {});
         assertInstanceOf(
@@ -221,7 +217,7 @@ final class DynamoReservationWriterTest {
             throw TransactionInProgressException.builder().message("in progress").build();
         });
         DynamoReservationWriter writer =
-                new DynamoReservationWriter(inProgressStub, "urbanmove-reservations", ENVELOPES, CLOCK, 2, ms -> {});
+                new DynamoReservationWriter(inProgressStub, "urbanmove-reservations", ENVELOPES, 2, ms -> {});
 
         Reservation.Active active = sampleActive();
         var outcome = writer.create(
@@ -241,7 +237,7 @@ final class DynamoReservationWriterTest {
             throw IdempotentParameterMismatchException.builder().message("mismatch").build();
         });
         DynamoReservationWriter mismatchWriter =
-                new DynamoReservationWriter(mismatchStub, "urbanmove-reservations", ENVELOPES, CLOCK, 3, ms -> {});
+                new DynamoReservationWriter(mismatchStub, "urbanmove-reservations", ENVELOPES, 3, ms -> {});
         assertThrows(
                 IdempotentParameterMismatchException.class,
                 () -> mismatchWriter.create(
@@ -283,7 +279,7 @@ final class DynamoReservationWriterTest {
                 });
 
         DynamoReservationWriter writer =
-                new DynamoReservationWriter(stub, "urbanmove-reservations", ENVELOPES, CLOCK, 3, ms -> sleeps.incrementAndGet());
+                new DynamoReservationWriter(stub, "urbanmove-reservations", ENVELOPES, 3, ms -> sleeps.incrementAndGet());
         Reservation.Active active = sampleActive();
         Reservation.Expired expired = new Reservation.Expired(
                 active.reservationId(),
@@ -353,7 +349,7 @@ final class DynamoReservationWriterTest {
         DynamoDbClient stub = stubDynamo(req -> {
             throw failure;
         });
-        return new DynamoReservationWriter(stub, "urbanmove-reservations", ENVELOPES, CLOCK, 0, ms -> {});
+        return new DynamoReservationWriter(stub, "urbanmove-reservations", ENVELOPES, 0, ms -> {});
     }
 
     private static DynamoDbClient stubDynamo(

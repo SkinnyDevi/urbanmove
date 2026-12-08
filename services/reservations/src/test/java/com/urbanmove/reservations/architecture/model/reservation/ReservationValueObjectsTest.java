@@ -37,9 +37,24 @@ final class ReservationValueObjectsTest {
     }
 
     @Test
-    void rideIdValidatesPattern() {
+    void rideIdValidatesPatternAndMaxLengthAndFitsInSystemCompensationReason() {
         var valid = assertInstanceOf(ParseResult.Valid.class, RideId.parse("ride-0456"));
         assertEquals(new RideId("ride-0456"), valid.value());
+
+        String maxLenRaw = "ride-" + "a".repeat(RideId.MAX_LENGTH - 5);
+        assertEquals(RideId.MAX_LENGTH, maxLenRaw.length());
+        var maxValid = assertInstanceOf(ParseResult.Valid.class, RideId.parse(maxLenRaw));
+        RideId maxRideId = (RideId) maxValid.value();
+
+        // Un carácter más del máximo debe rechazarse
+        assertInstanceOf(ParseResult.Invalid.class, RideId.parse(maxLenRaw + "a"));
+        assertThrows(IllegalArgumentException.class, () -> new RideId(maxLenRaw + "a"));
+
+        // Garantía estática: prefijo más longitud máxima de RideId nunca supera CancellationReason.MAX_LENGTH (280)
+        CancellationReason taken = CancellationReason.systemCompensationVehicleTaken(maxRideId);
+        CancellationReason another = CancellationReason.systemCompensationAnotherVehicle(maxRideId);
+        assertTrue(taken.value().length() <= CancellationReason.MAX_LENGTH);
+        assertTrue(another.value().length() <= CancellationReason.MAX_LENGTH);
 
         assertInstanceOf(ParseResult.Invalid.class, RideId.parse(null));
         assertInstanceOf(ParseResult.Invalid.class, RideId.parse("ride-"));

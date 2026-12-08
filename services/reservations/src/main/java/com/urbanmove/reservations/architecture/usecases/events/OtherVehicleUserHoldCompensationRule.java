@@ -9,8 +9,8 @@ import com.urbanmove.reservations.architecture.ports.out.events.EventDispatcher;
 import com.urbanmove.reservations.architecture.ports.out.persistence.ReservationReader;
 import com.urbanmove.reservations.architecture.ports.out.persistence.ReservationWriter;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -27,7 +27,7 @@ public final class OtherVehicleUserHoldCompensationRule implements RideStartedRu
 
     @Override
     public void evaluate(RideStartedContext context, RideStartedPlanAccumulator accumulator) {
-        if (accumulator.hasOwnVehicleHoldConversion()) {
+        if (context.willConvertOwnVehicleHold()) {
             return;
         }
         ApplyRideStarted.Command command = context.command();
@@ -53,9 +53,9 @@ public final class OtherVehicleUserHoldCompensationRule implements RideStartedRu
         }
         if (active.expiresAt().isAfter(command.startedAt())) {
             CancellationReason reason = CancellationReason.systemCompensationAnotherVehicle(command.rideId());
-            java.time.Instant cancelledAt =
+            Instant cancelledAt =
                     context.now().isBefore(active.reservedAt()) ? active.reservedAt() : context.now();
-            if (active.cancel(Optional.of(reason), cancelledAt)
+            if (active.compensate(reason, cancelledAt, command.startedAt())
                     instanceof TransitionResult.Transitioned<
                             Reservation.Transitioned<Reservation.Cancelled>, Reservation.Action>(var transitioned)) {
                 EventDispatcher.OutgoingEvent outgoing = new EventDispatcher.OutgoingEvent(
@@ -64,7 +64,7 @@ public final class OtherVehicleUserHoldCompensationRule implements RideStartedRu
                         transitioned.reservation(), active.version(), outgoing));
             }
         } else {
-            if (active.expire()
+            if (active.expire(command.startedAt())
                     instanceof TransitionResult.Transitioned<
                             Reservation.Transitioned<Reservation.Expired>, Reservation.Action>(var transitioned)) {
                 EventDispatcher.OutgoingEvent outgoing = new EventDispatcher.OutgoingEvent(

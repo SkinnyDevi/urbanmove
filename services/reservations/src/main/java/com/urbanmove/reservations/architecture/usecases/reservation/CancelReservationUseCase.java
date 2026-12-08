@@ -85,50 +85,44 @@ public final class CancelReservationUseCase implements CancelReservation {
         }
 
         // 4. TX-CANCEL con guarda holdExpiresAt > :now y bloqueo optimista
-        TransitionResult<Reservation.Transitioned<Reservation.Cancelled>, Reservation.Action> transition =
-                active.cancel(command.reason(), now);
-        Reservation.Transitioned<Reservation.Cancelled> transitioned = switch (transition) {
-            case TransitionResult.Transitioned<
-                    Reservation.Transitioned<Reservation.Cancelled>, Reservation.Action>(var t) -> t;
+        return switch (active.cancel(command.reason(), now)) {
             case TransitionResult.Rejected<
-                    Reservation.Transitioned<Reservation.Cancelled>, Reservation.Action>(var action, var reason) -> {
-                yield null;
-            }
-        };
-        if (transitioned == null) {
-            return rejectNonActive(active, command.reason(), now);
-        }
+                    Reservation.Transitioned<Reservation.Cancelled>, Reservation.Action> ignored ->
+                    expireInlineAndReject(active, command.reason(), now);
+            case TransitionResult.Transitioned<
+                    Reservation.Transitioned<Reservation.Cancelled>, Reservation.Action>(var transitioned) -> {
+                List<EventDispatcher.OutgoingEvent> outgoing = transitioned.events().stream()
+                        .map(event -> new EventDispatcher.OutgoingEvent(
+                                eventIdGenerator.get(), command.correlationId(), event))
+                        .toList();
+                IdempotencyStore.IdempotencyRecord idempotencyRecord =
+                        new IdempotencyStore.IdempotencyRecord(OPERATION, fingerprint, active.reservationId());
 
-        List<EventDispatcher.OutgoingEvent> outgoing = transitioned.events().stream()
-                .map(event -> new EventDispatcher.OutgoingEvent(
-                        eventIdGenerator.get(), command.correlationId(), event))
-                .toList();
-        IdempotencyStore.IdempotencyRecord idempotencyRecord =
-                new IdempotencyStore.IdempotencyRecord(OPERATION, fingerprint, active.reservationId());
-
-        return switch (reservationWriter.cancel(
-                transitioned.reservation(),
-                active.version(),
-                now,
-                command.idempotencyKey(),
-                idempotencyRecord,
-                outgoing)) {
-            case ReservationWriter.CancelOutcome.Cancelled ignored -> {
-                eventDispatcher.dispatch(outgoing);
-                yield new Result.Cancelled(transitioned.reservation());
+                yield switch (reservationWriter.cancel(
+                        transitioned.reservation(),
+                        active.version(),
+                        now,
+                        command.idempotencyKey(),
+                        idempotencyRecord,
+                        outgoing)) {
+                    case ReservationWriter.CancelOutcome.Cancelled ignored -> {
+                        eventDispatcher.dispatch(outgoing);
+                        yield new Result.Cancelled(transitioned.reservation());
+                    }
+                    case ReservationWriter.CancelOutcome.IdempotencyKeyConflict ignored ->
+                            resolveIdempotencyConflict(command.idempotencyKey(), fingerprint);
+                    case ReservationWriter.CancelOutcome.StateOrVersionConflict ignored ->
+                            resolveAfterConflict(active, command.reason());
+                    case ReservationWriter.CancelOutcome.ConcurrentConflict ignored ->
+                            new Result.ConcurrentConflict();
+                };
             }
-            case ReservationWriter.CancelOutcome.IdempotencyKeyConflict ignored ->
-                    resolveIdempotencyConflict(command.idempotencyKey(), fingerprint);
-            case ReservationWriter.CancelOutcome.StateOrVersionConflict ignored ->
-                    resolveAfterConflict(active, command.reason());
-            case ReservationWriter.CancelOutcome.ConcurrentConflict ignored ->
-                    new Result.ConcurrentConflict();
         };
     }
 
     private Result expireInlineAndReject(
             Reservation.Active active, Optional<CancellationReason> reason, Instant now) {
-        if (active.expire()
+        if (active.expire(now)
                 instanceof TransitionResult.Transitioned<
                         Reservation.Transitioned<Reservation.Expired>, Reservation.Action>(var transitioned)) {
             List<EventDispatcher.OutgoingEvent> outgoing = transitioned.events().stream()

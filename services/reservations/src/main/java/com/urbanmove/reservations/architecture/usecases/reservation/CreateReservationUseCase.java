@@ -81,15 +81,15 @@ public final class CreateReservationUseCase implements CreateReservation {
 
         // 2. Pre-expiración en línea de candados vencidos (TX-EXP separadas)
         Instant preCheckNow = clock.instant();
-        ReservationId expiredVehicleResId = null;
+        Optional<ReservationId> expiredVehicleResId = Optional.empty();
         if (reservationReader.findVehicleHold(command.vehicleId()) instanceof VehicleHold.Active vehHold
                 && vehHold.isExpiredAt(preCheckNow)) {
             expireInlineIfActiveAndExpired(vehHold.reservationId(), preCheckNow);
-            expiredVehicleResId = vehHold.reservationId();
+            expiredVehicleResId = Optional.of(vehHold.reservationId());
         }
         if (reservationReader.findUserHold(userId)
                 instanceof Lookup.Found<ReservationReader.UserHold>(var usrHold)
-                && !usrHold.reservationId().equals(expiredVehicleResId)
+                && !expiredVehicleResId.map(usrHold.reservationId()::equals).orElse(false)
                 && !preCheckNow.isBefore(usrHold.expiresAt())) {
             expireInlineIfActiveAndExpired(usrHold.reservationId(), preCheckNow);
         }
@@ -150,32 +150,42 @@ public final class CreateReservationUseCase implements CreateReservation {
                 case ReservationWriter.CreateOutcome.VehicleHoldConflict ignored -> {
                     Instant retryNow = clock.instant();
                     VehicleHold currentHold = reservationReader.findVehicleHold(command.vehicleId());
-                    if (currentHold instanceof VehicleHold.Empty && canRetry) {
-                        continue;
+                    if (currentHold instanceof VehicleHold.Empty) {
+                        if (canRetry) {
+                            continue;
+                        }
+                        return new Result.ConcurrentConflict();
                     }
-                    if (currentHold instanceof VehicleHold.Active activeHold
-                            && activeHold.isExpiredAt(retryNow)
-                            && canRetry) {
+                    if (currentHold instanceof VehicleHold.Active activeHold && activeHold.isExpiredAt(retryNow)) {
                         expireInlineIfActiveAndExpired(activeHold.reservationId(), retryNow);
-                        continue;
+                        if (canRetry) {
+                            continue;
+                        }
+                        return new Result.ConcurrentConflict();
                     }
                     return new Result.VehicleNotAvailable(command.vehicleId(), Optional.of(VehicleState.RESERVED));
                 }
                 case ReservationWriter.CreateOutcome.UserHoldConflict ignored -> {
                     Instant retryNow = clock.instant();
                     Lookup<ReservationReader.UserHold> currentHold = reservationReader.findUserHold(userId);
-                    if (currentHold instanceof Lookup.NotFound<?> && canRetry) {
-                        continue;
+                    if (currentHold instanceof Lookup.NotFound<?>) {
+                        if (canRetry) {
+                            continue;
+                        }
+                        return new Result.ConcurrentConflict();
                     }
                     if (currentHold instanceof Lookup.Found<ReservationReader.UserHold>(var activeUserHold)) {
-                        if (!retryNow.isBefore(activeUserHold.expiresAt()) && canRetry) {
+                        if (!retryNow.isBefore(activeUserHold.expiresAt())) {
                             expireInlineIfActiveAndExpired(activeUserHold.reservationId(), retryNow);
-                            continue;
+                            if (canRetry) {
+                                continue;
+                            }
+                            return new Result.ConcurrentConflict();
                         }
                         return new Result.ActiveReservationExists(
                                 userId, Optional.of(activeUserHold.reservationId()));
                     }
-                    return new Result.ActiveReservationExists(userId, Optional.empty());
+                    return new Result.ConcurrentConflict();
                 }
                 case ReservationWriter.CreateOutcome.ConcurrentConflict ignored -> {
                     return new Result.ConcurrentConflict();
@@ -193,7 +203,7 @@ public final class CreateReservationUseCase implements CreateReservation {
         if (!active.isExpiredAt(now)) {
             return;
         }
-        if (active.expire()
+        if (active.expire(now)
                 instanceof TransitionResult.Transitioned<
                         Reservation.Transitioned<Reservation.Expired>, Reservation.Action>(var transitioned)) {
             List<EventDispatcher.OutgoingEvent> outgoing = transitioned.events().stream()

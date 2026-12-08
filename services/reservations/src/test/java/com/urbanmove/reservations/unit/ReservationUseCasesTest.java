@@ -287,6 +287,50 @@ final class ReservationUseCasesTest {
                             CALLER_A, VEH_2, UUID.randomUUID(), UUID.randomUUID())));
             assertEquals(Optional.of(first.reservation().reservationId()), conflict.existingReservationId());
         }
+
+        @Test
+        void exhaustedRetriesWithExpiredVehicleOrUserHoldExpireInlineAndReturnConcurrentConflict() {
+            // Escenario 1: primer intento encuentra vehicle hold vencido (se expira y reintenta);
+            // en el segundo intento vuelve a aparecer otro vehicle hold ya vencido -> expira en línea y devuelve ConcurrentConflict (nunca RESERVED)
+            Reservation.Active expiredVeh1 = new Reservation.Active(
+                    new ReservationId("res-exp-veh-1"), VEH_1, VehicleType.SCOOTER, USER_B, ZONE,
+                    T0.minus(Duration.ofMinutes(20)), T0.minus(Duration.ofMinutes(5)), UUID.randomUUID(), 1L);
+            Reservation.Active expiredVeh2 = new Reservation.Active(
+                    new ReservationId("res-exp-veh-2"), VEH_1, VehicleType.SCOOTER, USER_B, ZONE,
+                    T0.minus(Duration.ofMinutes(18)), T0.minus(Duration.ofMinutes(3)), UUID.randomUUID(), 1L);
+
+            store.beforeNextCreate(() -> {
+                store.seedReservation(expiredVeh1, true);
+                store.beforeNextCreate(() -> store.seedReservation(expiredVeh2, true));
+            });
+
+            var vehOutcome = createUseCase.execute(new CreateReservation.Command(
+                    CALLER_A, VEH_1, UUID.randomUUID(), UUID.randomUUID()));
+            assertInstanceOf(CreateReservation.Result.ConcurrentConflict.class, vehOutcome);
+            assertInstanceOf(
+                    Reservation.Expired.class,
+                    assertInstanceOf(Lookup.Found.class, store.findById(expiredVeh2.reservationId())).value());
+
+            // Escenario 2: mismo caso sobre USER#HOLD -> expira en línea y devuelve ConcurrentConflict (nunca el id de una reserva vencida)
+            Reservation.Active expiredUsr1 = new Reservation.Active(
+                    new ReservationId("res-exp-usr-1"), VEH_2, VehicleType.BIKE, USER_A, ZONE,
+                    T0.minus(Duration.ofMinutes(20)), T0.minus(Duration.ofMinutes(5)), UUID.randomUUID(), 1L);
+            Reservation.Active expiredUsr2 = new Reservation.Active(
+                    new ReservationId("res-exp-usr-2"), VEH_2, VehicleType.BIKE, USER_A, ZONE,
+                    T0.minus(Duration.ofMinutes(18)), T0.minus(Duration.ofMinutes(3)), UUID.randomUUID(), 1L);
+
+            store.beforeNextCreate(() -> {
+                store.seedReservation(expiredUsr1, true);
+                store.beforeNextCreate(() -> store.seedReservation(expiredUsr2, true));
+            });
+
+            var usrOutcome = createUseCase.execute(new CreateReservation.Command(
+                    CALLER_A, VEH_1, UUID.randomUUID(), UUID.randomUUID()));
+            assertInstanceOf(CreateReservation.Result.ConcurrentConflict.class, usrOutcome);
+            assertInstanceOf(
+                    Reservation.Expired.class,
+                    assertInstanceOf(Lookup.Found.class, store.findById(expiredUsr2.reservationId())).value());
+        }
     }
 
     @Nested

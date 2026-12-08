@@ -1059,7 +1059,7 @@ final class ReservationsApiIntegrationTest extends ReservationsApiTestSupport {
             try (DynamoDbClient retryingDynamo = AwsClients.dynamoDb(REGION, Optional.of(ENDPOINT), droppingHttp)) {
                 EventEnvelopes envelopes = new EventEnvelopes(mapper);
                 DynamoReservationReader reader = new DynamoReservationReader(retryingDynamo, table);
-                DynamoReservationWriter writer = new DynamoReservationWriter(retryingDynamo, table, envelopes, clock);
+                DynamoReservationWriter writer = new DynamoReservationWriter(retryingDynamo, table, envelopes);
                 DynamoIdempotencyStore idemStore = new DynamoIdempotencyStore(retryingDynamo, table);
                 EventDispatcher noopDispatcher = events -> {};
 

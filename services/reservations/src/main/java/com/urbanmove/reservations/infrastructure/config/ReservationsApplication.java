@@ -151,7 +151,7 @@ public final class ReservationsApplication implements AutoCloseable {
             DynamoReservationReader reader =
                     new DynamoReservationReader(dynamo, config.dynamoTable(), config.listHistoryDays());
             DynamoReservationWriter writer =
-                    new DynamoReservationWriter(dynamo, config.dynamoTable(), envelopes, clock);
+                    new DynamoReservationWriter(dynamo, config.dynamoTable(), envelopes);
             DynamoIdempotencyStore idempotencyStore =
                     new DynamoIdempotencyStore(dynamo, config.dynamoTable());
             DynamoProcessedEvents processedEvents =
