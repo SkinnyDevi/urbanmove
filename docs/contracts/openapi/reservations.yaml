@@ -170,7 +170,8 @@ paths:
       summary: Lista reservas con filtros y paginación
       description: >
         Roles: user (solo sus propias reservas, `sub`; si indica un `userId` distinto de su `sub` devuelve
-        403), admin (todas las reservas, con filtros). Las consultas por índice secundario son eventualmente
+        403), admin (todas las reservas, con filtros). Solo tokens de usuario; los tokens de servicio
+        (`sub` con prefijo `svc-`) reciben 403. Las consultas por índice secundario son eventualmente
         consistentes. Expiración perezosa en lecturas de listado: cualquier reserva almacenada todavía como
         `ACTIVE` con `expiresAt <= now` se proyecta con `status: EXPIRED` en la respuesta (y se omite si el
         cliente filtró por `status=ACTIVE`), sin mutar DynamoDB durante el `GET`.
@@ -234,7 +235,8 @@ paths:
       summary: Obtiene el detalle de una reserva por identificador
       description: >
         Roles: user (solo si es el dueño, `sub == reservation.userId`; consultar la reserva de otro usuario
-        devuelve 403), maintenance, admin. Lectura consistente (`consistentRead`). Si el registro aún
+        devuelve 403), maintenance, admin. Solo tokens de usuario; los tokens de servicio (`sub` con
+        prefijo `svc-`) reciben 403. Lectura consistente (`consistentRead`). Si el registro aún
         aparece como `ACTIVE` pero `expiresAt <= now`, se proyecta en lectura como `EXPIRED` (con
         `expiredAt = expiresAt`, sin mutar DynamoDB) para que `rides` nunca acepte una reserva caducada.
       parameters:
@@ -347,7 +349,8 @@ paths:
       operationId: getVehicleHold
       summary: Consulta consistente del apartado activo de un vehículo
       description: >
-        Roles: user, maintenance, admin. Consulta consistente (`consistentRead`) del apartado activo de un
+        Roles: user, maintenance, admin (solo tokens de usuario; los tokens de servicio (`sub` con
+        prefijo `svc-`) reciben 403, ya que `rides` reenvía el JWT del solicitante). Consulta consistente (`consistentRead`) del apartado activo de un
         vehículo, utilizada por el servicio `rides` antes de iniciar un viaje sin reserva. Nunca expone
         datos de otro usuario: `reservationId` solo se incluye si `heldByRequester` es `true` o si quien
         llama tiene rol `maintenance` o `admin` (en caso contrario es `null`). Si el vehículo no tiene
