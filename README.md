@@ -47,6 +47,7 @@ curl localhost:8088/health      # servicio history
 curl localhost:8091/health      # servicio identity
 curl localhost:8092/health      # servicio profiles
 curl localhost:8093/health      # servicio reservations
+curl localhost:8094/health      # servicio rides
 # App del técnico (maintenance-app): abre http://localhost:8090 en el navegador
 ```
 

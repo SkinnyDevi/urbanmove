@@ -139,6 +139,21 @@ Qué hace con cada mensaje:
 | API HTTP Javalin 7, validación acumulada RFC 7807, `TokenVerifier` (`POST /reservations/expirations` acepta rol `admin` incluido `svc-reservation-expiration`) | `infrastructure/in/http/` |
 | Health check operativo en paralelo ($\le 2\text{ s}$; `dynamodb` crítico, `sns`, `sqs` y `availability` no críticos) y composición manual | `infrastructure/health/`, `infrastructure/config/ReservationsApplication.java` |
 
+## rides: ciclo de vida de viajes y tarificación preliminar (bloque A)
+
+`rides` (puerto local `8094`, contrato [`docs/contracts/openapi/rides.yaml`](../docs/contracts/openapi/rides.yaml), arquitectura [`docs/architecture/reservations-rides.md`](../docs/architecture/reservations-rides.md)) gestiona el ciclo de vida de los viajes (`ACTIVE → FINISHED`), garantiza un único viaje activo por usuario y por vehículo, vincula automáticamente reservas activas del propio usuario al iniciar sin `reservationId`, valida la zona de destino contra `zones`, calcula la duración con `Clock` y el coste preliminar con `RidePricingStrategy` (D6, `BIKE` `0.50 + 0.10/min`, `SCOOTER` `1.00 + 0.17/min`, minutos redondeados hacia arriba `ceil`, `BigDecimal` a 2 decimales `HALF_UP` en `EUR`), permite el cierre administrativo por `admin` y publica `RideStarted` y `RideFinished` en SNS mediante outbox transaccional. Sigue la estructura hexagonal de referencia ([ADR-008](../docs/adr/ADR-008-estructura-hexagonal-de-referencia.md)), verificada automáticamente por `ArchitectureBoundariesTest`.
+
+| Pieza | Dónde está |
+|---|---|
+| Agregado sellado `Ride` (`Active` \| `Finished`), estrategia `RidePricingStrategy` + `RidePricingRegistry` (OCP/D6) y value objects (`Money`, `DistanceKm`) | `architecture/model/ride/` |
+| Casos de uso `StartRideUseCase` (idempotencia previa sin llamadas externas, validación de reserva/hold y disponibilidad), `FinishRideUseCase` (dueño o `admin`), `GetRideUseCase` y `ListRidesUseCase` | `architecture/usecases/ride/` |
+| Tabla única `urbanmove-rides` (`RIDE#`, candados `VEHICLE#RIDE` y `USER#RIDE`, `IDEMPOTENCY#` TTL 24 h, `OUTBOX#`, índices `gsi1` para `STATUS#ACTIVE`/`OUTBOX` y `gsi2` por `USER#`) | `infrastructure/out/persistence/` |
+| Transacciones atómicas (`TX-START`, `TX-FINISH` con bloqueo optimista) y traducción de `CancellationReasons` con reintento ante `TransactionConflict` | `infrastructure/out/persistence/DynamoRideWriter.java` |
+| Clientes HTTP síncronos contra `reservations`, `availability` y `zones` (timeout 3 s, 3 intentos con *backoff* y *jitter* solo en transitorios, propagación de JWT y `X-Correlation-Id`) | `infrastructure/http/HttpDependencyClient.java`, `infrastructure/out/{reservations,availability,zones}/` |
+| Envelopes `RideStarted` y `RideFinished` y relé de outbox a SNS cada 5 s | `infrastructure/out/events/` (`EventEnvelopes`, `SnsOutboxPublisher`) |
+| API HTTP Javalin 7, validación acumulada RFC 7807, `TokenVerifier` y `RideResponse` (`ActiveRide` / `FinishedRide`) | `infrastructure/in/http/` |
+| Health check operativo en paralelo ($\le 2\text{ s}$; `dynamodb` crítico, `sns`, `reservations`, `availability` y `zones` no críticos) y composición manual | `infrastructure/health/`, `infrastructure/config/RidesApplication.java` |
+
 ## Arrancar en local
 
 Desde la raíz del repo:
@@ -154,6 +169,7 @@ curl localhost:8088/health      # history
 curl localhost:8091/health      # identity
 curl localhost:8092/health      # profiles
 curl localhost:8093/health      # reservations
+curl localhost:8094/health      # rides
 bash infra/local/smoke/user-flow.sh          # flujo de usuario de principio a fin
 bash infra/local/smoke/reservation-flow.sh   # flujo de reservas y expiración automática
 ```
