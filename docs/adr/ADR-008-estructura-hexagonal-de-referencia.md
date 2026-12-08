@@ -1,7 +1,7 @@
-# ADR-008 · Estructura hexagonal de referencia (`identity` y `profiles`)
+# ADR-008 · Estructura hexagonal de referencia (`identity`, `profiles`, `reservations` y `reservation-expiration`)
 
-- **Estado:** **propuesto**. Se aplica ya a `identity` y `profiles`. Las desviaciones de [`AGENTS.md`](../../AGENTS.md) y de [`convenciones.md`](../convenciones.md) son **conscientes** y se recogen en [Desviaciones](#desviaciones-respecto-a-agentsmd-y-convencionesmd). Hay un punto pendiente de confirmar con el profesor (D4).
-- **Ámbito:** `services/identity` y `services/profiles` (bloque A). Son el **ejemplo de referencia** hacia el que se refactorizará después el resto de servicios.
+- **Estado:** **propuesto**. Se aplica ya a `identity`, `profiles`, `reservations` y la Lambda `reservation-expiration`. Las desviaciones de [`AGENTS.md`](../../AGENTS.md) y de [`convenciones.md`](../convenciones.md) son **conscientes** y se recogen en [Desviaciones](#desviaciones-respecto-a-agentsmd-y-convencionesmd). Hay un punto pendiente de confirmar con el profesor (D4).
+- **Ámbito:** `services/identity`, `services/profiles`, `services/reservations` y `lambdas/reservation-expiration` (bloque A). Son el **ejemplo de referencia** hacia el que se refactorizará después el resto de servicios y Lambdas.
 - **Relacionados:** [`AGENTS.md`](../../AGENTS.md) §4 y §5.3, [`convenciones.md`](../convenciones.md) §1, §4 y §5, [ADR-003](ADR-003-pila-java-javalin.md) (sin framework de inyección) y [ADR-005](ADR-005-dynamodb-y-outbox.md) (bloqueo optimista).
 
 ## Contexto
@@ -46,7 +46,9 @@ Reglas de dependencia:
 3. `ports/in` no importa `ports/out` (los adaptadores de entrada no quedan acoplados a los tipos de salida).
 4. `usecases` depende de `model`, `ports/in` (los implementa) y `ports/out` (los usa).
 5. `infrastructure` puede depender de `architecture`. Nunca al revés.
-6. `infrastructure/in` no importa `infrastructure/out`, `infrastructure/health` ni `infrastructure/config`; `infrastructure/out` no importa `infrastructure/in`, `infrastructure/health` ni `infrastructure/config`; **ningún paquete fuera de `infrastructure/config` (incluidos los paquetes técnicos `aws/`, `logging/`, `security/`, `http/` y `health/`) importa `infrastructure/config`** (grafo estrictamente acíclico: solo `infrastructure/config` cablea todo). Las utilidades técnicas compartidas por `in`, `out` o `config` viven directamente bajo `infrastructure/<técnico>/` (fuera de `in/` y `out/`) para mantener tanto el aislamiento `in ↛ out` como el espejo 1-a-1 `ports/out ↔ infrastructure/out`. *Excepción explícita del patrón outbox ([ADR-005](ADR-005-dynamodb-y-outbox.md)):* el escritor transaccional (`out/persistence/DynamoUserWriter`) recibe `out/events/EventEnvelopes` por constructor para serializar el ítem `OUTBOX#` dentro de la misma `TransactWriteItems`, y el relé (`out/events/SnsOutboxPublisher`) usa las constantes de partición/claves de `out/persistence/IdentityTable` para consultar y borrar los ítems `OUTBOX#`; no sienta precedente para acoplar adaptadores de `out/` entre sí.
+6. `infrastructure/in` no importa `infrastructure/out`, `infrastructure/health` ni `infrastructure/config`; `infrastructure/out` no importa `infrastructure/in`, `infrastructure/health` ni `infrastructure/config`; **ningún paquete fuera de `infrastructure/config` (incluidos los paquetes técnicos `aws/`, `logging/`, `security/`, `http/` y `health/`) importa `infrastructure/config`** (grafo estrictamente acíclico: solo `infrastructure/config` cablea todo). Las utilidades técnicas compartidas por `in`, `out` o `config` viven directamente bajo `infrastructure/<técnico>/` (fuera de `in/` y `out/`) para mantener tanto el aislamiento `in ↛ out` como el espejo 1-a-1 `ports/out ↔ infrastructure/out`.
+   - *Excepción explícita del patrón outbox ([ADR-005](ADR-005-dynamodb-y-outbox.md)):* el escritor transaccional (`out/persistence/DynamoUserWriter` en `identity` y `out/persistence/DynamoReservationWriter` en `reservations`) recibe `out/events/EventEnvelopes` por constructor para serializar el ítem `OUTBOX#` dentro de la misma `TransactWriteItems`, y el relé (`out/events/SnsOutboxPublisher`) usa las constantes de partición/claves de `out/persistence/<Servicio>Table` (`IdentityTable`, `ReservationsTable`) para consultar y borrar los ítems `OUTBOX#`; no sienta precedente para acoplar adaptadores de `out/` entre sí.
+   - *Punto de entrada de AWS Lambda (`reservation-expiration`):* sin ninguna excepción a la regla 6. El punto de entrada mínimo (`ReservationExpirationHandler`, `RequestHandler<ScheduledEvent, Map<String, Object>>`) vive en `infrastructure/config/` —análogo a `<Servicio>Application`—, mantiene el *lazy singleton* `Shared.INSTANCE` (`AGENTS.md` §5.1) y delega inmediatamente en el adaptador primario puro `infrastructure/in/lambda/ExpirationEventAdapter`, que no importa `infrastructure/config/`.
 
 ### D2 · Subcarpetas por concepto, no por número de ficheros
 
@@ -102,6 +104,68 @@ architecture/
 │       ├── persistence/  ProfileReader, ProfileWriter, ProcessedEvents
 │       └── zones/        ZoneCatalog
 └── usecases/             profile/, events/
+```
+
+**`reservations`:**
+
+```text
+architecture/
+├── model/
+│   ├── reservation/      Reservation (Active | Cancelled | Expired | Converted, Action, Created, Transitioned),
+│   │                     ReservationId, UserId, ZoneId, RideId, CancellationReason,
+│   │                     DomainEvent (VehicleReserved | ReservationCancelled | ReservationExpired)
+│   ├── vehicle/          VehicleId, VehicleType, VehicleState, VehicleHold
+│   ├── access/           Role, RoleSet, Caller (Human | Service), ServiceId
+│   ├── ParseResult.java
+│   └── TransitionResult.java
+├── ports/
+│   ├── in/
+│   │   ├── reservation/  CreateReservation, GetReservation, ListReservations, CancelReservation, GetVehicleHold
+│   │   ├── expiration/   ExpireReservations
+│   │   └── events/       ApplyRideStarted, ApplyRideFinished
+│   └── out/
+│       ├── Lookup.java
+│       ├── persistence/  ReservationReader, ReservationWriter (incluye RideStartedPlan/RideStartedEffect),
+│       │                 IdempotencyStore, ProcessedEvents
+│       ├── availability/ AvailabilityCatalog
+│       └── events/       EventDispatcher
+└── usecases/             reservation/, expiration/, events/   # incluye RideStartedRule (Strategy/OCP) y sus reglas componibles
+
+infrastructure/
+├── in/                   http/, events/
+├── out/                  persistence/, availability/, events/  # espejo 1-a-1 de ports/out
+├── health/               HealthCheck, ProbeResult, HealthCheckHandler, DynamoDbHealthCheck (crítico),
+│                         SnsHealthCheck, SqsHealthCheck, AvailabilityHealthCheck
+├── aws/                  AwsClients, StartupWait
+├── logging/              JsonLogEncoder
+├── security/             JwtSecretPolicy
+├── http/                 RequestContext, RequestContextHolder
+└── config/               ServiceConfig, ReservationsApplication
+```
+
+**`reservation-expiration` (Lambda):**
+
+```text
+architecture/
+├── model/
+│   └── expiration/       ExpirationBatch, ExpirationRunSummary
+├── ports/
+│   ├── in/
+│   │   └── expiration/   RunExpirationSweep
+│   └── out/
+│       └── reservations/ ReservationsExpirationClient
+└── usecases/
+    └── expiration/       RunExpirationSweepUseCase
+
+infrastructure/
+├── in/
+│   └── lambda/           ExpirationEventAdapter                # adaptador primario puro (sin imports de config)
+├── out/
+│   └── reservations/     HttpReservationsExpirationClient
+├── http/                 RetryPolicy
+├── security/             JwtSecretPolicy, ServiceTokenIssuer
+├── logging/              JsonLogEncoder
+└── config/               LambdaConfig, LambdaComponents, ReservationExpirationHandler  # entrypoint AWS + Shared.INSTANCE
 ```
 
 Los nombres de carpeta son decisiones de diseño y se eligen con el mismo cuidado que los nombres de clase. Un cambio de estructura se refleja en este ADR.

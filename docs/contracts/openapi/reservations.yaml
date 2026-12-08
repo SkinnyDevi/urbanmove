@@ -29,13 +29,18 @@ info:
     `ReservationCancelled`, `ReservationExpired`.
 
     Eventos consumidos desde `reservations-queue` (consumidor idempotente por `eventId`):
-    - `RideStarted` (D4 y D5): evalúa reglas componibles (ADR-007 §3): registra el marcador
-      `VEHICLE#<vehicleId>#RIDE` (`attribute_not_exists(pk) OR startedAt < :startedAt` junto con
-      `ConditionCheck attribute_not_exists(RIDE_ENDED#<rideId>)`, reintentando sin marcador si ese
-      check falla); convierte a `CONVERTED` cualquier hold propio del usuario sobre ese vehículo;
-      compensa con `ReservationCancelled` (`reason` prefijado por `SYSTEM_COMPENSATION:` y
-      `correlationId` del `RideStarted`) si el vehículo tenía hold de otro usuario o si el usuario
-      tenía hold sobre otro vehículo distinto.
+    - `RideStarted` (D4 y D5): evalúa reglas componibles (ADR-007 §3) solo cuando el evento no es
+      obsoleto (comprueba solape temporal frente a `RIDE_ENDED#<rideId>`, marcadores más recientes,
+      horizonte de 7 días y cotas `reservedAt <= startedAt + 30 s` en R3a y `+ 5 s` en R4): registra el marcador
+      `VEHICLE#<vehicleId>#RIDE` (`attribute_not_exists(pk) OR startedAt < :startedAt`, TTL defensivo
+      `startedAt + 24 h`, junto con `ConditionCheck attribute_not_exists(RIDE_ENDED#<rideId>)`,
+      reintentando sin marcador si ese check falla); añade guarda `ConditionCheck attribute_not_exists`
+      sobre `VEHICLE#<vehicleId>#HOLD` cuando está ausente para serializar frente a `createReservation`
+      concurrente; convierte a `CONVERTED` cualquier hold propio del usuario sobre ese vehículo; ante
+      un hold de otro usuario o del mismo usuario en otro vehículo, compensa con `ReservationCancelled`
+      (`SYSTEM_COMPENSATION:` y `correlationId` del `RideStarted`) si `holdExpiresAt > startedAt`, o
+      expira con `ReservationExpired` (`expiredAt = holdExpiresAt`, `originCorrelationId`) si ya había
+      vencido antes del viaje.
     - `RideFinished`: escribe la lápida `RIDE_ENDED#<rideId>` (TTL 7 días, ≥ retención de
       `reservations-dlq`) e incluye siempre `Delete VEHICLE#<vehicleId>#RIDE` condicionado a
       `attribute_not_exists(pk) OR rideId = :rideId` (reintentando sin `Delete` solo si el marcador
@@ -228,8 +233,8 @@ paths:
       description: >
         Roles: user (solo si es el dueño, `sub == reservation.userId`; consultar la reserva de otro usuario
         devuelve 403), maintenance, admin. Lectura consistente (`consistentRead`). Si el registro aún
-        aparece como `ACTIVE` pero `expiresAt <= now`, se expira de forma perezosa y se devuelve con
-        `status: EXPIRED` para que `rides` nunca acepte una reserva caducada.
+        aparece como `ACTIVE` pero `expiresAt <= now`, se proyecta en lectura como `EXPIRED` (con
+        `expiredAt = expiresAt`, sin mutar DynamoDB) para que `rides` nunca acepte una reserva caducada.
       parameters:
         - $ref: './common.yaml#/components/parameters/CorrelationId'
         - $ref: '#/components/parameters/ReservationIdPath'
@@ -679,7 +684,9 @@ components:
           items: { $ref: '#/components/schemas/ReservationId' }
         hasMore:
           type: boolean
-          description: true si quedan más reservas vencidas pendientes por haberse alcanzado `maxBatchSize`.
+          description: >
+            true si quedan más reservas vencidas pendientes por haberse alcanzado `maxBatchSize`, el
+            tope de candidatos examinados o el presupuesto de tiempo del lote.
         processedAt:
           type: string
           format: date-time

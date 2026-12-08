@@ -123,6 +123,22 @@ Qué hace con cada mensaje:
 | Verificación JWT (`401`/`403` y distinción `Caller.Human` \| `Caller.Service`), validación estricta de `PATCH` y RFC 7807 | `infrastructure/in/http/` (`TokenVerifier`, `RequestParser`, `ProfilesHttpApi`) |
 | Health check operativo en paralelo ($\le 2\text{ s}$; `dynamodb` crítico, `sqs` y `zones` no críticos) | `infrastructure/health/` |
 
+## reservations: reservas de vehículos con anti-doble reserva y expiración (bloque A)
+
+`reservations` (puerto local `8093`, contrato [`docs/contracts/openapi/reservations.yaml`](../docs/contracts/openapi/reservations.yaml), arquitectura [`docs/architecture/reservations-rides.md`](../docs/architecture/reservations-rides.md), [ADR-007](../docs/adr/ADR-007-reservas-sin-doble-reserva.md)) gestiona el ciclo de vida de las reservas (`ACTIVE → CANCELLED | EXPIRED | CONVERTED`) con ventana de 15 minutos (`RESERVATION_TTL_MINUTES = 15`), expiración perezosa en lecturas y comandos, barrido periódico invocado por la Lambda `lambdas/reservation-expiration` (regla EventBridge `rate(1 minute)` → `POST /reservations/expirations` con token `svc-reservation-expiration` y DLQ `reservation-expiration-dlq`; detalle en [`docs/architecture/reservation-expiration.md`](../docs/architecture/reservation-expiration.md)), publicación por outbox en SNS (`VehicleReserved`, `ReservationCancelled`, `ReservationExpired`) y consumo idempotente de `RideStarted` y `RideFinished` desde `reservations-queue` (+ `reservations-dlq`). Sigue la estructura hexagonal de referencia ([ADR-008](../docs/adr/ADR-008-estructura-hexagonal-de-referencia.md)), verificada automáticamente por `ArchitectureBoundariesTest`.
+
+| Pieza | Dónde está |
+|---|---|
+| Agregado sellado `Reservation` (`Active` \| `Cancelled` \| `Expired` \| `Converted`), `VehicleHold` (`Active` \| `Empty`) y `CancellationReason` (bloqueo de `SYSTEM_COMPENSATION:` para usuarios) | `architecture/model/reservation/`, `architecture/model/vehicle/` |
+| Casos de uso (creación con pre-expiración en línea, cancelación, consultas, hold privado, barrido acotado a 2 s) y reglas componibles `RideStartedRule` (Strategy/OCP, R1–R5 + guarda A1) | `architecture/usecases/{reservation,expiration,events}/` |
+| Tabla única `urbanmove-reservations` (`RESERVATION#`, `VEHICLE#HOLD`, `USER#HOLD` sin TTL `expiresAt`, `VEHICLE#RIDE` TTL 24 h, `RIDE_ENDED#` TTL 7 d, `IDEMPOTENCY#` TTL 24 h, `OUTBOX#`, `PROCESSED#`, índices `gsi1` y `gsi2`) | `infrastructure/out/persistence/` |
+| Transacciones atómicas (`TX-CREATE`, `TX-CANCEL`, `TX-EXP`, `TX-RIDE-STARTED`, `TX-RIDE-FINISHED` con respaldo lápida) y reintento acotado ante `TransactionConflict` | `infrastructure/out/persistence/DynamoReservationWriter.java` |
+| Validación síncrona de disponibilidad contra `availability` (timeout 3 s, 3 intentos con *backoff* y *jitter*, propagación de JWT y `X-Correlation-Id`) | `infrastructure/out/availability/HttpAvailabilityCatalog.java` + `infrastructure/http/RequestContextHolder.java` |
+| Envelopes `VehicleReserved`, `ReservationCancelled`, `ReservationExpired` y relé de outbox a SNS cada 5 s | `infrastructure/out/events/` (`EventEnvelopes`, `SnsOutboxPublisher`) |
+| Consumidor idempotente de `RideStarted` y `RideFinished` desde `reservations-queue` (long polling, ACK selectivo y derivación a `reservations-dlq`) | `infrastructure/in/events/` (`EventTranslator`, `SqsEventConsumer`) |
+| API HTTP Javalin 7, validación acumulada RFC 7807, `TokenVerifier` (`POST /reservations/expirations` acepta rol `admin` incluido `svc-reservation-expiration`) | `infrastructure/in/http/` |
+| Health check operativo en paralelo ($\le 2\text{ s}$; `dynamodb` crítico, `sns`, `sqs` y `availability` no críticos) y composición manual | `infrastructure/health/`, `infrastructure/config/ReservationsApplication.java` |
+
 ## Arrancar en local
 
 Desde la raíz del repo:
@@ -137,7 +153,9 @@ curl localhost:8084/health      # maintenance
 curl localhost:8088/health      # history
 curl localhost:8091/health      # identity
 curl localhost:8092/health      # profiles
-bash infra/local/smoke/user-flow.sh   # flujo de usuario de principio a fin
+curl localhost:8093/health      # reservations
+bash infra/local/smoke/user-flow.sh          # flujo de usuario de principio a fin
+bash infra/local/smoke/reservation-flow.sh   # flujo de reservas y expiración automática
 ```
 
 LocalStack crea al arrancar el tópico `urbanmove-domain-events` y una cola por consumidor, con su DLQ y su filtro por `eventType` (`infra/local/localstack/init-aws.sh`). Para ver los mensajes que recibe una cola:

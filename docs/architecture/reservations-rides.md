@@ -25,8 +25,8 @@ Ambos agregados encapsulan sus invariantes y transiciones legales con el patrón
 * **Agregado `Reservation` (`reservations`):** `ACTIVE → CANCELLED | EXPIRED | CONVERTED`
   * `ACTIVE`: reserva vigente con ventana de 15 minutos (`expiresAt = reservedAt + 15 min`) y **expiración perezosa**: si `expiresAt <= now`, toda lectura consistente la trata como `EXPIRED` (`getVehicleHold` devuelve `held: false`) y cualquier comando (`createReservation`, `cancelReservation`) la expira en línea publicando `ReservationExpired`. Mantiene activos los candados `VEHICLE#<vehicleId>#HOLD` y `USER#<userId>#HOLD` y guarda el `originCorrelationId` de creación. Al crearse registra `VehicleReserved`.
   * `CANCELLED`: cancelada voluntariamente por el dueño (`POST /reservations/{reservationId}/cancel`) o automáticamente por compensación (D5, `reason` con prefijo `SYSTEM_COMPENSATION:`). Libera ambos candados y registra `ReservationCancelled`.
-  * `EXPIRED`: caducada por timeout cuando `expiresAt <= now` (por expiración perezosa o mediante el barrido `POST /reservations/expirations`, D3). Libera ambos candados y registra `ReservationExpired` con el `originCorrelationId` original de la reserva.
-  * `CONVERTED`: convertida en viaje al consumir `RideStarted` desde `reservations-queue` cuando `reservationId` coincide con la reserva activa del mismo usuario y vehículo (D4). Anota `convertedAt` y `rideId` y libera ambos candados. No emite evento adicional.
+  * `EXPIRED`: caducada por timeout cuando `expiresAt <= now` (por expiración perezosa en comandos, mediante el barrido `POST /reservations/expirations` o al detectar un hold ya vencido en R3b/R4 de `RideStarted`, D3). Conserva `expiredAt = holdExpiresAt` determinista, libera ambos candados y registra `ReservationExpired` con el `originCorrelationId` original de la reserva.
+  * `CONVERTED`: convertida en viaje al consumir `RideStarted` desde `reservations-queue` cuando existe un hold activo del propio usuario sobre el mismo vehículo y el evento no es obsoleto (D4). Anota `convertedAt` y `rideId` y libera ambos candados. No emite evento adicional.
 * **Agregado `Ride` (`rides`):** `ACTIVE → FINISHED`
   * `ACTIVE` (`ActiveRide` en `rides.yaml`): viaje en curso, sin `preliminaryCost`. Mantiene activos los candados `VEHICLE#<vehicleId>#RIDE` y `USER#<userId>#RIDE`. Al crearse registra `RideStarted` (`reservationId` informado o `null` si se inició sin reserva).
   * `FINISHED` (`FinishedRide` en `rides.yaml`): viaje finalizado (`POST /rides/{rideId}/finish`, por el dueño `user` o por `admin` ante viajes abandonados) en una zona permitida (`destinationZoneId`), con `finishedAt`, `durationSeconds`, `distanceKm` (opcional) y `preliminaryCost` obligatorios. Libera ambos candados y registra `RideFinished`.
@@ -44,7 +44,7 @@ Cada microservicio posee su propia tabla DynamoDB en modo bajo demanda (`PAY_PER
 | `RESERVATION#<reservationId>` | Agregado `Reservation` (`status`, `version`, `vehicleId`, `vehicleType`, `userId`, `zoneId`, `reservedAt`, **`holdExpiresAt`** en texto ISO-8601 `S` —serializado como `expiresAt` en JSON/eventos—, `originCorrelationId`, campos de cierre). | Lectura por id con `consistentRead(true)`. Bloqueo optimista sobre `version` y `status = ACTIVE`. **Sin atributo numérico `expiresAt` de TTL** (nunca se autoelimina). | `gsi1` (**solo mientras `status == ACTIVE`**): `gsi1pk = "ACTIVE_EXPIRATIONS"`, `gsi1sk = "<holdExpiresAt>#<reservationId>"` (al cerrar la reserva se eliminan `gsi1pk`/`gsi1sk`, evitando particiones infinitas). `gsi2` (todas las reservas): `gsi2pk = "USER#<userId>"`, `gsi2sk = "<reservedAt>#<reservationId>"`. |
 | `VEHICLE#<vehicleId>#HOLD` | Candado de unicidad: a lo sumo una reserva `ACTIVE` por vehículo (D2). Guarda `reservationId`, `userId` y **`holdExpiresAt`** (texto ISO-8601 `S`, **sin atributo numérico `expiresAt` de TTL**). | `attribute_not_exists(pk)` en creación; **todo `Delete` condicionado a `reservationId = :reservationId`** (evita borrar un hold nuevo por un barrido tardío). Lectura con `consistentRead(true)` en `getVehicleHold`. | No proyectado. |
 | `USER#<userId>#HOLD` | Candado de unicidad: a lo sumo una reserva `ACTIVE` por usuario. Guarda `reservationId`, `vehicleId` y **`holdExpiresAt`** (texto ISO-8601 `S`, **sin atributo numérico `expiresAt` de TTL**). | `attribute_not_exists(pk)` en creación; **todo `Delete` condicionado a `reservationId = :reservationId`**. | No proyectado. |
-| `VEHICLE#<vehicleId>#RIDE` | Marcador de viaje activo escrito al consumir `RideStarted` (A1 / ADR-007). Impide crear reservas mientras `availability` va retrasada. Guarda `rideId`, `userId` y `startedAt`. | `Put` condicionado a `attribute_not_exists(pk) OR startedAt < :startedAt` (+ `ConditionCheck` sin `RIDE_ENDED#<rideId>`); `ConditionCheck attribute_not_exists(pk)` en `createReservation`; `RideFinished` incluye siempre `Delete` condicionado a `attribute_not_exists(pk) OR rideId = :rideId` (reintentando sin `Delete` solo si es de otro viaje). | No proyectado. |
+| `VEHICLE#<vehicleId>#RIDE` | Marcador de viaje activo escrito al consumir `RideStarted` (A1 / ADR-007). Impide crear reservas mientras `availability` va retrasada. Guarda `rideId`, `userId`, `startedAt` y `expiresAt` (TTL defensivo `startedAt + 24 h`). | `Put` condicionado a `attribute_not_exists(pk) OR startedAt < :startedAt` (+ `ConditionCheck` sin `RIDE_ENDED#<rideId>`, omitido si `startedAt + 24 h <= now`); `ConditionCheck attribute_not_exists(pk) OR expiresAt < :nowEpoch` en `createReservation`; `RideFinished` incluye siempre `Delete` condicionado a `attribute_not_exists(pk) OR rideId = :rideId` (reintentando sin `Delete` solo si es de otro viaje). Atributo numérico `expiresAt` (`startedAt + 24 h`, red de seguridad frente a pérdida permanente de `RideFinished`). | No proyectado. |
 | `RIDE_ENDED#<rideId>` | Lápida de viaje ya finalizado (tolera que `RideFinished` llegue antes o en paralelo a `RideStarted` en SQS). | `ConditionCheck attribute_not_exists(pk)` en `RideStarted`. Atributo numérico `expiresAt` (TTL DynamoDB de **7 días**, ≥ retención de 4 días de `reservations-dlq`, en epoch seconds). | No proyectado. |
 | `IDEMPOTENCY#<key>` | Registro de `Idempotency-Key` (operación, huella de petición y `reservationId` resultante). | `attribute_not_exists(pk)` en la misma transacción. Atributo numérico `expiresAt` (TTL DynamoDB de 24 h, epoch seconds). | No proyectado. |
 | `OUTBOX#<eventId>` | Eventos pendientes (`VehicleReserved`, `ReservationCancelled`, `ReservationExpired`) en su envelope JSON cerrado. | Escrito en la misma transacción que el cambio; borrado tras publicar en SNS. | `gsi1pk = "OUTBOX"`, `gsi1sk = "<createdAt>#<eventId>"` (consumido por el relé cada 5 s). |
@@ -88,9 +88,203 @@ Todos los eventos usan el envelope cerrado de [`asyncapi.yaml`](../contracts/asy
 |---|---|---|---|---|
 | `VehicleReserved` | `urbanmove.reservations` | `POST /reservations` (`createReservation`) | De la petición `createReservation` (se guarda como `originCorrelationId`) | `availability`, `history`, `notifications`, `analytics-ingestion` |
 | `ReservationCancelled` | `urbanmove.reservations` | `POST /reservations/{reservationId}/cancel` (`cancelReservation`) o compensación D5 (`reason` con prefijo `SYSTEM_COMPENSATION:`) | De `cancelReservation`, o del `RideStarted` causante en compensación (registrando `originCorrelationId` en logs) | `availability`, `history`, `notifications`, `analytics-ingestion` |
-| `ReservationExpired` | `urbanmove.reservations` | `POST /reservations/expirations` (`expireReservations`) o expiración perezosa | `originCorrelationId` de la reserva original | `availability`, `history`, `notifications`, `analytics-ingestion` |
+| `ReservationExpired` | `urbanmove.reservations` | `POST /reservations/expirations` (`expireReservations`), expiración perezosa en comandos o expiración de hold vencido en R3b/R4 (`RideStarted`) | `originCorrelationId` de la reserva original | `availability`, `history`, `notifications`, `analytics-ingestion` |
 | `RideStarted` | `urbanmove.rides` | `POST /rides` (`startRide`) | De la petición `startRide` | `availability`, `reservations`, `history`, `analytics-ingestion` |
 | `RideFinished` | `urbanmove.rides` | `POST /rides/{rideId}/finish` (`finishRide`) | De la petición `finishRide` | `availability`, `reservations`, `telemetry`, `history`, `notifications`, `analytics-ingestion` |
+
+### 1.5. Transacciones de `reservations`
+
+Esta sección especifica con precisión a nivel de ítem DynamoDB todas las transacciones de escritura de `services/reservations` sobre la tabla `urbanmove-reservations`, el orden exacto de traducción de `TransactionCanceledException.cancellationReasons()` dentro del adaptador de persistencia (`DynamoReservationWriter`), los pasos ejecutados en transacciones separadas y la demostración de idempotencia y unicidad de claves por transacción.
+
+#### Invariantes transversales de DynamoDB en `urbanmove-reservations`
+
+1. **Restricción de un solo ítem por `TransactWriteItems`:** DynamoDB rechaza con `ValidationException` cualquier transacción que incluya dos operaciones (`Put`, `Update`, `Delete` o `ConditionCheck`) sobre la misma clave primaria `pk`. Por ello, toda expiración en línea previa a un comando (`createReservation`, `cancelReservation`) se ejecuta **siempre en una transacción `TX-EXP` separada** antes de `TX-CREATE` o del `409` de `cancelReservation`, y nunca se mezcla con otra operación sobre el mismo `VEHICLE#<id>#HOLD` o `USER#<id>#HOLD`. (En `TX-RIDE-STARTED`, la rama expirada de R3b/R4 opera sobre ítems completamente disjuntos de `PROCESSED#` y `VEHICLE#RIDE`, por lo que sí puede ejecutarse dentro de la misma `TransactWriteItems` sin repetir ninguna clave.)
+2. **Separación estricta entre `holdExpiresAt` (negocio) y `expiresAt` (TTL de DynamoDB):**
+   * `holdExpiresAt` es un atributo de tipo texto (`S`) en formato ISO-8601 UTC fijo de 3 milisegundos (`yyyy-MM-dd'T'HH:mm:ss.SSS'Z'`, **nunca** `Instant.toString()`) presente en `RESERVATION#`, `VEHICLE#<id>#HOLD` y `USER#<id>#HOLD`. Estos ítems **nunca** llevan el atributo numérico `expiresAt` (nunca se autoeliminan por TTL; verificado por test de integración).
+   * `expiresAt` (tipo numérico `N`, *epoch seconds*) es el atributo TTL de DynamoDB y se escribe **exclusivamente** en `IDEMPOTENCY#<key>` (`now + 24 h`), `RIDE_ENDED#<rideId>` (`now + 7 días`, ≥ retención de 4 días de `reservations-dlq`) y `VEHICLE#<vehicleId>#RIDE` (`startedAt + 24 h` como red de seguridad defensiva frente a la pérdida permanente de `RideFinished`).
+3. **Formateo fijo `.SSS` y escritura con `Put` (retirada de `gsi1` al cerrar):** Todos los instantes persistidos en atributos texto (`reservedAt`, `holdExpiresAt`, `startedAt`, `gsi1sk`, `gsi2sk`) y la cota superior del barrido `"<nowIso>#~"` usan el mismo formateador UTC fijo `yyyy-MM-dd'T'HH:mm:ss.SSS'Z'` para garantizar el orden lexicográfico exacto (incluyendo segundos exactos `.000Z`). `RESERVATION#` se escribe mediante `Put` del ítem completo (sustituyendo el `Update` conceptual de ADR-007 y la Secuencia 5 para eliminar atómicamente `gsi1pk`/`gsi1sk` al salir de `ACTIVE` conservando `gsi2pk`/`gsi2sk` y `originCorrelationId`). En todas las expresiones de condición se usa `#status` (nunca `status` sin alias, al ser palabra reservada de DynamoDB).
+4. **Reintento acotado ante `TransactionConflict` y respuesta al agotarse:** Si `TransactionCanceledException` contiene algún motivo `TransactionConflict`, `DynamoReservationWriter` reintenta la transacción completa hasta **3 veces** con espera aleatoria (*jitter*) de `20–100 ms`. Si los 3 reintentos se agotan:
+   * en `TX-CREATE` y `TX-CANCEL` devuelve `ConcurrentConflict` → HTTP **`409 /problems/concurrent-update`**;
+   * en `TX-EXP` devuelve `ConcurrentConflict` (omitido con `WARN` en el barrido; en comandos en línea se relee o devuelve `409 /problems/concurrent-update`);
+   * en `TX-RIDE-STARTED` y `TX-RIDE-FINISHED` propaga `SdkException` → el consumidor SQS **no hace ACK** para que SQS reintente.
+5. **Proyección perezosa sin escritura y `expiredAt` determinista:** `getReservation`, `getVehicleHold` y `listReservations` usan el `Clock` inyectado y consideran vencida toda reserva `ACTIVE` con `holdExpiresAt <= now` (`!now.isBefore(expiresAt)`). Estas lecturas proyectan `EXPIRED` en memoria **sin mutar DynamoDB**. Para que `expiredAt` sea **100 % determinista** entre la proyección previa y el estado persistido (así como en `ReservationExpired.expiredAt`), toda transición a `EXPIRED` (`TX-EXP`, proyección perezosa y rama expirada de R3b/R4) fija **`expiredAt = holdExpiresAt`** (el instante real de vencimiento, no la hora del barrido). En `ExpirationBatchResult`, `processedAt` sí refleja `clock.instant()`.
+6. **Huella de `Idempotency-Key` vinculada al usuario:**
+   * `CREATE_RESERVATION`: `fingerprint = "<userId>:<vehicleId>"` (un usuario distinto que envíe la misma clave UUID recibe `409 /problems/idempotency-key-reused`).
+   * `CANCEL_RESERVATION`: `fingerprint = "<userId>:<reservationId>:<reason-o-vacio>"`.
+7. **Separación de capas (ADR-008):** `RideStartedPlan` y `RideStartedEffect` viven en `architecture/ports/out/persistence/` (anidados en `ReservationWriter`); `RideStartedRule` y sus reglas viven en `architecture/usecases/events/`; la construcción de `TransactWriteItems` y la traducción de los índices de `CancellationReasons` a resultados tipados viven exclusivamente en `infrastructure/out/persistence/DynamoReservationWriter`.
+8. **Notas de implementación:** los ítems `RESERVATION#<id>` incluyen el atributo discriminador `entityType = "RESERVATION"` para filtrar el `Scan` administrativo global en `listReservations`; además, al calcular `convertedAt` o `cancelledAt` en R3a/R3b/R4 se aplica `max(clock.instant(), active.reservedAt())` para preservar las invariantes de dominio ante ligeras derivas de reloj entre réplicas.
+
+---
+
+#### TX-EXP · Expiración atómica de una reserva `ACTIVE` vencida
+
+Usada en: (a) cada elemento del barrido `POST /reservations/expirations`, (b) expiración en línea en `createReservation` y (c) expiración en línea en `cancelReservation`.
+
+| Índice | Ítem (`pk`) | Operación | Condición (`ConditionExpression`) | Notas |
+|---:|---|---|---|---|
+| **0** | `RESERVATION#<resId>` | `Put` (`status = EXPIRED`, `version = V + 1`, **`expiredAt = holdExpiresAt`**, sin `gsi1`) | `attribute_exists(pk) AND #status = :active AND version = :expected` | Bloqueo optimista; retira la reserva de `gsi1` (`ACTIVE_EXPIRATIONS`). |
+| **1** | `VEHICLE#<vehId>#HOLD` | `Delete` | `attribute_not_exists(pk) OR reservationId = :resId` | Nunca borra un candado de una reserva posterior; si faltaba el `HOLD` por corrupción previa, autorrepara cerrando la reserva en `gsi1`. |
+| **2** | `USER#<usrId>#HOLD` | `Delete` | `attribute_not_exists(pk) OR reservationId = :resId` | Nunca borra un candado de una reserva posterior; si faltaba el `HOLD` por corrupción previa, autorrepara cerrando la reserva en `gsi1`. |
+| **3** | `OUTBOX#<eventId>` | `Put` (`ReservationExpired` con `expiredAt = holdExpiresAt`, `correlationId = originCorrelationId`) | `attribute_not_exists(pk)` | `gsi1pk = "OUTBOX"`, `gsi1sk = "<occurredAt>#<eventId>"`. |
+
+* **Unicidad de claves:** los 4 prefijos (`RESERVATION#`, `VEHICLE#...#HOLD`, `USER#...#HOLD`, `OUTBOX#`) son siempre disjuntos.
+* **Traducción de `CancellationReasons`:**
+  * Índice `0` con `ConditionalCheckFailed` → **`AlreadyClosedOrModified`** (la reserva ya fue expirada, cancelada o convertida concurrentemente; log `INFO`).
+  * Índice `0` en `None` y fallo en índice `1` o `2` (`ConditionalCheckFailed`) → **`BrokenHoldInvariant`** (la reserva sigue `ACTIVE` pero el `HOLD` apunta a otra reserva distinta; log **`ERROR`** con `reservationId`, `vehicleId`, `userId`, nunca silenciado como `INFO`). *(Si el `HOLD` simplemente faltaba, la condición `attribute_not_exists(pk) OR reservationId = :resId` permite cerrar la reserva en `gsi1` sin atascarla.)*
+  * `TransactionConflict` tras agotar 3 reintentos → **`ConcurrentConflict`** (log `WARN`).
+  * Índice `3` con `ConditionalCheckFailed` → error inesperado, se relanza.
+* **Idempotencia:** la guarda `#status = :active AND version = :expected` garantiza que `TX-EXP` confirma **como máximo una vez** por reserva, encolando como máximo un `OUTBOX#ReservationExpired`.
+
+---
+
+#### TX-CREATE · Creación de reserva (`POST /reservations` · `createReservation`)
+
+**Secuencia exacta de pasos (unificada con ADR-007 y plan D2):**
+
+1. **Lectura consistente de `IDEMPOTENCY#<key>` (siempre primero, antes de cualquier lectura externa):**
+   * Si existe y coinciden `operation = "CREATE_RESERVATION"` y `fingerprint = "<userId>:<vehicleId>"` → lee `RESERVATION#<resourceId>` (`consistentRead(true)`), proyecta perezosamente si corresponde y devuelve **`200 OK`** (incluso si la reserva ya es `CONVERTED`, `CANCELLED` o `EXPIRED`, o el vehículo está `IN_USE`).
+   * Si existe y difiere `operation` o `fingerprint` → devuelve **`409 /problems/idempotency-key-reused`**.
+2. **Pre-expiración en línea de candados vencidos (transacciones `TX-EXP` separadas):**
+   * Lee consistentemente `VEHICLE#<vehicleId>#HOLD` y `USER#<userId>#HOLD`.
+   * Si `VEHICLE#<vehicleId>#HOLD` tiene `holdExpiresAt <= now`: lee `RESERVATION#<vehHoldResId>` (`consistentRead(true)`); si sigue `ACTIVE` y vencida, ejecuta **`TX-EXP`** y despacha `ReservationExpired`.
+   * Si `USER#<userId>#HOLD` existe, apunta a una reserva distinta (`usrHoldResId != vehHoldResId`) y tiene `holdExpiresAt <= now`: lee `RESERVATION#<usrHoldResId>` (`consistentRead(true)`); si sigue `ACTIVE` y vencida, ejecuta **`TX-EXP`** y despacha `ReservationExpired`.
+   * *Por qué en transacciones separadas y alcance real de la ventana:* separar `TX-EXP` evita dos operaciones sobre el mismo `HOLD` en una sola `TransactWriteItems` y despacha `ReservationExpired` antes de consultar `availability`, reduciendo la ventana de espera de hasta 60 s (próximo barrido) a los milisegundos de propagación SNS→SQS hacia `availability`. Si el proceso cae entre `TX-EXP` y `TX-CREATE`, la reserva vencida queda limpiamente `EXPIRED` con su outbox persistido y `IDEMPOTENCY#<key>` intacto para que el cliente reintente.
+3. **Consulta síncrona a `availability` (`GET /availability/vehicles/{vehicleId}`):**
+   * Reenvía `Authorization` y `X-Correlation-Id` vía `RequestContextHolder`, con timeout de `3 s` y hasta `3` intentos con *backoff* exponencial y *jitter* solo ante fallos transitorios (`IOException`, `429`, `5xx`).
+   * Exige estrictamente `status == AVAILABLE` (nunca acepta `RESERVED` porque `availability` es dueño de `batteryLow` y el orden estándar de SQS podría entregar `VehicleReserved` antes que `ReservationExpired`): `404` → `404 /problems/not-found`; reintentos agotados o `4xx` inesperado → `503 /problems/dependency-unavailable`; `status != AVAILABLE` (incluido `RESERVED` durante los milisegundos de propagación tras `TX-EXP`) → `409 /problems/vehicle-not-available` (`vehicleId`, `currentState`).
+4. **Transacción atómica `TX-CREATE` (6 ítems, todos de clave primaria disjunta):**
+
+| Índice | Ítem (`pk`) | Operación | Condición (`ConditionExpression`) | Notas |
+|---:|---|---|---|---|
+| **0** | `RESERVATION#<resId>` | `Put` (`ACTIVE`, `version = 1`, `holdExpiresAt = now + ttl`, `gsi1`, `gsi2`, `originCorrelationId`) | `attribute_not_exists(pk)` | Sin atributo numérico `expiresAt` de TTL. |
+| **1** | `VEHICLE#<vehId>#HOLD` | `Put` (`reservationId`, `userId`, `holdExpiresAt`) | `attribute_not_exists(pk)` | Candado de vehículo (sin TTL). |
+| **2** | `USER#<usrId>#HOLD` | `Put` (`reservationId`, `vehicleId`, `holdExpiresAt`) | `attribute_not_exists(pk)` | Candado de usuario (sin TTL). |
+| **3** | `VEHICLE#<vehId>#RIDE` | `ConditionCheck` | `attribute_not_exists(pk) OR expiresAt < :nowEpoch` | Guarda síncrona contra carrera 5B (viaje activo conocido por `RideStarted`; ignora marcadores cuyo TTL `startedAt + 24 h` ya venció aunque DynamoDB tarde hasta 48 h en purgarlos). |
+| **4** | `IDEMPOTENCY#<key>` | `Put` (`operation`, `fingerprint`, `resourceId`, `expiresAt = now + 24h`) | `attribute_not_exists(pk)` | TTL numérico de 24 h. |
+| **5** | `OUTBOX#<eventId>` | `Put` (`VehicleReserved`, `correlationId = requestCorrelationId`) | `attribute_not_exists(pk)` | `gsi1pk = "OUTBOX"`. |
+
+* **Traducción de `CancellationReasons` (en este orden estricto de prioridad):**
+  1. **Índice `4` (`IDEMPOTENCY#`)** → `IdempotencyKeyConflict` *(antes que los candados para que dos peticiones idénticas simultáneas resuelvan a `200 OK`)*. Relee `IDEMPOTENCY#<key>` consistentemente y devuelve `200 OK` o `409 /problems/idempotency-key-reused`.
+  2. **Índice `3` (`VEHICLE#<vehId>#RIDE`)** → `VehicleInUseConflict` → `409 /problems/vehicle-not-available` (`currentState = IN_USE`, carrera 5B).
+  3. **Índice `1` (`VEHICLE#<vehId>#HOLD`)** → `VehicleHoldConflict`. Relee consistentemente `VEHICLE#<vehId>#HOLD`:
+     * si **no existe** (desapareció entre el fallo y la lectura) y queda presupuesto de reintento (máx. 1 reintento acotado) → reintenta `TX-CREATE` una vez;
+     * si existe y **ya venció** (`holdExpiresAt <= now`) y queda presupuesto → ejecuta `TX-EXP` + dispatch y reintenta `TX-CREATE` una vez;
+     * en caso contrario (vigente o presupuesto agotado) → devuelve `409 /problems/vehicle-not-available` (`currentState = RESERVED`).
+  4. **Índice `2` (`USER#<usrId>#HOLD`)** → `UserHoldConflict`. Relee consistentemente `USER#<usrId>#HOLD`:
+     * si **no existe** y queda presupuesto (máx. 1 reintento acotado) → reintenta `TX-CREATE` una vez;
+     * si existe y **ya venció** (`holdExpiresAt <= now`) y queda presupuesto → ejecuta `TX-EXP` + dispatch y reintenta `TX-CREATE` una vez;
+     * si sigue vigente → `409 /problems/active-reservation-exists` con `existingReservationId = hold.reservationId`; si desapareció tras agotar el reintento → `409 /problems/active-reservation-exists` sin `existingReservationId`.
+  5. **`TransactionConflict` tras 3 reintentos** → `ConcurrentConflict` → `409 /problems/concurrent-update`.
+  6. **Índices `0` o `5`** → fallo inesperado, se relanza.
+
+---
+
+#### TX-CANCEL · Cancelación voluntaria (`POST /reservations/{reservationId}/cancel` · `cancelReservation`)
+
+1. **Lectura consistente de `IDEMPOTENCY#<key>` (siempre primero):**
+   * Coincide `operation = "CANCEL_RESERVATION"` y `fingerprint = "<userId>:<resId>:<reason>"` → lee `RESERVATION#<resId>` (`consistentRead(true)`) y devuelve **`200 OK`**.
+   * Difiere → **`409 /problems/idempotency-key-reused`**.
+2. **Validación de pertenencia y estado:**
+   * Lee `RESERVATION#<resId>` (`consistentRead(true)`): `404` si no existe; `403` si `sub != reservation.userId` (comprobado antes del estado).
+   * Si no está `ACTIVE` → `409 /problems/invalid-state-transition` (`currentState`, `action = "CANCEL"`).
+   * **Si está `ACTIVE` pero `holdExpiresAt <= now`:** ejecuta **`TX-EXP`** (transacción separada, `expiredAt = holdExpiresAt`) y despacha `ReservationExpired` con `originCorrelationId`. Si `TX-EXP` confirma → `409 /problems/invalid-state-transition` (`currentState = "EXPIRED"`, `action = "CANCEL"`). Si `TX-EXP` no confirma (`AlreadyClosedOrModified` o `ConcurrentConflict`), relee la reserva consistentemente y devuelve `409 /problems/invalid-state-transition` con el estado terminal observado (`EXPIRED`, `CANCELLED` o `CONVERTED`), o `409 /problems/concurrent-update` si siguió `ACTIVE`. No se escribe `IDEMPOTENCY#<key>` en respuestas `409`.
+3. **Transacción atómica `TX-CANCEL` (5 ítems, todos de clave primaria disjunta):**
+
+| Índice | Ítem (`pk`) | Operación | Condición (`ConditionExpression`) | Notas |
+|---:|---|---|---|---|
+| **0** | `RESERVATION#<resId>` | `Put` (`CANCELLED`, `version = V + 1`, `cancelledAt = now`, `cancellationReason?`, sin `gsi1`) | `attribute_exists(pk) AND #status = :active AND version = :expected AND holdExpiresAt > :now` | Bloqueo optimista + guarda temporal exacta (formato `.SSS`): impide cancelar ni 1 ms tras el vencimiento. |
+| **1** | `VEHICLE#<vehId>#HOLD` | `Delete` | `attribute_not_exists(pk) OR reservationId = :resId` | Liberación condicional segura; nunca borra un candado posterior y evita atascos si faltaba el `HOLD`. |
+| **2** | `USER#<usrId>#HOLD` | `Delete` | `attribute_not_exists(pk) OR reservationId = :resId` | Liberación condicional segura; nunca borra un candado posterior y evita atascos si faltaba el `HOLD`. |
+| **3** | `IDEMPOTENCY#<key>` | `Put` (`operation`, `fingerprint`, `resourceId`, `expiresAt = now + 24h`) | `attribute_not_exists(pk)` | TTL numérico de 24 h. |
+| **4** | `OUTBOX#<eventId>` | `Put` (`ReservationCancelled`, `correlationId = requestCorrelationId`) | `attribute_not_exists(pk)` | `reason` validado sin prefijo `SYSTEM_COMPENSATION:`. |
+
+* **Traducción de `CancellationReasons` (en este orden de prioridad):**
+  1. **Índice `3` (`IDEMPOTENCY#`)** → `IdempotencyKeyConflict` → relectura consistente de `IDEMPOTENCY#<key>`: `200 OK` si coincide la huella o `409 /problems/idempotency-key-reused`.
+  2. **Índice `0`, `1` o `2`** → `StateOrVersionConflict`. El caso de uso relee consistentemente `RESERVATION#<resId>`:
+     * si ahora es `EXPIRED`, `CANCELLED` o `CONVERTED` → devuelve **`409 /problems/invalid-state-transition`** con el estado real observado y `action = "CANCEL"`;
+     * si sigue `ACTIVE` pero ya alcanzó `holdExpiresAt <= now` (falló `holdExpiresAt > :now`) → ejecuta `TX-EXP` en línea + dispatch y devuelve `409 /problems/invalid-state-transition` (`currentState = "EXPIRED"`, `action = "CANCEL"`);
+     * en otro caso (o `TransactionConflict` agotado) → devuelve `409 /problems/concurrent-update`.
+  3. **Índice `4`** → fallo inesperado, se relanza.
+
+---
+
+#### Barrido periódico (`POST /reservations/expirations` · `expireReservations`)
+
+1. Recorre `gsi1` con `gsi1pk = "ACTIVE_EXPIRATIONS"` y `gsi1sk <= "<nowIso>#~"` (cota inclusiva con formateador fijo `.SSS`: `holdExpiresAt == now` queda incluido), avanzando con `ExclusiveStartKey` si algunos candidatos se omiten, con **tres cotas de parada** para mantenerse siempre por debajo del timeout de `3 s` de la Lambda:
+   * haber expirado `maxBatchSize` reservas;
+   * haber examinado `maxBatchSize * 3` candidatos;
+   * haber consumido el **presupuesto de tiempo del servidor (`2 s`)** antes de iniciar el siguiente candidato (dejando ~1 s de margen bajo el timeout de `3 s` de la Lambda para evitar solapamientos con `RetryPolicy`; además, los clientes de DynamoDB y SNS en `AwsClients` imponen `apiCallAttemptTimeout = 2 s` y `apiCallTimeout = 3 s` conforme a `AGENTS.md` §6.4).
+   * `hasMore = true` si quedaron páginas o candidatos pendientes en `gsi1` al alcanzar cualquiera de las tres cotas.
+2. Para cada reserva candidata `Active` con `!now.isBefore(active.expiresAt())`, ejecuta una **`TX-EXP`** independiente (`expiredAt = holdExpiresAt`):
+   * `Expired` → despacha `OUTBOX#ReservationExpired` (con `originCorrelationId`) y añade `reservationId` a `reservationIds`.
+   * `AlreadyClosedOrModified` → log `INFO`, se omite y continúa.
+   * `ConcurrentConflict` → log `WARN`, se omite y continúa.
+   * `BrokenHoldInvariant` (índice 0 en `None` y fallo en 1 o 2 porque el `HOLD` apunta a otra reserva) → log **`ERROR`** con `reservationId`, `vehicleId`, `userId`, se omite y continúa (si el `HOLD` simplemente faltaba, `attribute_not_exists(pk) OR reservationId = :resId` cierra la reserva y desatasca `gsi1`).
+3. Además, en la Lambda `reservation-expiration`, si una respuesta devuelve `expiredCount == 0` con `hasMore == true`, la Lambda registra `WARN` y detiene el bucle en lugar de girar hasta agotar `safetyMargin`.
+4. **Cota exacta y residuo documentado frente a `RideStarted` tardío (A2 / N4):** El barrido aplica estrictamente `holdExpiresAt <= now` según `reservations.yaml` (`gsi1sk <= "<now>#~"`) sin introducir ningún margen de gracia ni ventana muerta no contemplada en los contratos. Si `startRide` valida justo antes de `holdExpiresAt` y `RideStarted` llega tras el barrido, la reserva pasa a `EXPIRED`, `availability` mantiene `IN_USE` (`IN_USE → releaseReservation` es ilegal: el viaje físico nunca se interrumpe) y R5 registra `WARN` (Carrera 6 en §4).
+
+---
+
+#### TX-RIDE-STARTED · Consumo de `RideStarted` (reglas componibles R1–R5 + guardas de serialización)
+
+Al recibir `RideStarted(eventId, rideId, vehicleId, vehicleType, userId, reservationId?, originZoneId, startedAt, correlationId)` desde `reservations-queue`:
+
+1. **Comprobación rápida de idempotencia:** lectura consistente `PROCESSED#<eventId>`. Si existe → `Duplicate` (log `INFO "Duplicate event ignored"` + ACK).
+2. **Guarda de horizonte temporal (redrives antiguos > 7 días, C1):** si `now.minus(Duration.ofDays(7)).isAfter(event.startedAt())` (el evento superó el TTL de 7 días de las lápidas `RIDE_ENDED#`), se trata únicamente como auditoría: registra `WARN` (`"Stale RideStarted older than 7d horizon ignored"`) y escribe solo `PROCESSED#<eventId>` (sin tocar `VEHICLE#RIDE` ni ningún `HOLD`).
+3. **Lecturas consistentes del contexto (`consistentRead(true)`):**
+   * `RIDE_ENDED#<rideId>` (si existe, aporta `finishedAt`);
+   * `VEHICLE#<vehicleId>#RIDE` (si existe un viaje distinto con `startedAt >= event.startedAt`, el evento queda marcado como obsoleto respecto a reservas posteriores);
+   * `VEHICLE#<vehicleId>#HOLD` y, si existe, `RESERVATION#<vehHold.reservationId>`;
+   * `USER#<userId>#HOLD` y, si existe con `reservationId` distinto al anterior, `RESERVATION#<usrHold.reservationId>`;
+   * si `event.reservationId != null` y no coincide con ninguna reserva ya cargada, `RESERVATION#<event.reservationId>` (para auditoría R5).
+4. **Criterio de solape temporal contra eventos tardíos / redrive de DLQ (C1, N1, N2 y M1):**
+   Una reserva `R` solo se considera afectada por este `RideStarted` si el evento **no** es obsoleto respecto a `R`:
+   * Si existe `RIDE_ENDED#<rideId>` con `finishedAt <= R.reservedAt` → `R` se creó **después** de terminar este viaje: **se omite** R3a/R3b/R4 para `R` con log `WARN` (`"Stale RideStarted ignored for reservation created after ride finished"`).
+   * Si existe un marcador `VEHICLE#<vehicleId>#RIDE` de otro viaje más reciente (`existing.rideId != rideId && !existing.startedAt.isBefore(event.startedAt)`) → el evento pertenece a un viaje ya superado: **se omiten** R2, R3a, R3b y R4 con log `WARN`.
+   * **Cotas temporales en R3a (`reservedAt <= startedAt + 30 s`, N1) y R4 (`reservedAt <= startedAt + 5 s`, N2/P3):** una reserva propia sobre `vehicleId` (R3a) solo corresponde a este viaje si existía al arrancar (`Δ_R3a = 30 s` para cubrir latencia máxima de `startRide` + desfase de relojes); una reserva propia sobre otro vehículo `V1` (R4) ya existía antes de `startRide`, por lo que basta la tolerancia al desfase de relojes (`Δ_R4 = 5 s`). Si se supera la cota, la regla se omite con log `WARN`: así (a) un redrive desordenado de DLQ en el que `RideStarted` se procese antes que `RideFinished` no convierte una reserva posterior del mismo usuario dejando `availability` en `RESERVED` para siempre (N1), y (b) una reserva nueva que el usuario haga en `V1` mientras ya circula en `V2` no se cancela según el orden de llegada (N2/P3). *(En R3b no se aplica esa cota porque en la carrera 5B otro usuario A puede reservar en cualquier instante durante un retraso de cola; un redrive desordenado con ambos eventos en DLQ queda como residuo acotado y documentado en §5.2.)*
+   * *Nota sobre desfase de relojes (M1d):* `holdExpiresAt` proviene del reloj de `reservations` y `startedAt` del reloj de `rides`; un pequeño desfase entre contenedores solo puede desplazar la clasificación en el límite (`EXPIRED` vs `SYSTEM_COMPENSATION`) pero nunca rompe la unicidad de candados ni la convergencia de `availability`.
+   * *Asimetría deliberada en R3a (M1c):* cuando `R` es del propio usuario sobre `vehicleId` y cumple C1/N1 (`reservedAt <= startedAt + 30 s`), R3a la convierte a `CONVERTED` aunque `holdExpiresAt <= now` por retraso de entrega en SQS, porque `rides` ya la validó antes de iniciar el viaje.
+5. **Evaluación componible de reglas (`List<RideStartedRule>`, Strategy / OCP, sin `if/else` excluyente sobre `reservationId`):** todas las reglas evalúan el contexto y producen efectos tipados (`ReservationWriter.RideStartedEffect`) que `DynamoReservationWriter` ensambla en una única `TX-RIDE-STARTED`:
+
+| Regla / Guarda | Condición de activación | Ítems añadidos por `DynamoReservationWriter` a `TX-RIDE-STARTED` |
+|---|---|---|
+| **R1 · Idempotencia** | Siempre (índice **0** fijo) | `Put PROCESSED#<eventId>` (`attribute_not_exists(pk)`). Sin TTL. |
+| **R2 · Marcador de viaje activo (5B)** | `includeActiveRideMarker == true`, `startedAt + 24 h > now` (N5), no existe `RIDE_ENDED#<rideId>` y no hay marcador más reciente | `Put VEHICLE#<vehicleId>#RIDE` (`rideId`, `userId`, `startedAt`, `expiresAt = startedAt + 24 h`, cond `attribute_not_exists(pk) OR startedAt < :startedAt`) + `ConditionCheck RIDE_ENDED#<rideId>` (`attribute_not_exists(pk)`). |
+| **R3a · Conversión de hold propio en `vehicleId`** | `VEHICLE#<vehicleId>#HOLD` pertenece a `userId`, `RESERVATION#<R_v>` está `ACTIVE`, supera el filtro C1 y `R_v.reservedAt <= startedAt + 30 s` (N1) | `Put RESERVATION#<R_v>` (`CONVERTED`, `version = V + 1`, `convertedAt = now`, `rideId`, sin `gsi1`, cond `attribute_exists(pk) AND #status = :active AND version = :expected`), `Delete VEHICLE#<vehicleId>#HOLD` (`attribute_not_exists(pk) OR reservationId = :Rv`), `Delete USER#<userId>#HOLD` (`attribute_not_exists(pk) OR reservationId = :Rv`). Sin evento adicional. |
+| **R3b · Hold ajeno en `vehicleId` (5A)** | `VEHICLE#<vehicleId>#HOLD` pertenece a `usrA != userId`, `RESERVATION#<R_a>` está `ACTIVE` y supera el filtro C1 | Si `R_a.holdExpiresAt > startedAt` (solape real, carrera 5A): `Put RESERVATION#<R_a>` (`CANCELLED`, `version = V_a + 1`, `cancelledAt = now`, `cancellationReason = "SYSTEM_COMPENSATION: vehicle taken by concurrent ride <rideId>"`, sin `gsi1`, cond `attribute_exists(pk) AND #status = :active AND version = :expected`), ambos `Delete` condicionados (`attribute_not_exists(pk) OR reservationId = :Ra`) y `Put OUTBOX#<evtA>` (`ReservationCancelled`, `correlationId = event.correlationId`). <br>Si `R_a.holdExpiresAt <= startedAt` (ya vencida antes del viaje): `Put RESERVATION#<R_a>` (`EXPIRED`, `version = V_a + 1`, `expiredAt = holdExpiresAt`, sin `gsi1`, cond `attribute_exists(pk) AND #status = :active AND version = :expected`), ambos `Delete` condicionados (`attribute_not_exists(pk) OR reservationId = :Ra`) y `Put OUTBOX#<evtA>` (`ReservationExpired`, `correlationId = R_a.originCorrelationId`). |
+| **R4 · Hold propio en otro vehículo `V1`** | `USER#<userId>#HOLD` apunta a `V1 != vehicleId`, `RESERVATION#<R_u>` está `ACTIVE`, **no** se activó R3a, supera el filtro C1 y `R_u.reservedAt <= startedAt + 5 s` (N2/P3) | Si `R_u.holdExpiresAt > startedAt`: `Put RESERVATION#<R_u>` (`CANCELLED`, `cancellationReason = "SYSTEM_COMPENSATION: user started ride <rideId> on another vehicle"`, sin `gsi1`, cond `attribute_exists(pk) AND #status = :active AND version = :expected`), ambos `Delete` condicionados (`attribute_not_exists(pk) OR reservationId = :Ru`) y `Put OUTBOX#<evtU>` (`ReservationCancelled`, `correlationId = event.correlationId`). <br>Si `R_u.holdExpiresAt <= startedAt`: `Put RESERVATION#<R_u>` (`EXPIRED`, `expiredAt = holdExpiresAt`, sin `gsi1`, cond `attribute_exists(pk) OR reservationId = :Ru`), ambos `Delete` condicionados y `Put OUTBOX#<evtU>` (`ReservationExpired`, `correlationId = R_u.originCorrelationId`). |
+| **Guarda de serialización `VEHICLE#HOLD` (A1)** | Evento no obsoleto (ni >7d, ni `RIDE_ENDED#`, ni marcador más reciente) y la lectura previa vio **`vehicleHold` ausente** | `ConditionCheck VEHICLE#<vehicleId>#HOLD` (`attribute_not_exists(pk)`). Serializa `TX-RIDE-STARTED` frente a una `TX-CREATE` concurrente en la ventana entre lectura y commit. *(No se añade guarda sobre `USER#HOLD`, N2.)* |
+| **R5 · Auditoría de `reservationId` ya cerrado** | `event.reservationId != null`, no coincidió con R3a, y su reserva ya estaba `EXPIRED` o `CANCELLED` (o no corresponde) | Sin escrituras en DynamoDB; registra log `WARN` (`"RideStarted referenced a closed reservation"`). Nunca inhibe R2, R3b ni R4. |
+
+* **Demostración de unicidad de `pk` en `TX-RIDE-STARTED` (máximo 11 ítems; con guarda A1, máximo 8 ítems):**
+  * R3a y R3b son mutuamente excluyentes (`vehicleHold.userId == userId` vs `!= userId`).
+  * La guarda `ConditionCheck VEHICLE#<vehicleId>#HOLD` solo se añade cuando `vehicleHold` está ausente (ninguna de R3a/R3b se activó).
+  * En el caso máximo R1 + R2 + R3b + R4 (11 ítems): `VEHICLE#<V2>#RIDE`, `VEHICLE#<V2>#HOLD`, `VEHICLE#<V1>#HOLD` (`V1 != V2`), `USER#<usrA>#HOLD`, `USER#<usrB>#HOLD` (`usrA != usrB`), `RESERVATION#<R_a>`, `RESERVATION#<R_b>`, `OUTBOX#<evtA>`, `OUTBOX#<evtB>`, `PROCESSED#` y `RIDE_ENDED#` son **100 % disjuntos**.
+* **Traducción tipada de `CancellationReasons` (dentro de `DynamoReservationWriter`, devolviendo `ReservationWriter.RideStartedWriteOutcome`, N8) y reintentos idempotentes:**
+  1. **Índice `0` (`PROCESSED#<eventId>`)** → `ReservationWriter.RideStartedWriteOutcome.Duplicate` (traducido por el caso de uso a `ApplyRideStarted.Result.Duplicate`, log `INFO "Duplicate event ignored"` + ACK).
+  2. **Índices de R2 (`VEHICLE#<vehicleId>#RIDE` o `RIDE_ENDED#<rideId>`)** (sin fallo en índice 0) → `ReservationWriter.RideStartedWriteOutcome.ActiveRideMarkerConflict`. El caso de uso relee todo el contexto (comprobando si apareció `RIDE_ENDED#` con `finishedAt <= reservedAt` o un marcador más reciente por C1) y reejecuta con `includeActiveRideMarker = false`, sin abortar conversiones/compensaciones legítimas ni enviar a DLQ.
+  3. **Índices de R3a, R3b, R4 o de la guarda A1 (`VEHICLE#HOLD`)** (sin fallo en índice 0) → `ReservationWriter.RideStartedWriteOutcome.HoldStateConflict`. Como `TX-RIDE-STARTED` es todo-o-nada (incluye `PROCESSED#<eventId>`), no se ha confirmado ningún efecto parcial: el caso de uso relee todo el contexto consistentemente y reintenta (máximo **5** intentos acotados). Si persiste la contención extrema, lanza excepción sin ACK para que SQS reintente sin duplicar efectos.
+* **Despacho tras commit:** una vez confirmada `TX-RIDE-STARTED`, el caso de uso despacha inmediatamente los eventos `OUTBOX#` encolados (0, 1 o 2 eventos).
+
+---
+
+#### TX-RIDE-FINISHED · Consumo de `RideFinished`
+
+Al recibir `RideFinished(eventId, rideId, vehicleId, ..., finishedAt, correlationId)` desde `reservations-queue`:
+
+1. **Comprobación rápida de idempotencia:** lectura consistente `PROCESSED#<eventId>`. Si existe → `Duplicate` (log `INFO "Duplicate event ignored"` + ACK).
+2. **Transacción principal `TX-RIDE-FINISHED-FULL` (3 ítems, siempre incluyendo el `Delete` condicional del marcador):**
+
+| Índice | Ítem (`pk`) | Operación | Condición (`ConditionExpression`) | Notas |
+|---:|---|---|---|---|
+| **0** | `PROCESSED#<eventId>` | `Put` (`eventId`, `eventType = "RideFinished"`, `processedAt = now`) | `attribute_not_exists(pk)` | Sin TTL. |
+| **1** | `RIDE_ENDED#<rideId>` | `Put` (`rideId`, `vehicleId`, `finishedAt`, `expiresAt = now + 7d`) | *(incondicional)* | TTL numérico de 7 días (≥ retención 4 d de `reservations-dlq`). |
+| **2** | `VEHICLE#<vehicleId>#RIDE` | `Delete` | `attribute_not_exists(pk) OR rideId = :rideId` | Incluido siempre para serializar frente a `RideStarted` concurrente. |
+
+* **Traducción de `CancellationReasons`:**
+  1. **Índice `0` (`PROCESSED#<eventId>`)** → `Duplicate` (log `INFO "Duplicate event ignored"` + ACK).
+  2. **Índice `2` (`VEHICLE#<vehicleId>#RIDE`)** (sin fallo en índice 0) → el marcador pertenece a otro viaje distinto (`rideId != :rideId`). Ejecuta la transacción de respaldo **`TX-RIDE-FINISHED-TOMBSTONE`** (2 ítems: índice `0` `Put PROCESSED#<eventId>` con `attribute_not_exists(pk)`, índice `1` `Put RIDE_ENDED#<rideId>` con TTL 7 días), dejando intacto el marcador del otro viaje. Si en el respaldo falla el índice 0 → `Duplicate`.
+* **Garantía frente a 2 réplicas concurrentes (`RideStarted` y `RideFinished` del mismo `rideId` a la vez):** ambas transacciones operan sobre `VEHICLE#<vehicleId>#RIDE` y `RIDE_ENDED#<rideId>`, por lo que DynamoDB las serializa. Si confirma primero `RideStarted`, `RideFinished` borra el marcador porque `rideId = :rideId`. Si confirma primero `RideFinished`, escribe `RIDE_ENDED#<rideId>` y `RideStarted` falla su `ConditionCheck` en R2 y reintenta sin escribir el marcador. En ambos órdenes el resultado final tiene cero marcadores huérfanos.
 
 ---
 
@@ -613,7 +807,10 @@ La tabla siguiente resume el comportamiento exacto de `reservations`, `rides` y 
 | **Carrera 3 · Cancelación vs expiración (o conversión) simultánea** | `cancelReservation`, `expireReservations` y consumidor `RideStarted` | Bloqueo optimista (`ConditionExpression`: `status = ACTIVE AND version = :expected`) en `RESERVATION#<reservationId>`, borrado condicional `reservationId = :id` de los `HOLD` y reglas componibles en `RideStarted` (ADR-007 §3). | Solo una transición se confirma. En `cancelReservation`, la perdedora devuelve `409 /problems/concurrent-update` (o `409 /problems/invalid-state-transition` si ya es `EXPIRED`/`CONVERTED`); en `expireReservations`, se omite el ítem sin error; en `RideStarted`, aunque `reservationId` ya sea `EXPIRED`/`CANCELLED` (log `WARN`), **siempre** se evalúan además `VEHICLE#<id>#HOLD` (compensando cualquier reserva de A creada tras caducar la de B), `USER#<id>#HOLD` (compensando reserva en `V1`) y el marcador `VEHICLE#<id>#RIDE` (reintentando sin marcador si `RIDE_ENDED#<rideId>` aparece en paralelo). |
 | **Carrera 4 · Petición idéntica simultánea o reintento tras perder `201`** | Cualquier `POST` con `Idempotency-Key` en `reservations` y `rides` | Lectura previa consistente de `IDEMPOTENCY#<key>` (antes de llamar a dependencias) + `attribute_not_exists(pk)` en `TransactWriteItems`. | Un reintento posterior o simultáneo con la misma huella devuelve `200 OK` con el recurso ya creado incluso si la reserva ya pasó a `CONVERTED` o el vehículo a `IN_USE`. Si se reutilizó con otra operación o carga → `409 /problems/idempotency-key-reused`. |
 | **Carrera 5A · Reserva (A) vs inicio de viaje sin reserva (B) simultáneos (o B con reserva activa en `V1` toma `V2`)** | `createReservation` (A) y `startRide` sin `reservationId` (B) | Compensación D5 (Secuencia 6): `reservations` consume `RideStarted` de B, detecta `VEHICLE#<id>#HOLD` de A (o `USER#<usr-B>#HOLD` en `V1`), cancela la reserva afectada, libera candados y publica `ReservationCancelled` con prefijo `SYSTEM_COMPENSATION:`. | `availability` converge a `IN_USE` (ignora `ReservationCancelled` sobre `IN_USE` con `WARN` + ACK); `history` registra con `correlationId` de B y `notifications` avisa a A. |
-| **Carrera 5B · Reserva creada tras procesar `RideStarted` mientras `availability` va retrasada en `AVAILABLE` (y carrera concurrente `RideStarted` vs `RideFinished`)** | `createReservation` (A) y consumidor `RideStarted`/`RideFinished` | `RideStarted` escribe `VEHICLE#<vehicleId>#RIDE` (`attribute_not_exists(pk) OR startedAt < :startedAt`) + `ConditionCheck attribute_not_exists(RIDE_ENDED#<rideId>)`; `createReservation` exige `ConditionCheck attribute_not_exists(VEHICLE#<id>#RIDE)`; `RideFinished` incluye siempre `Delete VEHICLE#<id>#RIDE` (`attribute_not_exists(pk) OR rideId = :rideId`, reintentando sin `Delete` solo si pertenece a otro viaje) + `RIDE_ENDED#<rideId>` (TTL 7 días ≥ retención DLQ). | `createReservation` falla la condición y devuelve `409 /problems/vehicle-not-available` (`currentState: IN_USE`), sin reservas fantasma; y la serialización de `RideStarted` y `RideFinished` sobre `VEHICLE#<id>#RIDE` impide dejar marcadores huérfanos incluso con múltiples réplicas concurrentes. |
+| **Carrera 5B · Reserva creada tras procesar `RideStarted` mientras `availability` va retrasada en `AVAILABLE` (y carrera concurrente `RideStarted` vs `RideFinished`)** | `createReservation` (A) y consumidor `RideStarted`/`RideFinished` | `RideStarted` escribe `VEHICLE#<vehicleId>#RIDE` (`attribute_not_exists(pk) OR startedAt < :startedAt`, TTL defensivo `startedAt + 24 h`, omitido si ya venció) + `ConditionCheck attribute_not_exists(RIDE_ENDED#<rideId>)`, y añade `ConditionCheck attribute_not_exists` sobre `VEHICLE#<id>#HOLD` cuando está ausente para cerrar el hueco de serialización frente a `createReservation` concurrente; `createReservation` exige `ConditionCheck attribute_not_exists(pk) OR expiresAt < :nowEpoch` sobre `VEHICLE#<id>#RIDE`; `RideFinished` incluye siempre `Delete VEHICLE#<id>#RIDE` (`attribute_not_exists(pk) OR rideId = :rideId`, reintentando sin `Delete` solo si pertenece a otro viaje) + `RIDE_ENDED#<rideId>` (TTL 7 días ≥ retención DLQ). | `createReservation` falla la condición y devuelve `409 /problems/vehicle-not-available` (`currentState: IN_USE`), sin reservas fantasma; y la serialización de `RideStarted` y `RideFinished` sobre `VEHICLE#<id>#RIDE` impide dejar marcadores huérfanos incluso con múltiples réplicas concurrentes. |
+| **Carrera 6 · Barrido vence a un `RideStarted` retrasado (A2 / N4)** | `expireReservations` y `startRide` cerca del vencimiento | `expireReservations` aplica la cota exacta `holdExpiresAt <= now` (`reservations.yaml`) sin introducir ventanas muertas no contratadas. Si `startRide` valida justo antes de `holdExpiresAt` y `RideStarted` llega tras el barrido (p. ej. reinicio del consumidor), la reserva ya pasó a `EXPIRED`. | `availability` mantiene `IN_USE` (`IN_USE → releaseReservation` es ilegal: `WARN` + ACK), por lo que el viaje físico nunca se interrumpe; `RideStarted` registra auditoría `WARN` en R5 y mantiene el marcador `VEHICLE#<id>#RIDE`. |
+| **Carrera 7 · `availability` responde `AVAILABLE` y el vehículo entra en `LOW_BATTERY`/`WITHDRAWN` antes de `TX-CREATE` (M6)** | `createReservation` y eventos de flota/mantenimiento en `availability` | `availability` es el dueño exclusivo del estado operativo (ADR-004) y `reservations` no replica eventos de mantenimiento (ADR-007). `TX-CREATE` puede confirmar justo antes de que `availability` rechace `VehicleReserved` sobre `LOW_BATTERY`/`WITHDRAWN` (`WARN` + ACK). | El intento posterior de `startRide` recibe `409 /problems/vehicle-not-available`; el usuario puede cancelar la reserva con `POST /reservations/{id}/cancel` para liberar `USER#<id>#HOLD` al instante (o esperar a su expiración). |
+| **Evento `RideStarted` tardío o reprocesado desde DLQ tras terminar el viaje (C1)** | `SqsEventConsumer` / redrive de `reservations-dlq` | Comprueba el solape temporal frente a `RIDE_ENDED#<rideId>` (`finishedAt <= R.reservedAt`), marcadores de viajes más recientes y horizonte de 7 días antes de aplicar R2/R3a/R3b/R4. | Se registra `WARN` y se persiste `PROCESSED#<eventId>` sin convertir ni cancelar reservas creadas después del viaje. |
 | **Viaje abandonado sin finalizar por el usuario** | `POST /rides/{rideId}/finish` (`finishRide`) | Además del dueño (`user`, `sub == ride.userId`), el rol `admin` está autorizado para ejecutar `finishRide` indicando la zona donde fue recuperado el vehículo. | Libera `VEHICLE#<id>#RIDE` y `USER#<id>#RIDE`, publica `RideFinished` y evita vehículos o usuarios bloqueados indefinidamente. |
 | **Caída de `history`, `notifications` o `analytics` / `analytics-ingestion`** | Camino crítico: reservar, cancelar, iniciar o finalizar viaje | Desacoplamiento total vía `SNS urbanmove-domain-events` + colas SQS por consumidor (`AGENTS.md` §6.4, **degradación elegante**). | **Cero impacto** en latencia ni disponibilidad de `reservations` o `rides`. Los eventos se acumulan en las colas SQS de los consumidores caídos (o en sus DLQ) hasta que vuelvan a estar operativos. |
 
@@ -644,7 +841,7 @@ Siguiendo el patrón de `acquisitions` e `history` (evitar reinicios en cascada 
    ```
 
 2. **Corregir la causa raíz** (restaurar servicio o tabla, o descartar mensajes sintácticamente corruptos que nunca podrán deserializarse) y verificar `GET http://localhost:8093/health` (`200 UP`).
-3. **Devolver los mensajes a `reservations-queue`** mediante *redrive* (`start-message-move-task`). Gracias al consumidor idempotente (`PROCESSED#<eventId>` y lápida `RIDE_ENDED#<rideId>` en `urbanmove-reservations`), reprocesar cualquier evento ya aplicado se ignora con log `INFO "Duplicate event ignored"` y nunca produce conversiones ni cancelaciones duplicadas:
+3. **Devolver los mensajes a `reservations-queue`** mediante *redrive* (`start-message-move-task`). Gracias al consumidor idempotente (`PROCESSED#<eventId>`), a la lápida `RIDE_ENDED#<rideId>` (TTL de 7 días ≥ retención de 4 días de `reservations-dlq`), a la comprobación de solape temporal (`finishedAt <= R.reservedAt`), a las cotas `reservedAt <= startedAt + 30 s` (R3a) y `+ 5 s` (R4) y al horizonte de 7 días en `RideStarted`, reprocesar mensajes dentro de la ventana de retención de la DLQ ignora los duplicados con `INFO "Duplicate event ignored"` y los eventos obsoletos con `WARN` (si tanto `RideStarted` como `RideFinished` cayeron a la DLQ y el redrive entrega `RideStarted` primero, R3a y R4 siguen protegidos por sus cotas; solo R3b sobre una reserva ajena creada después quedaría como residuo acotado si el operador no reprocesa `RideFinished` antes):
 
    ```bash
    # Local (LocalStack)
@@ -679,14 +876,13 @@ Procedimiento de recuperación:
 3. **Ejecutar el reprocesamiento seguro:** puesto que `POST /reservations/expirations` (`expireReservations`) es naturalmente idempotente y barre **todas** las reservas `ACTIVE` con `expiresAt <= now` paginando por `hasMore`, basta con dejar correr el siguiente ciclo de `rate(1 minute)` o invocar manualmente la Lambda una vez (con `--cli-binary-format raw-in-base64-out` en AWS CLI v2):
 
    ```bash
-   # Local (LocalStack): invocación manual de recuperación (útil también si el scheduler de EventBridge no se dispara en local)
+   # Local (LocalStack): awslocal en LocalStack 4.14.0 usa AWS CLI v1 (payload JSON directo, sin --cli-binary-format)
    docker compose exec localstack awslocal lambda invoke \
      --function-name reservation-expiration \
-     --cli-binary-format raw-in-base64-out \
      --payload '{"source":"aws.events","detail-type":"Scheduled Event","detail":{}}' \
      /tmp/expiration-response.json
 
-   # AWS: invocación manual de recuperación
+   # AWS (AWS CLI v2 requiere --cli-binary-format raw-in-base64-out)
    aws lambda invoke \
      --function-name reservation-expiration \
      --cli-binary-format raw-in-base64-out \
@@ -717,3 +913,12 @@ Procedimiento de recuperación:
 | `reservations` (`:8093`) | `PORT` (`8080`, mapeado a `8093`), `AWS_REGION`, `AWS_ENDPOINT_URL`, `DYNAMODB_TABLE` (`urbanmove-reservations`), `DYNAMODB_CREATE_TABLE`, `EVENTS_TOPIC_ARN`, `EVENTS_QUEUE_URL` (`reservations-queue`), `AVAILABILITY_URL`, `RESERVATION_TTL_MINUTES` (`15`), `JWT_SECRET` |
 | `rides` (`:8094`) | `PORT` (`8080`, mapeado a `8094`), `AWS_REGION`, `AWS_ENDPOINT_URL`, `DYNAMODB_TABLE` (`urbanmove-rides`), `DYNAMODB_CREATE_TABLE`, `EVENTS_TOPIC_ARN`, `RESERVATIONS_URL`, `AVAILABILITY_URL`, `ZONES_URL`, `JWT_SECRET` |
 | `reservation-expiration` (Lambda) | `RESERVATIONS_URL`, `JWT_SECRET`, `HTTP_TIMEOUT_MS` (`3000`), `MAX_ATTEMPTS` (`3`), `MAX_BATCH_SIZE` (`50`), `SAFETY_MARGIN_MS` (`15000`) |
+
+### 6.1. Recursos Terraform requeridos para `reservations` (tarea A-17)
+
+Cumpliendo `AGENTS.md` §8 (`data.aws_iam_role.lab_role.arn`, sin `aws_iam_role`, sin NAT Gateways y tamaño mínimo `cpu = "256"`, `memory = "512"`):
+
+* **Tabla DynamoDB `urbanmove-reservations`:** `PAY_PER_REQUEST`, clave `pk (S)`, índices globales `gsi1` (`gsi1pk`, `gsi1sk`, `ALL`) y `gsi2` (`gsi2pk`, `gsi2sk`, `ALL`), TTL activado en `expiresAt`.
+* **Colas SQS y suscripción SNS:** `reservations-dlq` (retención 4 días), `reservations-queue` con `redrive_policy` (`maxReceiveCount = 3`) y `aws_sns_topic_subscription` al tópico `urbanmove-domain-events` con `raw_message_delivery = true` y `filter_policy = {"eventType": ["RideStarted", "RideFinished"]}`.
+* **Servicio ECS Fargate `reservations`:** imagen en ECR (`services/reservations/Dockerfile`), `cpu = "256"`, `memory = "512"`, `assign_public_ip = true` en subredes públicas con Security Group restrictivo, `execution_role_arn` y `task_role_arn` = `LabRole`, `DYNAMODB_CREATE_TABLE = "false"`, `AVAILABILITY_URL`, `EVENTS_TOPIC_ARN`, `EVENTS_QUEUE_URL`, `RESERVATION_TTL_MINUTES = "15"` y `JWT_SECRET` inyectado de forma segura.
+* **Lambda `reservation-expiration` y regla EventBridge:** detallados en [`docs/architecture/reservation-expiration.md`](reservation-expiration.md#7-despliegue-en-local-y-recursos-terraform-tarea-a-17).
