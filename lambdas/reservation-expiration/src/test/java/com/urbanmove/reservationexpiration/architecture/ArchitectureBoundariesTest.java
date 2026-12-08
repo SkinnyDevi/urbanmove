@@ -207,30 +207,54 @@ final class ArchitectureBoundariesTest {
     }
 
     @Test
-    void requireNonNullAppearsOnlyInUseCaseConstructorsWithinArchitecture() throws IOException {
-        if (!Files.isDirectory(ARCHITECTURE_ROOT)) {
-            return;
-        }
-        List<String> violations = new ArrayList<>();
-        for (Path file : javaFilesUnder(ARCHITECTURE_ROOT)) {
+    void requireNonNullAppearsOnlyInConstructorsAndNoDuplicatedBatchSizeChecks() throws IOException {
+        List<String> requireViolations = new ArrayList<>();
+        List<String> batchSizeViolations = new ArrayList<>();
+        Pattern methodDecl = Pattern.compile(
+                "(?m)^\\s+(?:public|private|protected)\\s+(?:static\\s+)?(?:final\\s+)?(?!record\\b|class\\b|interface\\b|enum\\b)[\\w<>\\[\\],\\s?.]+\\s+(\\w+)\\s*\\(");
+        Pattern batchSizeCheck = Pattern.compile("maxBatchSize\\s*<\\s*1|maxBatchSize\\s*>\\s*200");
+
+        for (Path file : javaFilesUnder(SERVICE_ROOT)) {
             String rel = relative(file);
             String source = Files.readString(file, StandardCharsets.UTF_8);
+
+            if (!rel.endsWith("/BatchSize.java") && batchSizeCheck.matcher(source).find()) {
+                batchSizeViolations.add(rel);
+            }
+
             if (!source.contains("requireNonNull")) {
                 continue;
             }
-            if (!rel.startsWith("architecture/usecases/")) {
-                violations.add(rel + " (outside usecases)");
+            if (rel.startsWith("architecture/") && !rel.startsWith("architecture/usecases/")) {
+                requireViolations.add(rel + " (outside usecases in architecture/)");
                 continue;
             }
-            int executeIndex = source.indexOf("execute(");
-            int lastRequireIndex = source.lastIndexOf("requireNonNull");
-            if (executeIndex != -1 && lastRequireIndex > executeIndex) {
-                violations.add(rel + " (after execute method)");
+            // Dentro de cualquier clase de src/main, requireNonNull solo puede aparecer antes del primer método
+            // (en constructores / constructores compactos de inyección).
+            String simpleName = file.getFileName().toString().replace(".java", "");
+            Matcher m = methodDecl.matcher(source);
+            int firstMethodIdx = -1;
+            String firstMethodName = "";
+            while (m.find()) {
+                if (!m.group(1).equals(simpleName)) {
+                    firstMethodIdx = m.start();
+                    firstMethodName = m.group(1);
+                    break;
+                }
+            }
+            if (firstMethodIdx != -1) {
+                int lastRequireIdx = source.lastIndexOf("requireNonNull");
+                if (lastRequireIdx > firstMethodIdx) {
+                    requireViolations.add(rel + " (inside method after " + firstMethodName + ")");
+                }
             }
         }
         assertTrue(
-                violations.isEmpty(),
-                "Objects.requireNonNull is only allowed in DI constructors (ADR-008 D6): " + violations);
+                requireViolations.isEmpty(),
+                "Objects.requireNonNull is only allowed in DI constructors (ADR-008 D6): " + requireViolations);
+        assertTrue(
+                batchSizeViolations.isEmpty(),
+                "maxBatchSize range validation (1..200) must live exclusively in BatchSize: " + batchSizeViolations);
     }
 
     private static String subfolderOf(Path root, Path file) {

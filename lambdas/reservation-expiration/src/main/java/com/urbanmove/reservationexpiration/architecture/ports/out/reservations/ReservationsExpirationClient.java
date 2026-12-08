@@ -1,12 +1,13 @@
 package com.urbanmove.reservationexpiration.architecture.ports.out.reservations;
 
+import com.urbanmove.reservationexpiration.architecture.model.expiration.BatchSize;
 import com.urbanmove.reservationexpiration.architecture.model.expiration.ExpirationBatch;
 import java.util.UUID;
 
 /** Puerto de salida: solicita al servicio reservations la expiración de un lote de reservas vencidas. */
 public interface ReservationsExpirationClient {
 
-    CallOutcome expireBatch(UUID batchCorrelationId, int maxBatchSize);
+    CallOutcome expireBatch(UUID batchCorrelationId, BatchSize maxBatchSize);
 
     /** Resultado cerrado de la llamada de expiración de un lote. */
     sealed interface CallOutcome permits CallOutcome.Succeeded, CallOutcome.Failed {

@@ -45,7 +45,7 @@ sequenceDiagram
                         H-->>LAMSVC: 200 OK (INFO, status=COMPLETED)
                     else hasMore == true y expiredCount == 0 (guarda M4)
                         UC-->>H: StoppedEarly(ZERO_PROGRESS_WITH_HAS_MORE)
-                        H-->>LAMSVC: 200 OK (WARN, status=STOPPED_EARLY; evita bucle infinito)
+                        H-->>LAMSVC: 200 OK (ERROR alert=EXPIRATION_ZERO_PROGRESS, status=STOPPED_EARLY; evita bucle infinito)
                     else hasMore == true y expiredCount > 0
                         Note over UC: Continúa al siguiente lote
                     end
@@ -79,7 +79,7 @@ sequenceDiagram
 | Arquitectura hexagonal (ADR-008) | `ReservationExpirationHandler` vive en `infrastructure/config/` (mismo papel que `<Servicio>Application`), aloja `Shared.INSTANCE` y delega en el adaptador primario puro `infrastructure/in/lambda/ExpirationEventAdapter`. El puerto `ReservationsExpirationClient` no expone ni HTTP ni JWT. | Cumple la regla D1 de ADR-008 con cero excepciones en `ArchitectureBoundariesTest` y mantiene `architecture/` 100 % libre de librerías externas. |
 | Autenticación de servicio | `ServiceTokenIssuer` firma un JWT HS256 fresco en cada petición (`sub = svc-reservation-expiration`, `roles = [admin]`, validez de 15 min) validando `JWT_SECRET` con `JwtSecretPolicy` (≥ 32 caracteres y ≥ 32 bytes UTF-8). | Coherente con D1 (`docs/plan-bloque-a.md`) y `reservations.yaml`. Nunca se reutiliza un token caducado entre invocaciones en caliente ni se registra el secreto en logs o `toString()`. |
 | Margen de seguridad (`safetyMargin`) | Antes de cada lote, `RunExpirationSweepUseCase` comprueba `remainingTimeMillis <= safetyMargin` (15 s por defecto). Si no queda margen, devuelve `StoppedEarly(SAFETY_MARGIN_REACHED)`, registra `WARN` y termina **con éxito**. | Evita cortes abruptos por timeout de Lambda y falsos envíos a DLQ cuando hay picos de reservas vencidas; la ejecución del minuto siguiente continúa desde donde quedó. |
-| Guarda de progreso cero (M4) | Si `reservations` responde `200 OK` con `hasMore: true` y `expiredCount: 0`, el caso de uso devuelve `StoppedEarly(ZERO_PROGRESS_WITH_HAS_MORE)`, registra `WARN` y termina con éxito. | Impide bucles sin progreso hasta agotar el timeout si la cabeza de `gsi1` queda temporalmente bloqueada por ítems corruptos o en contención extrema. |
+| Guarda de progreso cero (M4) | Si `reservations` responde `200 OK` con `hasMore: true` y `expiredCount: 0`, el caso de uso devuelve `StoppedEarly(ZERO_PROGRESS_WITH_HAS_MORE)`, registra **`ERROR`** con campo estructurado `alert=EXPIRATION_ZERO_PROGRESS` y termina sin reintentar el bucle. | Impide bucles sin progreso hasta agotar el timeout y permite disparar alertas automáticas si la cabeza de `gsi1` queda bloqueada. |
 | Reintentos y DLQ | Reintentos transitorios acotados dentro de la invocación (`RetryPolicy`: máx. 3 intentos, timeout ≤ 3 s, *backoff* exponencial + *jitter*). Si falla el barrido, el adaptador lanza `ExpirationSweepFailedException` para que el **servicio AWS Lambda** reintente (`maximum_retry_attempts = 2`) y envíe el evento fallido a `reservation-expiration-dlq` mediante `destination_config.on_failure`. | El `DeadLetterConfig` del target de EventBridge solo captura fallos de entrega previos a la invocación; el destino `on_failure` de `event_invoke_config` garantiza que los fallos de ejecución lleguen a la DLQ (D3). |
 | Reutilización de conexiones | `LambdaComponents` (`ObjectMapper`, `HttpClient`, `ServiceTokenIssuer`, `RetryPolicy`, adaptadores y caso de uso) se crea una única vez por contenedor en `ReservationExpirationHandler.Shared.INSTANCE`. | Reutilización segura en *warm start* (`AGENTS.md` §5.1) sin almacenar ningún estado mutable de negocio en memoria. |
 
@@ -91,8 +91,8 @@ sequenceDiagram
 |---|---|---|---|---|
 | `200 OK` con `hasMore: false` | No aplica | Éxito (`status: "COMPLETED"`) | `INFO` | Fin del barrido; siguiente disparo en 1 min. |
 | `200 OK` con `hasMore: true` y `remainingTime <= safetyMargin` | No aplica | Éxito (`status: "STOPPED_EARLY"`, `stopReason: "SAFETY_MARGIN_REACHED"`) | `WARN` | No va a DLQ; la siguiente invocación programada continúa. |
-| `200 OK` con `hasMore: true` y `expiredCount == 0` (M4) | No aplica | Éxito (`status: "STOPPED_EARLY"`, `stopReason: "ZERO_PROGRESS_WITH_HAS_MORE"`) | `WARN` | Detiene el bucle sin agotar el timeout; investigar logs de `reservations` (`BrokenHoldInvariant`). |
-| `5xx`, `429`, timeout (`HttpTimeoutException`) o fallo de red (`IOException`) | Sí, hasta `MAX_ATTEMPTS` (3) con *backoff* exponencial + *jitter* | Si se recupera: éxito. Si agota intentos: lanza `ExpirationSweepFailedException` | `WARN` por intento; `ERROR` al agotar | AWS Lambda reintenta 2 veces más; si persiste, envía payload con `condition: "RetriesExhausted"` a `reservation-expiration-dlq`. |
+| `200 OK` con `hasMore: true` y `expiredCount == 0` (M4) | No aplica | Éxito (`status: "STOPPED_EARLY"`, `stopReason: "ZERO_PROGRESS_WITH_HAS_MORE"`) | **`ERROR`** (`alert=EXPIRATION_ZERO_PROGRESS`) | Detiene el bucle sin agotar el timeout y alerta a operaciones; investigar logs de `reservations` (`BrokenHoldInvariant` / `BROKEN_HOLDS`). |
+| `5xx`, `429`, `408`, timeout total de petición/cuerpo (`HttpTimeoutException` vía `sendAsync().orTimeout`) o fallo de red (`IOException`) | Sí, hasta `MAX_ATTEMPTS` (3) con *backoff* exponencial + *jitter* | Si se recupera: éxito. Si agota intentos: lanza `ExpirationSweepFailedException` | `WARN` por intento; `ERROR` al agotar | AWS Lambda reintenta 2 veces más; si persiste, envía payload con `condition: "RetriesExhausted"` a `reservation-expiration-dlq`. |
 | `401` o `403` (secreto JWT erróneo o rol rechazado) | **No** (fallo inmediato en intento 1) | Lanza `ExpirationSweepFailedException` | `ERROR` | AWS Lambda reintenta 2 veces y envía a `reservation-expiration-dlq`. Corregir `JWT_SECRET`. |
 | Otros `4xx` (`400`, `404`) o cuerpo `200` mal formado | **No** (fallo inmediato en intento 1) | Lanza `ExpirationSweepFailedException` | `ERROR` | AWS Lambda reintenta 2 veces y envía a `reservation-expiration-dlq`. Revisar contrato/URL. |
 | Fallo de entrega desde EventBridge (permisos o *throttling*) | No aplica (no invoca el handler) | — | — | `DeadLetterConfig` del target de EventBridge envía el evento a `reservation-expiration-dlq`. |
@@ -166,7 +166,7 @@ A diferencia de una cola de eventos de negocio, los mensajes de `reservation-exp
 | `HTTP_TIMEOUT_MS` | No | `3000` | Timeout por intento HTTP en ms (`1..3000`, `AGENTS.md` §6.4). |
 | `MAX_ATTEMPTS` | No | `3` | Número máximo de intentos HTTP por lote (`1..5`). |
 | `MAX_BATCH_SIZE` | No | `50` | Límite `maxBatchSize` enviado a `POST /reservations/expirations` (`1..200`). |
-| `SAFETY_MARGIN_MS` | No | `15000` | Margen mínimo de tiempo restante en ms para iniciar un nuevo lote (`>= 0`). |
+| `SAFETY_MARGIN_MS` | No | `15000` | Margen mínimo de tiempo restante en ms para iniciar un nuevo lote (`> maxAttempts × httpTimeout + Σ esperas máximas` de `RetryPolicy`; `9600 ms` por defecto). |
 
 ---
 

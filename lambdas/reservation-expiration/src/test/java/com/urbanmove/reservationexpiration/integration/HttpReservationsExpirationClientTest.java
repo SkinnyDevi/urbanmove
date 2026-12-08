@@ -14,8 +14,12 @@ import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.crypto.MACVerifier;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
+import com.sun.net.httpserver.HttpServer;
+import com.urbanmove.reservationexpiration.architecture.model.expiration.BatchSize;
 import com.urbanmove.reservationexpiration.architecture.model.expiration.ExpirationBatch;
+import com.urbanmove.reservationexpiration.architecture.ports.in.expiration.RunExpirationSweep;
 import com.urbanmove.reservationexpiration.architecture.ports.out.reservations.ReservationsExpirationClient.CallOutcome;
+import com.urbanmove.reservationexpiration.architecture.usecases.expiration.RunExpirationSweepUseCase;
 import com.urbanmove.reservationexpiration.infrastructure.config.LambdaConfig;
 import com.urbanmove.reservationexpiration.infrastructure.http.RetryPolicy;
 import com.urbanmove.reservationexpiration.infrastructure.out.reservations.HttpReservationsExpirationClient;
@@ -23,6 +27,8 @@ import com.urbanmove.reservationexpiration.infrastructure.security.ServiceTokenI
 import com.urbanmove.reservationexpiration.integration.FakeReservations.Received;
 import com.urbanmove.reservationexpiration.integration.FakeReservations.Reply;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpTimeoutException;
@@ -35,6 +41,8 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -72,7 +80,7 @@ final class HttpReservationsExpirationClientTest {
         MutableClock clock = new MutableClock(Instant.parse("2026-12-07T12:15:00Z"));
         HttpReservationsExpirationClient client = client(reservations.url(), Duration.ofSeconds(1), clock, 3);
 
-        CallOutcome outcome = client.expireBatch(CORRELATION_ID, 50);
+        CallOutcome outcome = client.expireBatch(CORRELATION_ID, BatchSize.DEFAULT);
 
         CallOutcome.Succeeded succeeded = assertInstanceOf(CallOutcome.Succeeded.class, outcome);
         assertEquals(1, succeeded.attempts());
@@ -105,7 +113,7 @@ final class HttpReservationsExpirationClientTest {
                 claims.getExpirationTime().toInstant()));
 
         clock.advance(Duration.ofSeconds(5));
-        CallOutcome second = client.expireBatch(CORRELATION_ID, 50);
+        CallOutcome second = client.expireBatch(CORRELATION_ID, BatchSize.DEFAULT);
         assertInstanceOf(CallOutcome.Succeeded.class, second);
         String secondAuthHeader = reservations.received().get(1).header("Authorization");
         assertNotEquals(authHeader, secondAuthHeader, "cada llamada debe firmar un token fresco");
@@ -119,7 +127,7 @@ final class HttpReservationsExpirationClientTest {
             HttpReservationsExpirationClient client = client(
                     baseWithTrailingSlash, Duration.ofSeconds(1), Clock.systemUTC(), 1);
 
-            CallOutcome outcome = client.expireBatch(CORRELATION_ID, 25);
+            CallOutcome outcome = client.expireBatch(CORRELATION_ID, new BatchSize(25));
 
             assertInstanceOf(CallOutcome.Succeeded.class, outcome);
             assertEquals("/api/v1/reservations/expirations", prefixed.received().get(0).path());
@@ -135,7 +143,7 @@ final class HttpReservationsExpirationClientTest {
         HttpReservationsExpirationClient client = client(
                 reservations.url(), Duration.ofSeconds(1), Clock.systemUTC(), 3);
 
-        CallOutcome outcome = client.expireBatch(CORRELATION_ID, 50);
+        CallOutcome outcome = client.expireBatch(CORRELATION_ID, BatchSize.DEFAULT);
 
         CallOutcome.Succeeded succeeded = assertInstanceOf(CallOutcome.Succeeded.class, outcome);
         assertEquals(3, succeeded.attempts());
@@ -151,7 +159,7 @@ final class HttpReservationsExpirationClientTest {
         HttpReservationsExpirationClient client = client(
                 reservations.url(), Duration.ofSeconds(1), Clock.systemUTC(), 3);
 
-        CallOutcome outcome = client.expireBatch(CORRELATION_ID, 50);
+        CallOutcome outcome = client.expireBatch(CORRELATION_ID, BatchSize.DEFAULT);
 
         CallOutcome.Failed failed = assertInstanceOf(CallOutcome.Failed.class, outcome);
         assertEquals(3, failed.attempts());
@@ -167,7 +175,7 @@ final class HttpReservationsExpirationClientTest {
         reservations.close();
         HttpReservationsExpirationClient client = client(closedUrl, Duration.ofMillis(500), Clock.systemUTC(), 3);
 
-        CallOutcome outcome = client.expireBatch(CORRELATION_ID, 50);
+        CallOutcome outcome = client.expireBatch(CORRELATION_ID, BatchSize.DEFAULT);
 
         CallOutcome.Failed failed = assertInstanceOf(CallOutcome.Failed.class, outcome);
         assertEquals(3, failed.attempts());
@@ -182,7 +190,7 @@ final class HttpReservationsExpirationClientTest {
                 reservations.url(), Duration.ofMillis(250), Clock.systemUTC(), 2);
 
         long startNanos = System.nanoTime();
-        CallOutcome outcome = client.expireBatch(CORRELATION_ID, 50);
+        CallOutcome outcome = client.expireBatch(CORRELATION_ID, BatchSize.DEFAULT);
         long elapsedMillis = (System.nanoTime() - startNanos) / 1_000_000L;
 
         CallOutcome.Failed failed = assertInstanceOf(CallOutcome.Failed.class, outcome);
@@ -201,7 +209,7 @@ final class HttpReservationsExpirationClientTest {
                 HttpReservationsExpirationClient client = client(
                         local.url(), Duration.ofSeconds(1), Clock.systemUTC(), 3);
 
-                CallOutcome outcome = client.expireBatch(CORRELATION_ID, 50);
+                CallOutcome outcome = client.expireBatch(CORRELATION_ID, BatchSize.DEFAULT);
 
                 CallOutcome.Failed failed = assertInstanceOf(CallOutcome.Failed.class, outcome);
                 assertEquals(1, failed.attempts(), "status " + status + " must not retry");
@@ -221,6 +229,9 @@ final class HttpReservationsExpirationClientTest {
                 "{\"expiredCount\":0,\"reservationIds\":[],\"processedAt\":\"2026-12-07T12:00:00Z\"}",
                 "{\"expiredCount\":-1,\"reservationIds\":[],\"hasMore\":false,\"processedAt\":\"2026-12-07T12:00:00Z\"}",
                 "{\"expiredCount\":1,\"reservationIds\":[123],\"hasMore\":false,\"processedAt\":\"2026-12-07T12:00:00Z\"}",
+                "{\"expiredCount\":2,\"reservationIds\":[\"res-1\"],\"hasMore\":false,\"processedAt\":\"2026-12-07T12:00:00Z\"}",
+                "{\"expiredCount\":2,\"reservationIds\":[\"res-1\",\"res-1\"],\"hasMore\":false,\"processedAt\":\"2026-12-07T12:00:00Z\"}",
+                "{\"expiredCount\":1,\"reservationIds\":[\"bad-id\"],\"hasMore\":false,\"processedAt\":\"2026-12-07T12:00:00Z\"}",
                 "{\"expiredCount\":0,\"reservationIds\":[],\"hasMore\":false,\"processedAt\":\"not-an-instant\"}");
         for (String invalidBody : invalidBodies) {
             recordedWaits.clear();
@@ -229,7 +240,7 @@ final class HttpReservationsExpirationClientTest {
                 HttpReservationsExpirationClient client = client(
                         local.url(), Duration.ofSeconds(1), Clock.systemUTC(), 3);
 
-                CallOutcome outcome = client.expireBatch(CORRELATION_ID, 50);
+                CallOutcome outcome = client.expireBatch(CORRELATION_ID, BatchSize.DEFAULT);
 
                 CallOutcome.Failed failed = assertInstanceOf(CallOutcome.Failed.class, outcome);
                 assertEquals(1, failed.attempts(), "corrupted 200 payload must not retry: " + invalidBody);
@@ -252,7 +263,7 @@ final class HttpReservationsExpirationClientTest {
                 wait -> Thread.currentThread().interrupt());
 
         try {
-            CallOutcome outcome = client.expireBatch(CORRELATION_ID, 50);
+            CallOutcome outcome = client.expireBatch(CORRELATION_ID, BatchSize.DEFAULT);
 
             CallOutcome.Failed failed = assertInstanceOf(CallOutcome.Failed.class, outcome);
             assertEquals(1, failed.attempts());
@@ -261,6 +272,103 @@ final class HttpReservationsExpirationClientTest {
         } finally {
             Thread.interrupted();
         }
+    }
+
+    @Test
+    void retriesOnHttp408AsTransientB7() {
+        reservations.then(
+                Reply.of(408, "{\"type\":\"/problems/timeout\"}"),
+                Reply.of(200, FakeReservations.EMPTY_BATCH));
+        HttpReservationsExpirationClient client = client(
+                reservations.url(), Duration.ofSeconds(1), Clock.systemUTC(), 2);
+
+        CallOutcome outcome = client.expireBatch(CORRELATION_ID, BatchSize.DEFAULT);
+
+        CallOutcome.Succeeded succeeded = assertInstanceOf(CallOutcome.Succeeded.class, outcome);
+        assertEquals(2, succeeded.attempts());
+        assertEquals(1, recordedWaits.size());
+    }
+
+    @Test
+    void timeoutCoversSlowResponseBodyStreamingAndRetriesAsTransientM2() throws Exception {
+        AtomicInteger attempts = new AtomicInteger();
+        var executor = java.util.concurrent.Executors.newCachedThreadPool();
+        HttpServer slowBodyServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        slowBodyServer.setExecutor(executor);
+        slowBodyServer.createContext("/reservations/expirations", exchange -> {
+            attempts.incrementAndGet();
+            exchange.getRequestBody().readAllBytes();
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            // Envía cabeceras 200 inmediatamente con streaming chunked (0) y se bloquea antes de enviar el cuerpo
+            exchange.sendResponseHeaders(200, 0);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write("{\"expiredCount\":".getBytes(StandardCharsets.UTF_8));
+                out.flush();
+                Thread.sleep(1_200);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            } catch (IOException ignored) {
+                // El cliente canceló la conexión al vencer el timeout.
+            }
+        });
+        slowBodyServer.start();
+        try {
+            URI url = URI.create("http://127.0.0.1:" + slowBodyServer.getAddress().getPort());
+            HttpReservationsExpirationClient client = client(url, Duration.ofMillis(250), Clock.systemUTC(), 2);
+
+            long startNanos = System.nanoTime();
+            CallOutcome outcome = client.expireBatch(CORRELATION_ID, BatchSize.DEFAULT);
+            long elapsedMs = Duration.ofNanos(System.nanoTime() - startNanos).toMillis();
+
+            CallOutcome.Failed failed = assertInstanceOf(CallOutcome.Failed.class, outcome);
+            assertEquals(2, failed.attempts());
+            assertInstanceOf(HttpTimeoutException.class, failed.cause());
+            assertEquals(2, attempts.get());
+            assertTrue(elapsedMs < 1_800, "Slow body timeout must fire per attempt, elapsed=" + elapsedMs + " ms");
+        } finally {
+            slowBodyServer.stop(0);
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void tokenIssuerOrSendRuntimeExceptionsReturnFailedWithoutLosingPreviousBatchTotalsB4() {
+        reservations.then(Reply.of(200,
+                "{\"expiredCount\":2,\"reservationIds\":[\"res-0001\",\"res-0002\"],"
+                        + "\"hasMore\":true,\"processedAt\":\"2026-12-07T12:00:00.000Z\"}"));
+
+        AtomicBoolean failOnNextToken = new AtomicBoolean(false);
+        Clock flakyClock = new Clock() {
+            @Override
+            public ZoneId getZone() {
+                return ZoneOffset.UTC;
+            }
+
+            @Override
+            public Clock withZone(ZoneId zone) {
+                return this;
+            }
+
+            @Override
+            public Instant instant() {
+                if (failOnNextToken.getAndSet(true)) {
+                    throw new IllegalStateException("simulated token signing failure");
+                }
+                return Instant.parse("2026-12-07T12:00:00Z");
+            }
+        };
+
+        HttpReservationsExpirationClient client = client(reservations.url(), Duration.ofSeconds(1), flakyClock, 3);
+        RunExpirationSweepUseCase useCase = new RunExpirationSweepUseCase(client, Duration.ofSeconds(10));
+
+        RunExpirationSweep.Result result = useCase.execute(
+                new RunExpirationSweep.Command(CORRELATION_ID, BatchSize.DEFAULT, () -> 30_000L));
+
+        RunExpirationSweep.Result.Failed failed = assertInstanceOf(RunExpirationSweep.Result.Failed.class, result);
+        assertEquals(2, failed.totalExpired(), "Previous batch totals must be preserved");
+        assertEquals(1, failed.batchesProcessed());
+        assertEquals(2, failed.totalAttempts());
+        assertInstanceOf(IllegalStateException.class, failed.cause());
     }
 
     private static final class MutableClock extends Clock {

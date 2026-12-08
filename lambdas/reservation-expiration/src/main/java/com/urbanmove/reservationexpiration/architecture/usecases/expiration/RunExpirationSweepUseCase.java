@@ -1,5 +1,6 @@
 package com.urbanmove.reservationexpiration.architecture.usecases.expiration;
 
+import com.urbanmove.reservationexpiration.architecture.model.expiration.BatchSize;
 import com.urbanmove.reservationexpiration.architecture.model.expiration.ExpirationBatch;
 import com.urbanmove.reservationexpiration.architecture.model.expiration.ExpirationRunSummary;
 import com.urbanmove.reservationexpiration.architecture.ports.in.expiration.RunExpirationSweep;
@@ -27,7 +28,7 @@ public final class RunExpirationSweepUseCase implements RunExpirationSweep {
     @Override
     public Result execute(Command command) {
         UUID batchCorrelationId = command.batchCorrelationId();
-        int maxBatchSize = command.maxBatchSize();
+        BatchSize maxBatchSize = command.maxBatchSize();
         LongSupplier remainingTimeMillis = command.remainingTimeMillis();
 
         int totalExpired = 0;

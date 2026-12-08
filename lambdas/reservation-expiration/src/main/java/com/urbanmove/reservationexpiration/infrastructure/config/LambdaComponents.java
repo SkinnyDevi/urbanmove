@@ -36,7 +36,6 @@ public record LambdaComponents(
     }
 
     public static LambdaComponents create(LambdaConfig config) {
-        Objects.requireNonNull(config, "config");
         ObjectMapper objectMapper = new ObjectMapper();
         HttpClient http = HttpClient.newBuilder()
                 .connectTimeout(config.httpTimeout())

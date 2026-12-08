@@ -3,6 +3,7 @@ package com.urbanmove.reservationexpiration.infrastructure.out.reservations;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.urbanmove.reservationexpiration.architecture.model.expiration.BatchSize;
 import com.urbanmove.reservationexpiration.architecture.model.expiration.ExpirationBatch;
 import com.urbanmove.reservationexpiration.architecture.ports.out.reservations.ReservationsExpirationClient;
 import com.urbanmove.reservationexpiration.infrastructure.http.RetryPolicy;
@@ -12,6 +13,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
@@ -20,11 +22,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/** Adaptador HTTP de POST /reservations/expirations con JWT de servicio recién firmado, timeout y reintentos. */
+/** Adaptador HTTP de POST /reservations/expirations con JWT de servicio recién firmado, timeout total y reintentos. */
 public final class HttpReservationsExpirationClient implements ReservationsExpirationClient {
 
     private static final Logger log = LoggerFactory.getLogger(HttpReservationsExpirationClient.class);
@@ -70,11 +76,7 @@ public final class HttpReservationsExpirationClient implements ReservationsExpir
     }
 
     @Override
-    public CallOutcome expireBatch(UUID batchCorrelationId, int maxBatchSize) {
-        Objects.requireNonNull(batchCorrelationId, "batchCorrelationId");
-        if (maxBatchSize < 1 || maxBatchSize > 200) {
-            throw new IllegalArgumentException("maxBatchSize must be between 1 and 200");
-        }
+    public CallOutcome expireBatch(UUID batchCorrelationId, BatchSize maxBatchSize) {
         String requestBody = serializeRequest(maxBatchSize);
         int maxAttempts = retryPolicy.maxAttempts();
         String lastReason = "no attempts executed";
@@ -105,6 +107,15 @@ public final class HttpReservationsExpirationClient implements ReservationsExpir
                         attempt,
                         "reservations unavailable after " + attempt + " attempts: " + lastReason,
                         lastCause);
+            } catch (RuntimeException e) {
+                String reason = "unexpected failure calling reservations: " + describeException(e);
+                log.atError()
+                        .addKeyValue("attempt", attempt)
+                        .addKeyValue("error", e.getClass().getSimpleName())
+                        .addKeyValue("reason", reason)
+                        .setCause(e)
+                        .log("Reservations expiration call failed unexpectedly");
+                return new CallOutcome.Failed(attempt, reason, e);
             }
 
             int status = response.statusCode();
@@ -172,7 +183,30 @@ public final class HttpReservationsExpirationClient implements ReservationsExpir
                 .header("X-Correlation-Id", batchCorrelationId.toString())
                 .POST(HttpRequest.BodyPublishers.ofString(requestBody))
                 .build();
-        return http.send(request, HttpResponse.BodyHandlers.ofString());
+
+        CompletableFuture<HttpResponse<String>> future =
+                http.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+        CompletableFuture<HttpResponse<String>> bounded =
+                future.orTimeout(timeout.toMillis(), TimeUnit.MILLISECONDS);
+        try {
+            return bounded.get();
+        } catch (InterruptedException e) {
+            future.cancel(true);
+            throw e;
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof TimeoutException) {
+                future.cancel(true);
+                throw new HttpTimeoutException("request timed out after " + timeout.toMillis() + " ms");
+            }
+            if (cause instanceof IOException io) {
+                throw io;
+            }
+            if (cause instanceof RuntimeException re) {
+                throw re;
+            }
+            throw new RuntimeException("Unexpected error during async HTTP request", cause);
+        }
     }
 
     private CallOutcome parseSuccessResponse(String body, int attempt) {
@@ -258,9 +292,9 @@ public final class HttpReservationsExpirationClient implements ReservationsExpir
         return true;
     }
 
-    private String serializeRequest(int maxBatchSize) {
+    private String serializeRequest(BatchSize maxBatchSize) {
         try {
-            return json.writeValueAsString(Map.of("maxBatchSize", maxBatchSize));
+            return json.writeValueAsString(Map.of("maxBatchSize", maxBatchSize.value()));
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("Cannot serialize ExpireReservationsRequest", e);
         }
@@ -286,8 +320,8 @@ public final class HttpReservationsExpirationClient implements ReservationsExpir
         }
     }
 
-    private static boolean isTransientStatus(int status) {
-        return status == 429 || status >= 500;
+    static boolean isTransientStatus(int status) {
+        return status == 408 || status == 429 || status >= 500;
     }
 
     private static String describeException(Throwable error) {

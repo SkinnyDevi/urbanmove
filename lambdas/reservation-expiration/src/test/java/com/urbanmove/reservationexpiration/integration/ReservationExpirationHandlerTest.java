@@ -12,6 +12,7 @@ import com.amazonaws.services.lambda.runtime.CognitoIdentity;
 import com.amazonaws.services.lambda.runtime.Context;
 import com.amazonaws.services.lambda.runtime.LambdaLogger;
 import com.amazonaws.services.lambda.runtime.events.ScheduledEvent;
+import com.urbanmove.reservationexpiration.architecture.model.expiration.BatchSize;
 import com.urbanmove.reservationexpiration.infrastructure.config.LambdaComponents;
 import com.urbanmove.reservationexpiration.infrastructure.config.LambdaConfig;
 import com.urbanmove.reservationexpiration.infrastructure.config.ReservationExpirationHandler;
@@ -49,7 +50,7 @@ final class ReservationExpirationHandlerTest {
                 SECRET,
                 Duration.ofMillis(500),
                 maxAttempts,
-                maxBatchSize,
+                new BatchSize(maxBatchSize),
                 safetyMargin);
         return ReservationExpirationHandlerTestSupport.createHandler(LambdaComponents.create(config));
     }

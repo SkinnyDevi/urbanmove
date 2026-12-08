@@ -31,7 +31,19 @@ class RetryPolicyTest {
     }
 
     @Test
-    void atLeastOneAttempt() {
+    void atLeastOneAttemptAndValidPositiveDurationsB7() {
         assertThrows(IllegalArgumentException.class, () -> RetryPolicy.withRandomJitter(0));
+        assertThrows(IllegalArgumentException.class,
+                () -> new RetryPolicy(3, Duration.ZERO, Duration.ofSeconds(1), b -> b));
+        assertThrows(IllegalArgumentException.class,
+                () -> new RetryPolicy(3, Duration.ofMillis(-1), Duration.ofSeconds(1), b -> b));
+        assertThrows(IllegalArgumentException.class,
+                () -> new RetryPolicy(3, Duration.ofMillis(100), Duration.ZERO, b -> b));
+        assertThrows(IllegalArgumentException.class,
+                () -> new RetryPolicy(3, Duration.ofMillis(500), Duration.ofMillis(499), b -> b));
+
+        RetryPolicy policy = new RetryPolicy(3, Duration.ofMillis(200), Duration.ofSeconds(2), b -> b);
+        assertEquals(Duration.ofMillis(600), policy.maxTotalWait());
+        assertEquals(Duration.ofMillis(9_600), policy.worstCaseBatchDuration(Duration.ofSeconds(3)));
     }
 }

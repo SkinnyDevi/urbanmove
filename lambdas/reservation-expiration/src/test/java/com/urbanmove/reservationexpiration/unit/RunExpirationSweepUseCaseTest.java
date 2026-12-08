@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.urbanmove.reservationexpiration.architecture.model.expiration.BatchSize;
 import com.urbanmove.reservationexpiration.architecture.model.expiration.ExpirationBatch;
 import com.urbanmove.reservationexpiration.architecture.model.expiration.ExpirationRunSummary;
 import com.urbanmove.reservationexpiration.architecture.ports.in.expiration.RunExpirationSweep;
@@ -32,6 +33,15 @@ final class RunExpirationSweepUseCaseTest {
 
     private static final Instant NOW = Instant.parse("2026-12-07T12:00:00Z");
     private static final UUID CORRELATION_ID = UUID.fromString("11111111-2222-4333-8444-555555555555");
+    private static final BatchSize BATCH_50 = new BatchSize(50);
+
+    private static List<String> ids(int count, String prefix) {
+        List<String> list = new ArrayList<>(count);
+        for (int i = 1; i <= count; i++) {
+            list.add("res-" + prefix + "-" + i);
+        }
+        return list;
+    }
 
     @Test
     void completesInSingleBatchWhenHasMoreIsFalse() {
@@ -39,7 +49,7 @@ final class RunExpirationSweepUseCaseTest {
                 new CallOutcome.Succeeded(new ExpirationBatch(2, List.of("res-1", "res-2"), false, NOW), 1));
         RunExpirationSweepUseCase useCase = new RunExpirationSweepUseCase(client, Duration.ofSeconds(15));
 
-        Result result = useCase.execute(new Command(CORRELATION_ID, 50, () -> 30_000L));
+        Result result = useCase.execute(new Command(CORRELATION_ID, BATCH_50, () -> 30_000L));
 
         Result.Completed completed = assertInstanceOf(Result.Completed.class, result);
         ExpirationRunSummary summary = completed.summary();
@@ -48,7 +58,7 @@ final class RunExpirationSweepUseCaseTest {
         assertEquals(1, summary.batchesProcessed());
         assertFalse(summary.hasMore());
         assertEquals(1, summary.totalAttempts());
-        assertEquals(List.of(new RecordedCall(CORRELATION_ID, 50)), client.calls());
+        assertEquals(List.of(new RecordedCall(CORRELATION_ID, BATCH_50)), client.calls());
     }
 
     @Test
@@ -57,7 +67,7 @@ final class RunExpirationSweepUseCaseTest {
                 new CallOutcome.Succeeded(new ExpirationBatch(0, List.of(), false, NOW), 1));
         RunExpirationSweepUseCase useCase = new RunExpirationSweepUseCase(client, Duration.ofSeconds(15));
 
-        Result result = useCase.execute(new Command(CORRELATION_ID, 50, () -> 30_000L));
+        Result result = useCase.execute(new Command(CORRELATION_ID, BATCH_50, () -> 30_000L));
 
         Result.Completed completed = assertInstanceOf(Result.Completed.class, result);
         assertEquals(0, completed.summary().totalExpired());
@@ -69,12 +79,12 @@ final class RunExpirationSweepUseCaseTest {
     @Test
     void loopsThroughMultipleBatchesUntilHasMoreIsFalse() {
         InMemoryReservationsClient client = new InMemoryReservationsClient(
-                new CallOutcome.Succeeded(new ExpirationBatch(50, List.of("res-1"), true, NOW), 1),
-                new CallOutcome.Succeeded(new ExpirationBatch(50, List.of("res-2"), true, NOW), 2),
-                new CallOutcome.Succeeded(new ExpirationBatch(12, List.of("res-3"), false, NOW), 1));
+                new CallOutcome.Succeeded(new ExpirationBatch(50, ids(50, "a"), true, NOW), 1),
+                new CallOutcome.Succeeded(new ExpirationBatch(50, ids(50, "b"), true, NOW), 2),
+                new CallOutcome.Succeeded(new ExpirationBatch(12, ids(12, "c"), false, NOW), 1));
         RunExpirationSweepUseCase useCase = new RunExpirationSweepUseCase(client, Duration.ofSeconds(15));
 
-        Result result = useCase.execute(new Command(CORRELATION_ID, 50, () -> 30_000L));
+        Result result = useCase.execute(new Command(CORRELATION_ID, BATCH_50, () -> 30_000L));
 
         Result.Completed completed = assertInstanceOf(Result.Completed.class, result);
         ExpirationRunSummary summary = completed.summary();
@@ -83,16 +93,16 @@ final class RunExpirationSweepUseCaseTest {
         assertFalse(summary.hasMore());
         assertEquals(4, summary.totalAttempts());
         assertEquals(3, client.calls().size());
-        assertTrue(client.calls().stream().allMatch(c -> c.correlationId().equals(CORRELATION_ID) && c.maxBatchSize() == 50));
+        assertTrue(client.calls().stream().allMatch(c -> c.correlationId().equals(CORRELATION_ID) && c.maxBatchSize().equals(BATCH_50)));
     }
 
     @Test
     void stopsEarlyBeforeFirstBatchWhenSafetyMarginAlreadyReached() {
         InMemoryReservationsClient client = new InMemoryReservationsClient(
-                new CallOutcome.Succeeded(new ExpirationBatch(5, List.of("res-1"), false, NOW), 1));
+                new CallOutcome.Succeeded(new ExpirationBatch(5, ids(5, "s"), false, NOW), 1));
         RunExpirationSweepUseCase useCase = new RunExpirationSweepUseCase(client, Duration.ofSeconds(15));
 
-        Result result = useCase.execute(new Command(CORRELATION_ID, 50, () -> 15_000L));
+        Result result = useCase.execute(new Command(CORRELATION_ID, BATCH_50, () -> 15_000L));
 
         Result.StoppedEarly stopped = assertInstanceOf(Result.StoppedEarly.class, result);
         assertEquals(StopReason.SAFETY_MARGIN_REACHED, stopped.reason());
@@ -106,14 +116,14 @@ final class RunExpirationSweepUseCaseTest {
     @Test
     void stopsEarlyBetweenBatchesWhenRemainingTimeDropsBelowSafetyMargin() {
         InMemoryReservationsClient client = new InMemoryReservationsClient(
-                new CallOutcome.Succeeded(new ExpirationBatch(50, List.of("res-1"), true, NOW), 1),
-                new CallOutcome.Succeeded(new ExpirationBatch(10, List.of("res-2"), false, NOW), 1));
+                new CallOutcome.Succeeded(new ExpirationBatch(50, ids(50, "m1"), true, NOW), 1),
+                new CallOutcome.Succeeded(new ExpirationBatch(10, ids(10, "m2"), false, NOW), 1));
         RunExpirationSweepUseCase useCase = new RunExpirationSweepUseCase(client, Duration.ofSeconds(15));
 
         Deque<Long> remaining = new ArrayDeque<>(List.of(25_000L, 14_999L));
         LongSupplier clock = remaining::removeFirst;
 
-        Result result = useCase.execute(new Command(CORRELATION_ID, 50, clock));
+        Result result = useCase.execute(new Command(CORRELATION_ID, BATCH_50, clock));
 
         Result.StoppedEarly stopped = assertInstanceOf(Result.StoppedEarly.class, result);
         assertEquals(StopReason.SAFETY_MARGIN_REACHED, stopped.reason());
@@ -127,12 +137,12 @@ final class RunExpirationSweepUseCaseTest {
     @Test
     void stopsEarlyWhenZeroProgressIsReportedWithHasMoreTrue() {
         InMemoryReservationsClient client = new InMemoryReservationsClient(
-                new CallOutcome.Succeeded(new ExpirationBatch(10, List.of("res-1"), true, NOW), 1),
+                new CallOutcome.Succeeded(new ExpirationBatch(10, ids(10, "z1"), true, NOW), 1),
                 new CallOutcome.Succeeded(new ExpirationBatch(0, List.of(), true, NOW), 1),
-                new CallOutcome.Succeeded(new ExpirationBatch(5, List.of("res-2"), false, NOW), 1));
+                new CallOutcome.Succeeded(new ExpirationBatch(5, ids(5, "z2"), false, NOW), 1));
         RunExpirationSweepUseCase useCase = new RunExpirationSweepUseCase(client, Duration.ofSeconds(15));
 
-        Result result = useCase.execute(new Command(CORRELATION_ID, 50, () -> 30_000L));
+        Result result = useCase.execute(new Command(CORRELATION_ID, BATCH_50, () -> 30_000L));
 
         Result.StoppedEarly stopped = assertInstanceOf(Result.StoppedEarly.class, result);
         assertEquals(StopReason.ZERO_PROGRESS_WITH_HAS_MORE, stopped.reason());
@@ -147,11 +157,11 @@ final class RunExpirationSweepUseCaseTest {
     void propagatesClientFailureWithAccumulatedTotals() {
         IOException cause = new IOException("connection reset");
         InMemoryReservationsClient client = new InMemoryReservationsClient(
-                new CallOutcome.Succeeded(new ExpirationBatch(30, List.of("res-1"), true, NOW), 1),
+                new CallOutcome.Succeeded(new ExpirationBatch(30, ids(30, "f1"), true, NOW), 1),
                 new CallOutcome.Failed(3, "reservations unavailable after 3 attempts", cause));
         RunExpirationSweepUseCase useCase = new RunExpirationSweepUseCase(client, Duration.ofSeconds(15));
 
-        Result result = useCase.execute(new Command(CORRELATION_ID, 50, () -> 30_000L));
+        Result result = useCase.execute(new Command(CORRELATION_ID, BATCH_50, () -> 30_000L));
 
         Result.Failed failed = assertInstanceOf(Result.Failed.class, result);
         assertEquals(CORRELATION_ID, failed.batchCorrelationId());
@@ -170,18 +180,21 @@ final class RunExpirationSweepUseCaseTest {
         assertEquals(List.of("res-1"), batch.reservationIds());
 
         assertThrows(IllegalArgumentException.class, () -> new ExpirationBatch(-1, List.of(), false, NOW));
+        assertThrows(IllegalArgumentException.class, () -> new ExpirationBatch(2, List.of("res-1"), false, NOW));
+        assertThrows(IllegalArgumentException.class, () -> new ExpirationBatch(2, List.of("res-1", "res-1"), false, NOW));
+        assertThrows(IllegalArgumentException.class, () -> new ExpirationBatch(1, List.of("invalid-id"), false, NOW));
         assertThrows(IllegalArgumentException.class, () -> new ExpirationRunSummary(CORRELATION_ID, -1, 0, false, 0));
         assertThrows(IllegalArgumentException.class, () -> new ExpirationRunSummary(CORRELATION_ID, 0, -1, false, 0));
         assertThrows(IllegalArgumentException.class, () -> new ExpirationRunSummary(CORRELATION_ID, 0, 0, false, -1));
-        assertThrows(IllegalArgumentException.class, () -> new Command(CORRELATION_ID, 0, () -> 10_000L));
-        assertThrows(IllegalArgumentException.class, () -> new Command(CORRELATION_ID, 201, () -> 10_000L));
+        assertThrows(IllegalArgumentException.class, () -> new BatchSize(0));
+        assertThrows(IllegalArgumentException.class, () -> new BatchSize(201));
         assertThrows(NullPointerException.class, () -> new RunExpirationSweepUseCase(null, Duration.ofSeconds(5)));
         assertThrows(NullPointerException.class, () -> new RunExpirationSweepUseCase(new InMemoryReservationsClient(), null));
         assertThrows(IllegalArgumentException.class,
                 () -> new RunExpirationSweepUseCase(new InMemoryReservationsClient(), Duration.ofMillis(-1)));
     }
 
-    private record RecordedCall(UUID correlationId, int maxBatchSize) {
+    private record RecordedCall(UUID correlationId, BatchSize maxBatchSize) {
     }
 
     private static final class InMemoryReservationsClient implements ReservationsExpirationClient {
@@ -193,7 +206,7 @@ final class RunExpirationSweepUseCaseTest {
         }
 
         @Override
-        public CallOutcome expireBatch(UUID batchCorrelationId, int maxBatchSize) {
+        public CallOutcome expireBatch(UUID batchCorrelationId, BatchSize maxBatchSize) {
             calls.add(new RecordedCall(batchCorrelationId, maxBatchSize));
             if (outcomes.isEmpty()) {
                 throw new AssertionError("Unexpected extra call to expireBatch");

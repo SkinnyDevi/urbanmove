@@ -3,6 +3,7 @@ package com.urbanmove.reservationexpiration.infrastructure.config;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import com.urbanmove.reservationexpiration.architecture.model.expiration.BatchSize;
 import java.net.URI;
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
@@ -22,7 +23,7 @@ final class LambdaComponentsTest {
                 "test-only-secret-with-at-least-32-bytes!!",
                 Duration.ofMillis(500),
                 3,
-                50,
+                new BatchSize(50),
                 Duration.ofSeconds(15));
 
         LambdaComponents components = LambdaComponents.create(config);

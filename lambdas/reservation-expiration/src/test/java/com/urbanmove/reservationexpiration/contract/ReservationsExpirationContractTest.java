@@ -11,6 +11,7 @@ import com.networknt.schema.Schema;
 import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SchemaRegistryConfig;
 import com.networknt.schema.SpecificationVersion;
+import com.urbanmove.reservationexpiration.architecture.model.expiration.BatchSize;
 import com.urbanmove.reservationexpiration.architecture.ports.out.reservations.ReservationsExpirationClient.CallOutcome;
 import com.urbanmove.reservationexpiration.infrastructure.config.LambdaConfig;
 import com.urbanmove.reservationexpiration.infrastructure.http.RetryPolicy;
@@ -92,7 +93,7 @@ final class ReservationsExpirationContractTest {
                     new ObjectMapper(),
                     wait -> {});
 
-            CallOutcome outcome = client.expireBatch(UUID.randomUUID(), 50);
+            CallOutcome outcome = client.expireBatch(UUID.randomUUID(), BatchSize.DEFAULT);
             assertInstanceOf(CallOutcome.Succeeded.class, outcome);
 
             String body = reservations.received().get(0).body();
@@ -126,7 +127,7 @@ final class ReservationsExpirationContractTest {
                         new ObjectMapper(),
                         wait -> {});
 
-                CallOutcome outcome = client.expireBatch(UUID.randomUUID(), 50);
+                CallOutcome outcome = client.expireBatch(UUID.randomUUID(), BatchSize.DEFAULT);
                 CallOutcome.Succeeded succeeded = assertInstanceOf(CallOutcome.Succeeded.class, outcome);
                 assertEquals(exampleNode.get("expiredCount").asInt(), succeeded.batch().expiredCount());
                 assertEquals(exampleNode.get("hasMore").asBoolean(), succeeded.batch().hasMore());
@@ -157,7 +158,7 @@ final class ReservationsExpirationContractTest {
                     new ObjectMapper(),
                     wait -> {});
 
-            CallOutcome outcome = client.expireBatch(UUID.randomUUID(), 50);
+            CallOutcome outcome = client.expireBatch(UUID.randomUUID(), BatchSize.DEFAULT);
             CallOutcome.Succeeded succeeded = assertInstanceOf(CallOutcome.Succeeded.class, outcome);
             assertEquals(2, succeeded.batch().expiredCount());
             assertEquals(List.of("res-0125", "res-0126"), succeeded.batch().reservationIds());

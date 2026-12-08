@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.urbanmove.reservationexpiration.architecture.model.expiration.BatchSize;
+import com.urbanmove.reservationexpiration.infrastructure.http.RetryPolicy;
 import java.net.URI;
 import java.time.Duration;
 import java.util.Map;
@@ -25,26 +27,56 @@ class LambdaConfigTest {
         assertEquals(VALID_SECRET, config.jwtSecret());
         assertEquals(Duration.ofMillis(3000), config.httpTimeout());
         assertEquals(3, config.maxAttempts());
-        assertEquals(50, config.maxBatchSize());
+        assertEquals(new BatchSize(50), config.maxBatchSize());
         assertEquals(Duration.ofMillis(15000), config.safetyMargin());
         assertEquals("svc-reservation-expiration", LambdaConfig.SERVICE_SUBJECT);
     }
 
     @Test
     void parsesCustomValuesWithinValidRanges() {
+        // MAX_ATTEMPTS=5, HTTP_TIMEOUT_MS=1 -> worstCase = 5*1 + (200+400+800+1600) = 3005 ms -> SAFETY_MARGIN_MS=3006
         LambdaConfig config = LambdaConfig.fromEnvironment(Map.of(
                 "RESERVATIONS_URL", "https://api.urbanmove.local/reservations",
                 "JWT_SECRET", VALID_SECRET,
                 "HTTP_TIMEOUT_MS", "1",
                 "MAX_ATTEMPTS", "5",
                 "MAX_BATCH_SIZE", "200",
-                "SAFETY_MARGIN_MS", "0"));
+                "SAFETY_MARGIN_MS", "3006"));
 
         assertEquals(URI.create("https://api.urbanmove.local/reservations"), config.reservationsUrl());
         assertEquals(Duration.ofMillis(1), config.httpTimeout());
         assertEquals(5, config.maxAttempts());
-        assertEquals(200, config.maxBatchSize());
-        assertEquals(Duration.ZERO, config.safetyMargin());
+        assertEquals(new BatchSize(200), config.maxBatchSize());
+        assertEquals(Duration.ofMillis(3006), config.safetyMargin());
+    }
+
+    @Test
+    void rejectsConfigurationWhenWorstCaseBatchIsGreaterThanOrEqualToSafetyMarginM1() {
+        // 3 * 3000 + 200 + 400 = 9600 ms
+        Duration worstCase3 = RetryPolicy.worstCaseBatchDuration(3, Duration.ofMillis(3000));
+        assertEquals(Duration.ofMillis(9600), worstCase3);
+
+        assertThrows(IllegalArgumentException.class, () -> LambdaConfig.fromEnvironment(Map.of(
+                "RESERVATIONS_URL", VALID_URL,
+                "JWT_SECRET", VALID_SECRET,
+                "HTTP_TIMEOUT_MS", "3000",
+                "MAX_ATTEMPTS", "3",
+                "SAFETY_MARGIN_MS", "9600")));
+        assertThrows(IllegalArgumentException.class, () -> LambdaConfig.fromEnvironment(Map.of(
+                "RESERVATIONS_URL", VALID_URL,
+                "JWT_SECRET", VALID_SECRET,
+                "HTTP_TIMEOUT_MS", "3000",
+                "MAX_ATTEMPTS", "5",
+                "SAFETY_MARGIN_MS", "15000")));
+
+        // Exactamente worstCase + 1 ms es válido
+        LambdaConfig accepted = LambdaConfig.fromEnvironment(Map.of(
+                "RESERVATIONS_URL", VALID_URL,
+                "JWT_SECRET", VALID_SECRET,
+                "HTTP_TIMEOUT_MS", "3000",
+                "MAX_ATTEMPTS", "3",
+                "SAFETY_MARGIN_MS", "9601"));
+        assertEquals(Duration.ofMillis(9601), accepted.safetyMargin());
     }
 
     @Test
