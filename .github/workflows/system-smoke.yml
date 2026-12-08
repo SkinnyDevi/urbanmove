@@ -56,7 +56,8 @@ jobs:
             http://localhost:8090/health \
             http://localhost:8091/health \
             http://localhost:8092/health \
-            http://localhost:8093/health; do
+            http://localhost:8093/health \
+            http://localhost:8094/health; do
             echo "Checking $url"
             curl -sf --max-time 5 "$url"
             echo
