@@ -518,6 +518,7 @@ components:
   schemas:
     RideId:
       type: string
+      maxLength: 64
       pattern: '^ride-[a-z0-9-]+$'
       description: Identificador del viaje.
       examples: ['ride-0456']

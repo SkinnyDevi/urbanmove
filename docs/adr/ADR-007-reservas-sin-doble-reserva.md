@@ -37,7 +37,7 @@ Al recibir `POST /reservations` (`createReservation`, rol `user`, `Idempotency-K
    - `Put` del agregado `RESERVATION#<reservationId>` en estado `ACTIVE` (ventana de vigencia de 15 min, `RESERVATION_TTL_MINUTES = 15`, atributo de negocio `holdExpiresAt` en texto ISO-8601 `S` —serializado como `expiresAt` en JSON/eventos— y `originCorrelationId`; sin atributo numérico `expiresAt` de TTL);
    - `Put` del candado de vehículo `VEHICLE#<vehicleId>#HOLD` (`reservationId`, `userId`, `holdExpiresAt` tipo `S`, sin TTL) con condición `attribute_not_exists(pk)`;
    - `Put` del candado de usuario `USER#<userId>#HOLD` (`reservationId`, `vehicleId`, `holdExpiresAt` tipo `S`, sin TTL) con condición `attribute_not_exists(pk)`;
-   - `ConditionCheck` `attribute_not_exists(pk)` sobre el marcador de viaje activo `VEHICLE#<vehicleId>#RIDE` (mantenido por los eventos `RideStarted` y `RideFinished`, ver §3);
+   - `ConditionCheck` `attribute_not_exists(pk) OR expiresAt < :nowEpoch` sobre el marcador de viaje activo `VEHICLE#<vehicleId>#RIDE` (mantenido por los eventos `RideStarted` y `RideFinished`, ver §3; ignora marcadores cuyo TTL defensivo `startedAt + 24 h` ya venció aunque DynamoDB aún no los haya purgado);
    - `Put` del registro `IDEMPOTENCY#<key>` (con atributo numérico `expiresAt` TTL de 24 h) con condición `attribute_not_exists(pk)`;
    - `Put` del evento `OUTBOX#VehicleReserved`.
 4. **Resolución determinista de contención:** ante N peticiones simultáneas sobre el mismo vehículo, DynamoDB garantiza que exactamente una transacción completa (`201 Created`) y las demás fallan su condición:

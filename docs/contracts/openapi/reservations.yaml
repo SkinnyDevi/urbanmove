@@ -13,7 +13,8 @@ info:
     `AVAILABLE`, y de ahí se obtienen `vehicleType` y `zoneId`) y ejecuta una única transacción
     `TransactWriteItems` en DynamoDB con el registro `RESERVATION#`, los candados de unicidad
     `VEHICLE#<id>#HOLD` y `USER#<id>#HOLD` (`attribute_not_exists`), una comprobación condicional
-    `attribute_not_exists` sobre el marcador de viaje activo `VEHICLE#<id>#RIDE`, el registro
+    `attribute_not_exists(pk) OR expiresAt < :nowEpoch` sobre el marcador de viaje activo
+    `VEHICLE#<id>#RIDE` (ignorando marcadores cuyo TTL defensivo de 24 h ya venció), el registro
     `IDEMPOTENCY#` y el evento `OUTBOX#VehicleReserved`.
 
     Expiración perezosa y automática (D3): cualquier lectura consistente (`getReservation`,
@@ -94,7 +95,8 @@ paths:
 
         La creación se persiste en una única `TransactWriteItems` con el agregado `RESERVATION#`, los
         candados `VEHICLE#<id>#HOLD` y `USER#<id>#HOLD` (`attribute_not_exists`), `ConditionCheck`
-        `attribute_not_exists` sobre `VEHICLE#<id>#RIDE` (viaje en curso conocido vía `RideStarted`),
+        `attribute_not_exists(pk) OR expiresAt < :nowEpoch` sobre `VEHICLE#<id>#RIDE` (viaje en
+        curso conocido vía `RideStarted`, ignorando marcadores cuyo TTL defensivo de 24 h ya venció),
         `IDEMPOTENCY#` y `OUTBOX#VehicleReserved`. La ventana de validez es de 15 minutos
         (`RESERVATION_TTL_MINUTES = 15`), con expiración perezosa si `expiresAt <= now`.
       parameters:
@@ -631,6 +633,7 @@ components:
           description: Momento UTC en que la reserva pasó a CONVERTED al iniciarse el viaje; null si el estado no es CONVERTED.
         rideId:
           type: [string, 'null']
+          maxLength: 64
           pattern: '^ride-[a-z0-9-]+$'
           description: Identificador del viaje asociado (mismo formato que RideStarted.payload.schema.json); null si no hay.
 
