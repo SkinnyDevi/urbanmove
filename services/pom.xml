@@ -30,6 +30,7 @@
     <module>profiles</module>
     <module>relocation</module>
     <module>reservations</module>
+    <module>rides</module>
     <module>telemetry</module>
     <module>zones</module>
   </modules>

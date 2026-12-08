@@ -1,0 +1,187 @@
+package com.urbanmove.rides.architecture.model.ride;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.urbanmove.rides.architecture.model.ParseResult;
+import com.urbanmove.rides.architecture.model.TransitionResult;
+import com.urbanmove.rides.architecture.model.vehicle.VehicleId;
+import com.urbanmove.rides.architecture.model.vehicle.VehicleType;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.Test;
+
+/** Pruebas del agregado `Ride` (matriz completa de estados), `RidePricingStrategy` (D6) y value objects. */
+final class RideStateMachineTest {
+
+    private static final Instant T0 = Instant.parse("2026-11-15T09:05:00.000Z");
+    private static final RidePricingRegistry PRICING = RidePricingRegistry.defaultRegistry();
+
+    @Test
+    void startProducesActiveRideAndRideStartedEvent() {
+        Ride.Started started = Ride.start(
+                new RideId("ride-0456"),
+                new VehicleId("veh-0042"),
+                VehicleType.SCOOTER,
+                new UserId("usr-0007"),
+                Optional.of(new ReservationId("res-0123")),
+                new ZoneId("tafira"),
+                T0);
+
+        assertEquals(1L, started.ride().version());
+        assertEquals(Optional.of(new ReservationId("res-0123")), started.ride().reservationId());
+        assertEquals(1, started.events().size());
+        DomainEvent.RideStarted event =
+                assertInstanceOf(DomainEvent.RideStarted.class, started.events().getFirst());
+        assertEquals(new RideId("ride-0456"), event.rideId());
+        assertEquals(Optional.of(new ReservationId("res-0123")), event.reservationId());
+        assertEquals(T0, event.startedAt());
+    }
+
+    @Test
+    void activeToFinishedTransitionComputesDurationCostAndEmitsRideFinished() {
+        Ride.Active active = Ride.start(
+                new RideId("ride-0456"),
+                new VehicleId("veh-0042"),
+                VehicleType.SCOOTER,
+                new UserId("usr-0007"),
+                Optional.of(new ReservationId("res-0123")),
+                new ZoneId("tafira"),
+                T0).ride();
+
+        // Ejemplo contrato rides.yaml: SCOOTER 1350 s = 23 min -> 1.00 + 23 * 0.17 = 4.91 EUR
+        Instant finishedAt = T0.plusSeconds(1350);
+        TransitionResult<Ride.Transitioned<Ride.Finished>, Ride.Action> result = active.finish(
+                new ZoneId("mesa-y-lopez"),
+                Optional.of(new DistanceKm(new BigDecimal("6.4"))),
+                finishedAt,
+                PRICING.forType(active.vehicleType()));
+
+        var transitioned = assertInstanceOf(TransitionResult.Transitioned.class, result);
+        @SuppressWarnings("unchecked")
+        Ride.Transitioned<Ride.Finished> payload = (Ride.Transitioned<Ride.Finished>) transitioned.value();
+        Ride.Finished finished = payload.ride();
+
+        assertEquals(2L, finished.version());
+        assertEquals(1350L, finished.durationSeconds());
+        assertEquals(new Money(new BigDecimal("4.91"), "EUR"), finished.preliminaryCost());
+        assertEquals(Optional.of(new DistanceKm(new BigDecimal("6.4"))), finished.distanceKm());
+
+        DomainEvent.RideFinished event =
+                assertInstanceOf(DomainEvent.RideFinished.class, payload.events().getFirst());
+        assertEquals(new ZoneId("mesa-y-lopez"), event.destinationZoneId());
+        assertEquals(new BigDecimal("4.91"), event.preliminaryCost().amount());
+        assertEquals("EUR", event.preliminaryCost().currency());
+    }
+
+    @Test
+    void finishedIsTerminalAndRejectsFinish() {
+        Ride.Active active = Ride.start(
+                new RideId("ride-0457"),
+                new VehicleId("veh-0018"),
+                VehicleType.BIKE,
+                new UserId("usr-0007"),
+                Optional.empty(),
+                new ZoneId("las-canteras"),
+                T0).ride();
+
+        var transitioned = assertInstanceOf(
+                TransitionResult.Transitioned.class,
+                active.finish(
+                        new ZoneId("tafira"),
+                        Optional.empty(),
+                        T0.plusSeconds(740),
+                        PRICING.forType(VehicleType.BIKE)));
+        @SuppressWarnings("unchecked")
+        Ride.Finished finished = ((Ride.Transitioned<Ride.Finished>) transitioned.value()).ride();
+
+        // Ejemplo contrato rides.yaml: BIKE 740 s = 13 min -> 0.50 + 13 * 0.10 = 1.80 EUR
+        assertEquals(new Money(new BigDecimal("1.80"), "EUR"), finished.preliminaryCost());
+
+        var rejected = assertInstanceOf(
+                TransitionResult.Rejected.class,
+                finished.finish(
+                        new ZoneId("triana"),
+                        Optional.empty(),
+                        T0.plusSeconds(900),
+                        PRICING.forType(VehicleType.BIKE)));
+        assertEquals(Ride.Action.FINISH, rejected.action());
+    }
+
+    @Test
+    void finishClampsNegativeClockSkewToZeroDuration() {
+        Ride.Active active = Ride.start(
+                new RideId("ride-skew"),
+                new VehicleId("veh-0018"),
+                VehicleType.BIKE,
+                new UserId("usr-0007"),
+                Optional.empty(),
+                new ZoneId("las-canteras"),
+                T0).ride();
+
+        var transitioned = assertInstanceOf(
+                TransitionResult.Transitioned.class,
+                active.finish(
+                        new ZoneId("las-canteras"),
+                        Optional.empty(),
+                        T0.minusSeconds(5),
+                        PRICING.forType(VehicleType.BIKE)));
+        @SuppressWarnings("unchecked")
+        Ride.Finished finished = ((Ride.Transitioned<Ride.Finished>) transitioned.value()).ride();
+        assertEquals(0L, finished.durationSeconds());
+        assertEquals(T0, finished.finishedAt());
+        assertEquals(new Money(new BigDecimal("0.50"), "EUR"), finished.preliminaryCost());
+    }
+
+    @Test
+    void pricingStrategyMatchesRulesJavaAndContractExamples() {
+        RidePricingStrategy bike = PRICING.forType(VehicleType.BIKE);
+        RidePricingStrategy scooter = PRICING.forType(VehicleType.SCOOTER);
+
+        assertEquals(new BigDecimal("0.50"), bike.calculate(0).amount());
+        assertEquals(new BigDecimal("0.60"), bike.calculate(1).amount());
+        assertEquals(new BigDecimal("0.60"), bike.calculate(60).amount());
+        assertEquals(new BigDecimal("0.70"), bike.calculate(61).amount());
+        assertEquals(new BigDecimal("1.80"), bike.calculate(740).amount());
+
+        assertEquals(new BigDecimal("1.00"), scooter.calculate(0).amount());
+        assertEquals(new BigDecimal("1.17"), scooter.calculate(1).amount());
+        assertEquals(new BigDecimal("1.17"), scooter.calculate(60).amount());
+        assertEquals(new BigDecimal("1.34"), scooter.calculate(61).amount());
+        assertEquals(new BigDecimal("4.91"), scooter.calculate(1350).amount());
+
+        assertEquals("EUR", scooter.calculate(1350).currency());
+        assertThrows(IllegalArgumentException.class, () -> bike.calculate(-1));
+    }
+
+    @Test
+    void pricingRegistrySupportsCustomStrategyExtension() {
+        RidePricingStrategy promoBike = new RidePricingStrategy() {
+            @Override
+            public VehicleType vehicleType() {
+                return VehicleType.BIKE;
+            }
+
+            @Override
+            public Money calculate(long durationSeconds) {
+                return Money.eur(BigDecimal.ZERO);
+            }
+        };
+        RidePricingRegistry custom = new RidePricingRegistry(List.of(promoBike));
+        assertEquals(new BigDecimal("0.00"), custom.forType(VehicleType.BIKE).calculate(600).amount());
+        assertThrows(IllegalStateException.class, () -> custom.forType(VehicleType.SCOOTER));
+    }
+
+    @Test
+    void valueObjectsValidateBounds() {
+        assertTrue(DistanceKm.parse(new BigDecimal("0")).equals(
+                new ParseResult.Valid<>(new DistanceKm(BigDecimal.ZERO))));
+        assertInstanceOf(ParseResult.Invalid.class, DistanceKm.parse(new BigDecimal("-0.1")));
+        assertThrows(IllegalArgumentException.class, () -> Money.eur(new BigDecimal("-1")));
+        assertEquals(new BigDecimal("1.24"), Money.eur(new BigDecimal("1.235")).amount());
+    }
+}
