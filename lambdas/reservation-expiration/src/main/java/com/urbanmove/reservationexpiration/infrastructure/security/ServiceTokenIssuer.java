@@ -1,4 +1,4 @@
-package com.urbanmove.reservationexpiration.infrastructure.http;
+package com.urbanmove.reservationexpiration.infrastructure.security;
 
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JOSEObjectType;
@@ -7,7 +7,6 @@ import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.crypto.MACSigner;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
-import com.urbanmove.reservationexpiration.infrastructure.security.JwtSecretPolicy;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;

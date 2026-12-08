@@ -9,7 +9,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -25,11 +24,6 @@ final class ArchitectureBoundariesTest {
     private static final Path INFRASTRUCTURE_ROOT = SERVICE_ROOT.resolve("infrastructure");
     private static final Pattern IMPORT_PATTERN =
             Pattern.compile("^\\s*import\\s+(?:static\\s+)?([^;]+);\\s*$");
-
-    private static final String HANDLER_REL = "infrastructure/in/lambda/ReservationExpirationHandler.java";
-    private static final Set<String> HANDLER_ALLOWED_CONFIG_IMPORTS = Set.of(
-            BASE_PACKAGE + ".infrastructure.config.LambdaComponents",
-            BASE_PACKAGE + ".infrastructure.config.LambdaConfig");
 
     @Test
     void architectureImportsOnlyJavaAndOwnArchitecturePackage() throws IOException {
@@ -85,7 +79,7 @@ final class ArchitectureBoundariesTest {
     }
 
     @Test
-    void infrastructureInDoesNotImportOutHealthOrConfigExceptLambdaEntryPoint() throws IOException {
+    void infrastructureInDoesNotImportOutHealthOrConfig() throws IOException {
         Path infraIn = INFRASTRUCTURE_ROOT.resolve("in");
         if (!Files.isDirectory(infraIn)) {
             return;
@@ -94,9 +88,6 @@ final class ArchitectureBoundariesTest {
         for (Path file : javaFilesUnder(infraIn)) {
             String rel = relative(file);
             for (String imported : readImports(file)) {
-                if (isAllowedHandlerConfigImport(rel, imported)) {
-                    continue;
-                }
                 if (imported.startsWith(BASE_PACKAGE + ".infrastructure.out.")
                         || imported.startsWith(BASE_PACKAGE + ".infrastructure.health.")
                         || imported.startsWith(BASE_PACKAGE + ".infrastructure.config.")) {
@@ -131,7 +122,7 @@ final class ArchitectureBoundariesTest {
     }
 
     @Test
-    void noInfrastructureOutsideConfigImportsConfigExceptLambdaEntryPoint() throws IOException {
+    void noInfrastructureOutsideConfigImportsConfig() throws IOException {
         if (!Files.isDirectory(INFRASTRUCTURE_ROOT)) {
             return;
         }
@@ -142,9 +133,6 @@ final class ArchitectureBoundariesTest {
                 continue;
             }
             for (String imported : readImports(file)) {
-                if (isAllowedHandlerConfigImport(rel, imported)) {
-                    continue;
-                }
                 if (imported.startsWith(BASE_PACKAGE + ".infrastructure.config.")) {
                     violations.add(rel + " -> " + imported);
                 }
@@ -152,8 +140,7 @@ final class ArchitectureBoundariesTest {
         }
         assertTrue(
                 violations.isEmpty(),
-                "Only infrastructure/config (and documented AWS Lambda entrypoint) may import infrastructure.config.*: "
-                        + violations);
+                "Only infrastructure/config may import infrastructure.config.*: " + violations);
     }
 
     @Test
@@ -244,14 +231,6 @@ final class ArchitectureBoundariesTest {
         assertTrue(
                 violations.isEmpty(),
                 "Objects.requireNonNull is only allowed in DI constructors (ADR-008 D6): " + violations);
-    }
-
-    /**
-     * Única excepción documentada en infrastructure/in: el entrypoint de AWS Lambda instancia su
-     * composición por contenedor desde el constructor sin argumentos vía Shared.INSTANCE.
-     */
-    private static boolean isAllowedHandlerConfigImport(String rel, String imported) {
-        return HANDLER_REL.equals(rel) && HANDLER_ALLOWED_CONFIG_IMPORTS.contains(imported);
     }
 
     private static String subfolderOf(Path root, Path file) {

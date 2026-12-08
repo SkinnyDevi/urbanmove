@@ -1,4 +1,4 @@
-package com.urbanmove.reservationexpiration.infrastructure.http;
+package com.urbanmove.reservationexpiration.infrastructure.security;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;

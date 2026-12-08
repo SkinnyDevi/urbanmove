@@ -2,7 +2,7 @@
 <!--
   Lambda reservation-expiration (bloque A): dispara periódicamente la expiración de reservas no
   confirmadas invocando el servicio reservations. Handler:
-  com.urbanmove.reservationexpiration.infrastructure.in.lambda.ReservationExpirationHandler::handleRequest
+  com.urbanmove.reservationexpiration.infrastructure.config.ReservationExpirationHandler::handleRequest
 -->
 <project xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
