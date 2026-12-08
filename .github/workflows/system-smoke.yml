@@ -36,7 +36,9 @@ jobs:
           SEED_USERS_PASSWORD="$(openssl rand -base64 24 | tr -d '\n')"
           echo "::add-mask::$JWT_SECRET"
           echo "::add-mask::$SEED_USERS_PASSWORD"
-          printf 'JWT_SECRET=%s\nSEED_USERS_PASSWORD=%s\nRESERVATION_TTL_MINUTES=1\n' \
+          # TTL=2 min (120 s) evita carreras entre la cancelación de RES_1 y su expiración en CI lento
+          # mientras mantiene la espera del barrido automático acotada (~225 s).
+          printf 'JWT_SECRET=%s\nSEED_USERS_PASSWORD=%s\nRESERVATION_TTL_MINUTES=2\n' \
             "$JWT_SECRET" "$SEED_USERS_PASSWORD" > .env
 
       - name: Boot Docker Compose stack
@@ -70,12 +72,6 @@ jobs:
           curl -sf --max-time 5 -H "Authorization: Bearer $TOKEN" http://localhost:8090/api/zones/zones > /dev/null
           echo "Verified authenticated proxy call to /api/zones/zones"
 
-      - name: Verify end-to-end user flow (identity + profiles + zones)
-        run: bash infra/local/smoke/user-flow.sh
-
-      - name: Verify end-to-end reservation flow (identity + availability + reservations + expiration Lambda)
-        run: bash infra/local/smoke/reservation-flow.sh
-
       - name: Verify LocalStack S3 Data Lake and Lambdas
         run: |
           docker compose exec -T localstack awslocal s3api head-bucket --bucket urbanmove-datalake
@@ -83,6 +79,12 @@ jobs:
           docker compose exec -T localstack awslocal lambda get-function --function-name analytics-ingestion > /dev/null
           docker compose exec -T localstack awslocal lambda get-function --function-name reservation-expiration > /dev/null
           echo "Verified LocalStack bucket and Lambdas"
+
+      - name: Verify end-to-end user flow (identity + profiles + zones)
+        run: bash infra/local/smoke/user-flow.sh
+
+      - name: Verify end-to-end reservation flow (identity + availability + reservations + expiration Lambda)
+        run: bash infra/local/smoke/reservation-flow.sh
 
       - name: Dump compose state and logs on failure
         if: failure()

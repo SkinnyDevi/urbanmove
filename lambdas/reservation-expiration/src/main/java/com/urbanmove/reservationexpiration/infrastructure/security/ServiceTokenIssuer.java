@@ -16,7 +16,7 @@ import java.util.Objects;
 
 /** Emisor de JWT de servicio HS256 recién firmado en cada invocación (rol admin). */
 public final class ServiceTokenIssuer {
-    private static final Duration TTL = Duration.ofMinutes(15);
+    public static final Duration TTL = Duration.ofSeconds(60);
 
     private final MACSigner signer;
     private final String subject;

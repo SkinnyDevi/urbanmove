@@ -20,7 +20,10 @@ AVAILABILITY_URL="${AVAILABILITY_URL:-http://localhost:8082}"
 RESERVATIONS_URL="${RESERVATIONS_URL:-http://localhost:8093}"
 RIDES_URL="${RIDES_URL:-http://localhost:8094}"
 POLL_TIMEOUT_SECONDS="${POLL_TIMEOUT_SECONDS:-30}"
-EXPIRATION_WAIT_SECONDS="${EXPIRATION_WAIT_SECONDS:-180}"
+EXPIRATION_WAIT_SECONDS="${EXPIRATION_WAIT_SECONDS:-}"
+EXPIRATION_TICK_SECONDS="${EXPIRATION_TICK_SECONDS:-60}"
+EXPIRATION_MARGIN_SECONDS="${EXPIRATION_MARGIN_SECONDS:-45}"
+MAX_AUTO_EXPIRATION_TTL_SECONDS="${MAX_AUTO_EXPIRATION_TTL_SECONDS:-300}"
 
 poll_reservation_status() {
   local reservation_id="$1"
@@ -209,24 +212,78 @@ http_call POST "${RESERVATIONS_URL}/reservations" \
   -d "{\"vehicleId\":\"${VEH_2}\"}"
 assert_status 201 "POST /reservations (${VEH_2})"
 RES_2="$(json_field reservationId)"
-echo "    -> 201 Created (reservationId=${RES_2}, expiresAt=$(json_field expiresAt))"
+RES_2_EXPIRES_AT="$(json_field expiresAt)"
+echo "    -> 201 Created (reservationId=${RES_2}, expiresAt=${RES_2_EXPIRES_AT})"
+
+# Calcula el plazo de espera a partir del expiresAt devuelto por el 201 + 1 tick de EventBridge + margen.
+# Falla enseguida si el TTL configurado (p. ej. 15 min por defecto) supera el límite o el timeout explícito.
+read -r REMAINING_SECS EFFECTIVE_EXPIRATION_WAIT < <(python3 - \
+  "$RES_2_EXPIRES_AT" "$EXPIRATION_TICK_SECONDS" "$EXPIRATION_MARGIN_SECONDS" \
+  "$MAX_AUTO_EXPIRATION_TTL_SECONDS" "$EXPIRATION_WAIT_SECONDS" <<'PY'
+import datetime, math, sys
+
+expires_raw, tick_s, margin_s, max_auto_ttl_s, override_raw = sys.argv[1:6]
+tick = int(tick_s)
+margin = int(margin_s)
+max_auto_ttl = int(max_auto_ttl_s)
+
+expires_at = datetime.datetime.fromisoformat(expires_raw.replace("Z", "+00:00"))
+now = datetime.datetime.now(datetime.timezone.utc)
+remaining = max(0, math.ceil((expires_at - now).total_seconds()))
+recommended_wait = remaining + tick + margin
+
+if override_raw:
+    wait = int(override_raw)
+    min_needed = remaining + tick
+    if wait < min_needed:
+        sys.exit(
+            f"EXPIRATION_WAIT_SECONDS={wait}s is too short for expiresAt={expires_raw} "
+            f"(expires in {remaining}s; need at least {min_needed}s = remaining + 1 tick). "
+            "Set RESERVATION_TTL_MINUTES=2 in .env or increase EXPIRATION_WAIT_SECONDS."
+        )
+else:
+    if remaining > max_auto_ttl:
+        sys.exit(
+            f"Reservation expires in {remaining}s (expiresAt={expires_raw}), which exceeds "
+            f"MAX_AUTO_EXPIRATION_TTL_SECONDS={max_auto_ttl}s (is RESERVATION_TTL_MINUTES still at 15?). "
+            "Set RESERVATION_TTL_MINUTES=2 in .env before starting Docker Compose, "
+            "or explicitly set EXPIRATION_WAIT_SECONDS."
+        )
+    wait = recommended_wait
+
+print(remaining, wait)
+PY
+)
+
 poll_vehicle_status "$VEH_2" "RESERVED" "$POLL_TIMEOUT_SECONDS"
-echo "    -> ${VEH_2} está RESERVED en availability; esperando barrido automático sin más comandos (timeout=${EXPIRATION_WAIT_SECONDS}s)..."
+echo "    -> ${VEH_2} está RESERVED en availability; esperando barrido automático sin más comandos (vence en ~${REMAINING_SECS}s, timeout=${EFFECTIVE_EXPIRATION_WAIT}s)..."
 # La expiración se comprueba porque availability vuelve a AVAILABLE (vía evento ReservationExpired
 # publicado por el barrido de la Lambda), NO con GET /reservations/{id} (que proyecta perezosamente).
-poll_vehicle_status "$VEH_2" "AVAILABLE" "$EXPIRATION_WAIT_SECONDS"
+poll_vehicle_status "$VEH_2" "AVAILABLE" "$EFFECTIVE_EXPIRATION_WAIT"
 echo "    -> ${VEH_2} volvió a AVAILABLE tras el barrido automático (ReservationExpired propagado)"
 
-echo "14/14 Verificando que reservation-expiration-dlq permanece vacía"
-if command -v docker >/dev/null 2>&1; then
-  DLQ_COUNT="$(docker compose exec -T localstack awslocal sqs get-queue-attributes \
-    --queue-url http://localhost:4566/000000000000/reservation-expiration-dlq \
-    --attribute-names ApproximateNumberOfMessages ApproximateNumberOfMessagesNotVisible \
-    --query 'Attributes.ApproximateNumberOfMessages' --output text 2>/dev/null || echo "")"
-  if [ -n "$DLQ_COUNT" ]; then
-    assert_eq "$DLQ_COUNT" "0" "reservation-expiration-dlq messages"
-    echo "    -> reservation-expiration-dlq vacía (0 mensajes)"
-  fi
+echo "14/14 Verificando que reservation-expiration-dlq permanece vacía (visibles + no visibles)"
+# Nota: con maximum_retry_attempts=2, un fallo asíncrono de Lambda tarda hasta ~192 s (~60 s + ~120 s
+# + tiempo de ejecución) en aterrizar en la DLQ; esta comprobación garantiza que no hay fallos previos
+# acumulados ni mensajes en vuelo en reservation-expiration-dlq.
+if ! command -v docker >/dev/null 2>&1; then
+  fail "docker CLI is required to verify reservation-expiration-dlq"
 fi
+DLQ_ATTRS_JSON="$(docker compose exec -T localstack awslocal sqs get-queue-attributes \
+  --queue-url http://localhost:4566/000000000000/reservation-expiration-dlq \
+  --attribute-names ApproximateNumberOfMessages ApproximateNumberOfMessagesNotVisible \
+  --output json)" || fail "Could not query reservation-expiration-dlq in LocalStack"
+DLQ_TOTAL="$(python3 - "$DLQ_ATTRS_JSON" <<'PY'
+import json, sys
+attrs = json.loads(sys.argv[1]).get("Attributes", {})
+if "ApproximateNumberOfMessages" not in attrs or "ApproximateNumberOfMessagesNotVisible" not in attrs:
+    sys.exit("Missing SQS queue attributes in response")
+visible = int(attrs["ApproximateNumberOfMessages"])
+in_flight = int(attrs["ApproximateNumberOfMessagesNotVisible"])
+print(visible + in_flight)
+PY
+)"
+assert_eq "$DLQ_TOTAL" "0" "reservation-expiration-dlq total messages (visible + not visible)"
+echo "    -> reservation-expiration-dlq vacía (0 mensajes visibles y 0 no visibles)"
 
 echo "End-to-end reservation flow smoke test PASSED!"

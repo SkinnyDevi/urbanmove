@@ -35,7 +35,7 @@ sequenceDiagram
                 H-->>LAMSVC: 200 OK (WARN, status=STOPPED_EARLY; siguiente minuto continúa)
             else Margen suficiente
                 UC->>HTTP: expireBatch(batchCorrelationId, maxBatchSize)
-                Note over HTTP: Firma JWT HS256 fresco (svc-reservation-expiration, admin, 15 min)
+                Note over HTTP: Firma JWT HS256 fresco (svc-reservation-expiration, admin, 60 s)
                 HTTP->>RES: POST /reservations/expirations {maxBatchSize} [JWT, X-Correlation-Id, timeout <= 3 s]
                 alt 200 OK (ExpirationBatchResult válido)
                     RES-->>HTTP: {expiredCount, reservationIds, hasMore, processedAt}
@@ -77,7 +77,7 @@ sequenceDiagram
 |---|---|---|
 | Propiedad de datos y eventos | La Lambda solo invoca `POST /reservations/expirations`; es `reservations` quien modifica DynamoDB y publica `ReservationExpired` con el `originCorrelationId` de cada reserva. | Respeta el aislamiento de base de datos ([ADR-001](../adr/ADR-001-base-de-datos-por-servicio.md)) y el `source` oficial `urbanmove.reservations` del catálogo AsyncAPI (D3). |
 | Arquitectura hexagonal (ADR-008) | `ReservationExpirationHandler` vive en `infrastructure/config/` (mismo papel que `<Servicio>Application`), aloja `Shared.INSTANCE` y delega en el adaptador primario puro `infrastructure/in/lambda/ExpirationEventAdapter`. El puerto `ReservationsExpirationClient` no expone ni HTTP ni JWT. | Cumple la regla D1 de ADR-008 con cero excepciones en `ArchitectureBoundariesTest` y mantiene `architecture/` 100 % libre de librerías externas. |
-| Autenticación de servicio | `ServiceTokenIssuer` firma un JWT HS256 fresco en cada petición (`sub = svc-reservation-expiration`, `roles = [admin]`, validez de 15 min) validando `JWT_SECRET` con `JwtSecretPolicy` (≥ 32 caracteres y ≥ 32 bytes UTF-8). | Coherente con D1 (`docs/plan-bloque-a.md`) y `reservations.yaml`. Nunca se reutiliza un token caducado entre invocaciones en caliente ni se registra el secreto en logs o `toString()`. |
+| Autenticación de servicio | `ServiceTokenIssuer` firma un JWT HS256 fresco en cada petición (`sub = svc-reservation-expiration`, `roles = [admin]`, validez de **60 s**) validando `JWT_SECRET` con `JwtSecretPolicy` (≥ 32 caracteres y ≥ 32 bytes UTF-8). | Coherente con D1 (`docs/plan-bloque-a.md`) y `reservations.yaml`, acotando al mínimo la ventana de exposición del token de servicio. Nunca se reutiliza un token caducado entre invocaciones en caliente ni se registra el secreto en logs o `toString()`. |
 | Margen de seguridad (`safetyMargin`) | Antes de cada lote, `RunExpirationSweepUseCase` comprueba `remainingTimeMillis <= safetyMargin` (15 s por defecto). Si no queda margen, devuelve `StoppedEarly(SAFETY_MARGIN_REACHED)`, registra `WARN` y termina **con éxito**. | Evita cortes abruptos por timeout de Lambda y falsos envíos a DLQ cuando hay picos de reservas vencidas; la ejecución del minuto siguiente continúa desde donde quedó. |
 | Guarda de progreso cero (M4) | Si `reservations` responde `200 OK` con `hasMore: true` y `expiredCount: 0`, el caso de uso devuelve `StoppedEarly(ZERO_PROGRESS_WITH_HAS_MORE)`, registra **`ERROR`** con campo estructurado `alert=EXPIRATION_ZERO_PROGRESS` y termina sin reintentar el bucle. | Impide bucles sin progreso hasta agotar el timeout y permite disparar alertas automáticas si la cabeza de `gsi1` queda bloqueada. |
 | Reintentos y DLQ | Reintentos transitorios acotados dentro de la invocación (`RetryPolicy`: máx. 3 intentos, timeout ≤ 3 s, *backoff* exponencial + *jitter*). Si falla el barrido, el adaptador lanza `ExpirationSweepFailedException` para que el **servicio AWS Lambda** reintente (`maximum_retry_attempts = 2`) y envíe el evento fallido a `reservation-expiration-dlq` mediante `destination_config.on_failure`. | El `DeadLetterConfig` del target de EventBridge solo captura fallos de entrega previos a la invocación; el destino `on_failure` de `event_invoke_config` garantiza que los fallos de ejecución lleguen a la DLQ (D3). |
@@ -180,27 +180,35 @@ A diferencia de una cola de eventos de negocio, los mensajes de `reservation-exp
 ### Recursos Terraform requeridos para AWS Academy (A-17)
 Cumpliendo estrictamente `AGENTS.md` §8 (**exclusivamente `data.aws_iam_role.lab_role.arn`**, **prohibido crear `aws_iam_role`**, **sin NAT Gateways ni EIPs** y tamaño mínimo):
 
+> **Requisito previo en AWS Academy:** comprobar antes del despliegue que `LabRole` permite crear, describir y eliminar interfaces de red elásticas (`ec2:CreateNetworkInterface`, `ec2:DescribeNetworkInterfaces`, `ec2:DeleteNetworkInterface`) para adjuntar la Lambda a la VPC (`vpc_config`).
+
 1. **`data "aws_iam_role" "lab_role"`**: consulta el rol preexistente `LabRole` (`name = "LabRole"`).
 2. **`aws_sqs_queue.reservation_expiration_dlq`**: cola `reservation-expiration-dlq` (retención estándar de 4 días, `345600 s`).
-3. **`aws_cloudwatch_log_group.reservation_expiration`**: `/aws/lambda/reservation-expiration` con retención acotada (p. ej. `7` días para contener costes en AWS Academy).
-4. **`aws_lambda_function.reservation_expiration`**:
+   - Nota operativa de observabilidad: con `maximum_retry_attempts = 2`, AWS Lambda reintenta ~60 s tras el primer fallo y ~120 s tras el segundo (~192 s en total contando ejecución + reintentos) antes de depositar el sobre de fallo en `reservation-expiration-dlq`; por ello una comprobación inmediata puede no reflejar todavía un fallo ocurrido en los últimos ~192 s.
+3. **`aws_sqs_queue_policy.reservation_expiration_dlq_eventbridge`**: política sobre `reservation-expiration-dlq` que autoriza a `events.amazonaws.com` la acción `sqs:SendMessage` condicionada a `aws:SourceArn = aws_cloudwatch_event_rule.reservation_expiration_schedule.arn` (requerida para el `dead_letter_config` del target de EventBridge).
+4. **`aws_cloudwatch_log_group.reservation_expiration`**: `/aws/lambda/reservation-expiration` creado **de antemano** con retención acotada (`7` días para contener costes en AWS Academy).
+5. **`aws_security_group.reservation_expiration_lambda`**: Security Group propio para la Lambda dentro de la VPC, con egress restringido exclusivamente al Security Group del servicio `reservations` en el puerto `8080` (y sin exponer `/reservations/expirations` a Internet).
+6. **`aws_lambda_function.reservation_expiration`**:
    - `function_name = "reservation-expiration"`
    - `role = data.aws_iam_role.lab_role.arn`
    - `runtime = "java21"`
    - `handler = "com.urbanmove.reservationexpiration.infrastructure.config.ReservationExpirationHandler::handleRequest"`
    - `filename = ".../lambdas/reservation-expiration/target/reservation-expiration.jar"` + `source_code_hash = filebase64sha256(...)`
-   - `memory_size = 256`, `timeout = 30` (tamaño mínimo operativo; sin VPC/NAT Gateway — invoca el endpoint público/ALB de `reservations` con seguridad por JWT + TLS/SG)
-   - `environment.variables`: `RESERVATIONS_URL`, `JWT_SECRET` (inyectado mediante variable sensible de Terraform, nunca en el repositorio), `HTTP_TIMEOUT_MS = "3000"`, `MAX_ATTEMPTS = "3"`, `MAX_BATCH_SIZE = "50"`, `SAFETY_MARGIN_MS = "15000"`.
-5. **`aws_lambda_function_event_invoke_config.reservation_expiration`**:
+   - `memory_size = 256`, `timeout = 30`
+   - `vpc_config { subnet_ids = [...], security_group_ids = [aws_security_group.reservation_expiration_lambda.id] }` (dentro de la VPC, **sin NAT Gateway**; la Lambda solo hace llamadas internas a `reservations` dentro de la VPC).
+   - `depends_on = [aws_cloudwatch_log_group.reservation_expiration]` (garantiza que la retención de 7 días ya existe antes del primer log).
+   - `environment.variables`: `RESERVATIONS_URL` apuntando a una **URL interna estable** resuelta por AWS Cloud Map (`http://reservations.urbanmove.local:8080`) o un ALB interno (`internal = true`), `JWT_SECRET` (inyectado mediante variable sensible de Terraform, nunca en el repositorio), `HTTP_TIMEOUT_MS = "3000"`, `MAX_ATTEMPTS = "3"`, `MAX_BATCH_SIZE = "50"`, `SAFETY_MARGIN_MS = "15000"`.
+7. **`aws_lambda_function_event_invoke_config.reservation_expiration`**:
    - `function_name = aws_lambda_function.reservation_expiration.function_name`
    - `maximum_retry_attempts = 2`
+   - `maximum_event_age_in_seconds = 240` (acotado a pocos minutos: con disparo cada 60 s evita acumular eventos obsoletos)
    - `destination_config { on_failure { destination = aws_sqs_queue.reservation_expiration_dlq.arn } }`
-6. **`aws_cloudwatch_event_rule.reservation_expiration_schedule`**:
+8. **`aws_cloudwatch_event_rule.reservation_expiration_schedule`**:
    - `name = "urbanmove-reservation-expiration-schedule"`
    - `schedule_expression = "rate(1 minute)"`
-7. **`aws_cloudwatch_event_target.reservation_expiration`**:
+9. **`aws_cloudwatch_event_target.reservation_expiration`**:
    - `rule = aws_cloudwatch_event_rule.reservation_expiration_schedule.name`
    - `arn = aws_lambda_function.reservation_expiration.arn`
    - `dead_letter_config { arn = aws_sqs_queue.reservation_expiration_dlq.arn }` (fallos de entrega de EventBridge)
-8. **`aws_lambda_permission.allow_eventbridge_reservation_expiration`**:
-   - `action = "lambda:InvokeFunction"`, `principal = "events.amazonaws.com"`, `source_arn = aws_cloudwatch_event_rule.reservation_expiration_schedule.arn`.
+10. **`aws_lambda_permission.allow_eventbridge_reservation_expiration`**:
+    - `action = "lambda:InvokeFunction"`, `principal = "events.amazonaws.com"`, `source_arn = aws_cloudwatch_event_rule.reservation_expiration_schedule.arn`.

@@ -12,20 +12,52 @@ cleanup() {
   rm -f "$BODY_FILE"
 }
 
+redact_body_file() {
+  python3 - "$BODY_FILE" <<'PY'
+import json, re, sys
+
+raw = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+SENSITIVE_KEYS = {"accessToken", "refreshToken", "token", "password", "jwtSecret"}
+
+def redact(obj):
+    if isinstance(obj, dict):
+        return {
+            k: ("[REDACTED]" if k in SENSITIVE_KEYS else redact(v))
+            for k, v in obj.items()
+        }
+    if isinstance(obj, list):
+        return [redact(item) for item in obj]
+    return obj
+
+try:
+    parsed = json.loads(raw)
+    print(json.dumps(redact(parsed), ensure_ascii=False))
+except Exception:
+    if any(k in raw for k in SENSITIVE_KEYS):
+        print(re.sub(r'("(?:accessToken|refreshToken|token|password|jwtSecret)"\s*:\s*)"[^"]*"', r'\1"[REDACTED]"', raw))
+    else:
+        print(raw)
+PY
+}
+
 dump_diagnostics() {
   if [ "$DUMPED" -ne 0 ]; then
     return 0
   fi
   DUMPED=1
   if [ -s "$BODY_FILE" ]; then
-    echo "Last response body:" >&2
-    cat "$BODY_FILE" >&2
+    echo "Last response body (sensitive fields redacted):" >&2
+    redact_body_file >&2 || echo "[unable to print redacted body]" >&2
     echo >&2
   fi
   if command -v docker >/dev/null 2>&1; then
-    echo "--- docker compose logs ${SMOKE_LOG_SERVICES} (tail 80) ---" >&2
+    echo "--- docker compose logs ${SMOKE_LOG_SERVICES} localstack (tail 80) ---" >&2
     # shellcheck disable=SC2086
-    docker compose logs --tail=80 ${SMOKE_LOG_SERVICES} >&2 || true
+    docker compose logs --tail=80 ${SMOKE_LOG_SERVICES} localstack >&2 || true
+    echo "--- localstack:/tmp/activate-reservation-expiration.log ---" >&2
+    docker compose exec -T localstack bash -c \
+      'if [ -f /tmp/activate-reservation-expiration.log ]; then cat /tmp/activate-reservation-expiration.log; else echo "(not found)"; fi' \
+      >&2 || true
   fi
 }
 
@@ -72,6 +104,8 @@ http_call() {
   local method="$1"
   local url="$2"
   shift 2
+  STATUS=""
+  : > "$BODY_FILE"
   STATUS="$(curl -sS --max-time 10 -o "$BODY_FILE" -w '%{http_code}' -X "$method" "$url" "$@")"
 }
 
@@ -79,7 +113,7 @@ assert_status() {
   local expected="$1"
   local label="$2"
   if [ "$STATUS" != "$expected" ]; then
-    fail "Expected HTTP ${expected} for ${label}, got ${STATUS}"
+    fail "Expected HTTP ${expected} for ${label}, got ${STATUS:-<none>}"
   fi
 }
 

@@ -108,7 +108,7 @@ final class HttpReservationsExpirationClientTest {
         JWTClaimsSet claims = jwt.getJWTClaimsSet();
         assertEquals("svc-reservation-expiration", claims.getSubject());
         assertEquals(List.of("admin"), claims.getStringListClaim("roles"));
-        assertEquals(Duration.ofMinutes(15), Duration.between(
+        assertEquals(Duration.ofSeconds(60), Duration.between(
                 claims.getIssueTime().toInstant(),
                 claims.getExpirationTime().toInstant()));
 

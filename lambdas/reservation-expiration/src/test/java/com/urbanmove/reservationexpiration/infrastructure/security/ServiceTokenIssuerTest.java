@@ -41,7 +41,7 @@ class ServiceTokenIssuerTest {
         assertEquals("svc-reservation-expiration", claims.getSubject());
         assertEquals(List.of("admin"), claims.getStringListClaim("roles"));
         assertEquals(now, claims.getIssueTime().toInstant());
-        assertEquals(Duration.ofMinutes(15), Duration.between(
+        assertEquals(Duration.ofSeconds(60), Duration.between(
                 claims.getIssueTime().toInstant(),
                 claims.getExpirationTime().toInstant()));
     }
@@ -59,7 +59,7 @@ class ServiceTokenIssuerTest {
         assertNotEquals(first, second);
         JWTClaimsSet secondClaims = SignedJWT.parse(second.substring("Bearer ".length())).getJWTClaimsSet();
         assertEquals(t0.plusSeconds(1), secondClaims.getIssueTime().toInstant());
-        assertEquals(t0.plusSeconds(1).plus(Duration.ofMinutes(15)), secondClaims.getExpirationTime().toInstant());
+        assertEquals(t0.plusSeconds(1).plus(Duration.ofSeconds(60)), secondClaims.getExpirationTime().toInstant());
     }
 
     @Test
