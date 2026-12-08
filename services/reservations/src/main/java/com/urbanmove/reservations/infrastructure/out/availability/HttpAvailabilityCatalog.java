@@ -14,15 +14,22 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Objects;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/** Adaptador HTTP del puerto AvailabilityCatalog con timeout de 3 s y reintentos con backoff exponencial y jitter. */
+/**
+ * Adaptador HTTP del puerto AvailabilityCatalog con timeout por intento (≤ 3 s),
+ * plazo total acotado (defecto 5 s) y reintentos con backoff exponencial y jitter.
+ */
 public final class HttpAvailabilityCatalog implements AvailabilityCatalog {
+
+    public static final Duration DEFAULT_TOTAL_DEADLINE = Duration.ofSeconds(5);
 
     private static final Logger log = LoggerFactory.getLogger(HttpAvailabilityCatalog.class);
     private static final int MAX_ATTEMPTS = 3;
@@ -32,6 +39,8 @@ public final class HttpAvailabilityCatalog implements AvailabilityCatalog {
     private final String normalizedBaseUrl;
     private final Duration timeout;
     private final Duration baseDelay;
+    private final Duration totalDeadline;
+    private final Clock clock;
     private final Supplier<RequestContext> requestContextSupplier;
 
     public HttpAvailabilityCatalog(
@@ -41,34 +50,63 @@ public final class HttpAvailabilityCatalog implements AvailabilityCatalog {
             Duration timeout,
             Duration baseDelay,
             Supplier<RequestContext> requestContextSupplier) {
+        this(
+                http,
+                json,
+                availabilityUrl,
+                timeout,
+                baseDelay,
+                DEFAULT_TOTAL_DEADLINE,
+                Clock.systemUTC(),
+                requestContextSupplier);
+    }
+
+    public HttpAvailabilityCatalog(
+            HttpClient http,
+            ObjectMapper json,
+            URI availabilityUrl,
+            Duration timeout,
+            Duration baseDelay,
+            Duration totalDeadline,
+            Clock clock,
+            Supplier<RequestContext> requestContextSupplier) {
         this.http = Objects.requireNonNull(http, "http");
         this.json = Objects.requireNonNull(json, "json");
         this.normalizedBaseUrl =
                 stripTrailingSlashes(Objects.requireNonNull(availabilityUrl, "availabilityUrl").toString());
         this.timeout = Objects.requireNonNull(timeout, "timeout");
         this.baseDelay = Objects.requireNonNull(baseDelay, "baseDelay");
+        this.totalDeadline = Objects.requireNonNull(totalDeadline, "totalDeadline");
+        this.clock = Objects.requireNonNull(clock, "clock");
         this.requestContextSupplier = Objects.requireNonNull(requestContextSupplier, "requestContextSupplier");
+        if (timeout.isNegative() || timeout.isZero()) {
+            throw new IllegalArgumentException("timeout must be positive");
+        }
+        if (baseDelay.isNegative()) {
+            throw new IllegalArgumentException("baseDelay must be >= 0");
+        }
+        if (totalDeadline.isNegative() || totalDeadline.isZero()) {
+            throw new IllegalArgumentException("totalDeadline must be positive");
+        }
     }
 
     @Override
     public VehicleCheckResult checkVehicle(VehicleId vehicleId) {
         URI targetUri = URI.create(normalizedBaseUrl + "/availability/vehicles/" + vehicleId.value());
-        HttpRequest.Builder builder = HttpRequest.newBuilder(targetUri)
-                .timeout(timeout)
-                .GET();
         RequestContext context = requestContextSupplier.get();
-        if (context != null) {
-            if (context.authorizationHeader() != null && !context.authorizationHeader().isBlank()) {
-                builder.header("Authorization", context.authorizationHeader());
-            }
-            if (context.correlationId() != null && !context.correlationId().isBlank()) {
-                builder.header("X-Correlation-Id", context.correlationId());
-            }
-        }
-        HttpRequest request = builder.build();
+        Instant deadline = clock.instant().plus(totalDeadline);
 
         String lastProblem = "unknown";
+        int executedAttempts = 0;
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+            Duration remaining = Duration.between(clock.instant(), deadline);
+            if (remaining.isNegative() || remaining.isZero()) {
+                lastProblem = "total deadline exceeded";
+                break;
+            }
+            Duration attemptTimeout = remaining.compareTo(timeout) < 0 ? remaining : timeout;
+            HttpRequest request = buildRequest(targetUri, attemptTimeout, context);
+            executedAttempts++;
             try {
                 HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
                 int status = response.statusCode();
@@ -106,16 +144,32 @@ public final class HttpAvailabilityCatalog implements AvailabilityCatalog {
                         .log("Availability check interrupted");
                 return new VehicleCheckResult.Unavailable();
             }
-            if (attempt < MAX_ATTEMPTS && !pause(attempt)) {
-                return new VehicleCheckResult.Unavailable();
+            if (attempt < MAX_ATTEMPTS && !pause(attempt, deadline)) {
+                lastProblem = "total deadline exceeded";
+                break;
             }
         }
         log.atWarn()
                 .addKeyValue("vehicleId", vehicleId.value())
-                .addKeyValue("attempts", MAX_ATTEMPTS)
+                .addKeyValue("attempts", executedAttempts)
                 .addKeyValue("reason", lastProblem)
                 .log("Availability service unavailable after retries");
         return new VehicleCheckResult.Unavailable();
+    }
+
+    private static HttpRequest buildRequest(URI targetUri, Duration requestTimeout, RequestContext context) {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(targetUri)
+                .timeout(requestTimeout)
+                .GET();
+        if (context != null) {
+            if (context.authorizationHeader() != null && !context.authorizationHeader().isBlank()) {
+                builder.header("Authorization", context.authorizationHeader());
+            }
+            if (context.correlationId() != null && !context.correlationId().isBlank()) {
+                builder.header("X-Correlation-Id", context.correlationId());
+            }
+        }
+        return builder.build();
     }
 
     private VehicleCheckResult parseAvailabilityBody(VehicleId vehicleId, String body) {
@@ -168,15 +222,22 @@ public final class HttpAvailabilityCatalog implements AvailabilityCatalog {
         return value != null && value.isTextual() ? value.asText() : null;
     }
 
-    private boolean pause(int attempt) {
+    private boolean pause(int attempt, Instant deadline) {
+        Duration remaining = Duration.between(clock.instant(), deadline);
+        if (remaining.isNegative() || remaining.isZero()) {
+            return false;
+        }
         long maxMs = Math.max(0L, baseDelay.toMillis() << (attempt - 1));
         if (maxMs == 0L) {
             return true;
         }
         long sleepMs = ThreadLocalRandom.current().nextLong(maxMs + 1);
+        if (sleepMs >= remaining.toMillis()) {
+            return false;
+        }
         try {
             Thread.sleep(sleepMs);
-            return true;
+            return clock.instant().isBefore(deadline);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return false;

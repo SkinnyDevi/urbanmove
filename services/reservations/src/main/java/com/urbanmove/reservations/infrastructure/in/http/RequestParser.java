@@ -13,6 +13,7 @@ import com.urbanmove.reservations.architecture.model.reservation.UserId;
 import com.urbanmove.reservations.architecture.model.reservation.ZoneId;
 import com.urbanmove.reservations.architecture.model.vehicle.VehicleId;
 import com.urbanmove.reservations.architecture.ports.in.reservation.ListReservations;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.Iterator;
@@ -114,12 +115,13 @@ public final class RequestParser {
             checkUnknownFields(object, EXPIRE_FIELDS, errors);
             if (object.has("maxBatchSize")) {
                 JsonNode node = object.get("maxBatchSize");
-                if (node == null || !node.isIntegralNumber()) {
+                Optional<Long> exactInteger = tryExactInteger(node);
+                if (exactInteger.isEmpty()) {
                     errors.add(new ApiProblem.FieldError(
                             "maxBatchSize",
                             "must be an integer between " + MIN_BATCH_SIZE + " and " + MAX_BATCH_SIZE));
                 } else {
-                    long value = node.longValue();
+                    long value = exactInteger.get();
                     if (value < MIN_BATCH_SIZE || value > MAX_BATCH_SIZE) {
                         errors.add(new ApiProblem.FieldError(
                                 "maxBatchSize",
@@ -135,6 +137,21 @@ public final class RequestParser {
             throw ApiProblem.validation(errors);
         }
         return maxBatchSize;
+    }
+
+    private static Optional<Long> tryExactInteger(JsonNode node) {
+        if (node == null || !node.isNumber()) {
+            return Optional.empty();
+        }
+        if (node.isIntegralNumber()) {
+            return node.canConvertToLong() ? Optional.of(node.longValue()) : Optional.empty();
+        }
+        try {
+            BigDecimal decimal = node.decimalValue();
+            return Optional.of(decimal.longValueExact());
+        } catch (ArithmeticException ignored) {
+            return Optional.empty();
+        }
     }
 
     public ReservationId parseReservationId(String rawReservationId) {

@@ -66,6 +66,18 @@ final class TokenVerifierTest {
         assertEquals(
                 HttpStatus.UNAUTHORIZED,
                 assertThrows(ApiProblem.class, () -> verifier.verify("Bearer " + invalidSub)).status());
+
+        // Token sin claim obligatoria iat (common.yaml) debe rechazarse con 401
+        JWTClaimsSet withoutIat = new JWTClaimsSet.Builder()
+                .subject("usr-0007")
+                .claim("roles", List.of("user"))
+                .expirationTime(Date.from(Instant.now().plusSeconds(300)))
+                .build();
+        SignedJWT jwtWithoutIat = new SignedJWT(new JWSHeader(JWSAlgorithm.HS256), withoutIat);
+        jwtWithoutIat.sign(new MACSigner(SECRET.getBytes(StandardCharsets.UTF_8)));
+        assertEquals(
+                HttpStatus.UNAUTHORIZED,
+                assertThrows(ApiProblem.class, () -> verifier.verify("Bearer " + jwtWithoutIat.serialize())).status());
     }
 
     @Test

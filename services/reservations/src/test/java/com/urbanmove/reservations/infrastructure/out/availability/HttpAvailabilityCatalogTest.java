@@ -163,4 +163,48 @@ final class HttpAvailabilityCatalogTest {
             server.stop(0);
         }
     }
+
+    @Test
+    void stopsRetryingWhenTotalDeadlineIsExhaustedB7() throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            calls.incrementAndGet();
+            try {
+                Thread.sleep(220);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+            exchange.sendResponseHeaders(503, -1);
+            exchange.close();
+        });
+        server.start();
+        try {
+            HttpAvailabilityCatalog catalog = new HttpAvailabilityCatalog(
+                    HTTP,
+                    JSON,
+                    URI.create("http://127.0.0.1:" + server.getAddress().getPort()),
+                    Duration.ofSeconds(2),
+                    Duration.ofMillis(20),
+                    Duration.ofMillis(250),
+                    java.time.Clock.systemUTC(),
+                    () -> null);
+
+            long startedNanos = System.nanoTime();
+            assertInstanceOf(
+                    AvailabilityCatalog.VehicleCheckResult.Unavailable.class,
+                    catalog.checkVehicle(VEH_ID));
+            long elapsedMs = Duration.ofNanos(System.nanoTime() - startedNanos).toMillis();
+
+            // Con 220 ms por respuesta y deadline total de 250 ms, el plazo total corta antes de completar los 3 intentos (660+ ms)
+            org.junit.jupiter.api.Assertions.assertTrue(
+                    calls.get() <= 2, "Expected retries to stop before 3rd attempt, got " + calls.get());
+            org.junit.jupiter.api.Assertions.assertTrue(
+                    elapsedMs < 500, "Expected bounded total duration, got " + elapsedMs + " ms");
+            org.junit.jupiter.api.Assertions.assertTrue(
+                    HttpAvailabilityCatalog.DEFAULT_TOTAL_DEADLINE.compareTo(Duration.ofSeconds(5)) <= 0);
+        } finally {
+            server.stop(0);
+        }
+    }
 }
