@@ -1,11 +1,16 @@
 package com.urbanmove.reservations.infrastructure.in.http;
 
+import com.urbanmove.reservations.architecture.model.reservation.ReservationId;
+import com.urbanmove.reservations.architecture.model.reservation.UserId;
+import com.urbanmove.reservations.architecture.model.vehicle.VehicleId;
+import com.urbanmove.reservations.architecture.model.vehicle.VehicleState;
 import io.javalin.http.HttpStatus;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 
 /** Error HTTP estructurado conforme a RFC 7807 (Problem Details). */
 public final class ApiProblem extends RuntimeException {
@@ -94,6 +99,44 @@ public final class ApiProblem extends RuntimeException {
                 "Invalid state transition",
                 detail,
                 extra);
+    }
+
+    public static ApiProblem vehicleNotAvailable(
+            VehicleId vehicleId, Optional<VehicleState> currentState) {
+        Map<String, Object> extra = new LinkedHashMap<>();
+        extra.put("vehicleId", vehicleId.value());
+        currentState.ifPresent(state -> extra.put("currentState", state.name()));
+        String detail = currentState
+                .map(state -> "Vehicle " + vehicleId.value()
+                        + " is currently " + state.name() + " and cannot be reserved.")
+                .orElse("Vehicle " + vehicleId.value() + " is not available for reservation.");
+        return new ApiProblem(
+                HttpStatus.CONFLICT,
+                "/problems/vehicle-not-available",
+                "Vehicle not available",
+                detail,
+                extra);
+    }
+
+    public static ApiProblem activeReservationExists(
+            UserId userId, Optional<ReservationId> existingReservationId) {
+        Map<String, Object> extra = new LinkedHashMap<>();
+        existingReservationId.ifPresent(id -> extra.put("existingReservationId", id.value()));
+        return new ApiProblem(
+                HttpStatus.CONFLICT,
+                "/problems/active-reservation-exists",
+                "Active reservation already exists",
+                "User " + userId.value() + " already holds an active reservation.",
+                extra);
+    }
+
+    public static ApiProblem idempotencyKeyReused() {
+        return new ApiProblem(
+                HttpStatus.CONFLICT,
+                "/problems/idempotency-key-reused",
+                "Idempotency key reused",
+                "Idempotency-Key was already used for a different request.",
+                Map.of());
     }
 
     public static ApiProblem dependencyUnavailable(String detail) {

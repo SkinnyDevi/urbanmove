@@ -43,6 +43,15 @@ public final class ReservationsHttpApi {
             TokenVerifier tokenVerifier,
             Handler healthHandler,
             RequestContextHolder requestContextHolder) {
+        return create(json, tokenVerifier, healthHandler, requestContextHolder, null);
+    }
+
+    public static Javalin create(
+            ObjectMapper json,
+            TokenVerifier tokenVerifier,
+            Handler healthHandler,
+            RequestContextHolder requestContextHolder,
+            ReservationHandlers handlers) {
         Objects.requireNonNull(json, "json");
         Objects.requireNonNull(tokenVerifier, "tokenVerifier");
         Objects.requireNonNull(healthHandler, "healthHandler");
@@ -58,6 +67,26 @@ public final class ReservationsHttpApi {
             config.routes.after(ctx -> clearRequestContext(requestContextHolder));
 
             config.routes.get("/health", healthHandler);
+
+            if (handlers != null) {
+                config.routes.post("/reservations", handlers::create, HttpRole.HUMAN_USER);
+                config.routes.get("/reservations", handlers::list, HttpRole.USER, HttpRole.ADMIN);
+                config.routes.post("/reservations/expirations", handlers::expire, HttpRole.ADMIN);
+                config.routes.get(
+                        "/reservations/vehicles/{vehicleId}/hold",
+                        handlers::getVehicleHold,
+                        HttpRole.USER,
+                        HttpRole.MAINTENANCE,
+                        HttpRole.ADMIN);
+                config.routes.get(
+                        "/reservations/{reservationId}",
+                        handlers::getById,
+                        HttpRole.USER,
+                        HttpRole.MAINTENANCE,
+                        HttpRole.ADMIN);
+                config.routes.post(
+                        "/reservations/{reservationId}/cancel", handlers::cancel, HttpRole.HUMAN_USER);
+            }
 
             config.routes.exception(ApiProblem.class, (e, ctx) ->
                     problem(ctx, e.status(), e.type(), e.title(), e.getMessage(), e.extensions()));
