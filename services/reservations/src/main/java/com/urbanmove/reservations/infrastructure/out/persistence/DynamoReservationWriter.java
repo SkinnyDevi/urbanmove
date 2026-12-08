@@ -587,7 +587,9 @@ public final class DynamoReservationWriter implements ReservationWriter {
                 }
                 throw e;
             } catch (TransactionCanceledException e) {
-                if (hasTransactionConflict(e.cancellationReasons()) && attempt < conflictRetries) {
+                if (hasTransactionConflict(e.cancellationReasons())
+                        && !hasConditionalCheckFailed(e.cancellationReasons())
+                        && attempt < conflictRetries) {
                     long backoffMs = randomConflictBackoffMs();
                     log.atWarn()
                             .addKeyValue("attempt", attempt + 1)
@@ -622,6 +624,11 @@ public final class DynamoReservationWriter implements ReservationWriter {
     private static boolean hasTransactionConflict(List<CancellationReason> reasons) {
         return reasons != null
                 && reasons.stream().anyMatch(reason -> TRANSACTION_CONFLICT.equals(reason.code()));
+    }
+
+    private static boolean hasConditionalCheckFailed(List<CancellationReason> reasons) {
+        return reasons != null
+                && reasons.stream().anyMatch(reason -> CONDITIONAL_CHECK_FAILED.equals(reason.code()));
     }
 
     private static boolean failed(List<CancellationReason> reasons, int index) {

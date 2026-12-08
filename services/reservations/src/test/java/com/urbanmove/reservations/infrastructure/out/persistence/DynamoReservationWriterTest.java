@@ -391,41 +391,81 @@ final class DynamoReservationWriterTest {
                 2L,
                 EXP);
 
-        // TX-CREATE: mezcla TransactionConflict en índice 1 + ConditionalCheckFailed en índice 4 -> IdempotencyKeyConflict
+        // TX-CREATE: mezcla TransactionConflict en índice 1 + ConditionalCheckFailed en índice 4 -> IdempotencyKeyConflict (1 llamada, 0 esperas)
+        AtomicInteger calls = new AtomicInteger();
+        AtomicInteger sleeps = new AtomicInteger();
+        DynamoReservationWriter retryingMixedCreate1 =
+                writerReturningWithRetries(txCanceled("None", "TransactionConflict", "None", "None", "ConditionalCheckFailed", "None"), 3, calls, sleeps);
         assertInstanceOf(
                 ReservationWriter.CreateOutcome.IdempotencyKeyConflict.class,
-                writerReturning(txCanceled("None", "TransactionConflict", "None", "None", "ConditionalCheckFailed", "None"))
-                        .create(active, UUID.randomUUID(), createRecord, List.of(), T0));
+                retryingMixedCreate1.create(active, UUID.randomUUID(), createRecord, List.of(), T0));
+        assertEquals(1, calls.get());
+        assertEquals(0, sleeps.get());
 
-        // TX-CREATE: mezcla ConditionalCheckFailed en índice 1 + TransactionConflict en índice 2 -> VehicleHoldConflict
+        // TX-CREATE: mezcla ConditionalCheckFailed en índice 1 + TransactionConflict en índice 2 -> VehicleHoldConflict (1 llamada, 0 esperas)
+        calls.set(0);
+        sleeps.set(0);
+        DynamoReservationWriter retryingMixedCreate2 =
+                writerReturningWithRetries(txCanceled("None", "ConditionalCheckFailed", "TransactionConflict", "None", "None", "None"), 3, calls, sleeps);
         assertInstanceOf(
                 ReservationWriter.CreateOutcome.VehicleHoldConflict.class,
-                writerReturning(txCanceled("None", "ConditionalCheckFailed", "TransactionConflict", "None", "None", "None"))
-                        .create(active, UUID.randomUUID(), createRecord, List.of(), T0));
+                retryingMixedCreate2.create(active, UUID.randomUUID(), createRecord, List.of(), T0));
+        assertEquals(1, calls.get());
+        assertEquals(0, sleeps.get());
 
-        // TX-CANCEL: mezcla TransactionConflict en índice 0 + ConditionalCheckFailed en índice 3 -> IdempotencyKeyConflict
+        // TX-CANCEL: mezcla TransactionConflict en índice 0 + ConditionalCheckFailed en índice 3 -> IdempotencyKeyConflict (1 llamada, 0 esperas)
+        calls.set(0);
+        sleeps.set(0);
+        DynamoReservationWriter retryingMixedCancel1 =
+                writerReturningWithRetries(txCanceled("TransactionConflict", "None", "None", "ConditionalCheckFailed", "None"), 3, calls, sleeps);
         assertInstanceOf(
                 ReservationWriter.CancelOutcome.IdempotencyKeyConflict.class,
-                writerReturning(txCanceled("TransactionConflict", "None", "None", "ConditionalCheckFailed", "None"))
-                        .cancel(cancelled, 1L, T0.plusSeconds(10), UUID.randomUUID(), cancelRecord, List.of()));
+                retryingMixedCancel1.cancel(cancelled, 1L, T0.plusSeconds(10), UUID.randomUUID(), cancelRecord, List.of()));
+        assertEquals(1, calls.get());
+        assertEquals(0, sleeps.get());
 
-        // TX-CANCEL: mezcla ConditionalCheckFailed en índice 0 + TransactionConflict en índice 3 -> StateOrVersionConflict
+        // TX-CANCEL: mezcla ConditionalCheckFailed en índice 0 + TransactionConflict en índice 3 -> StateOrVersionConflict (1 llamada, 0 esperas)
+        calls.set(0);
+        sleeps.set(0);
+        DynamoReservationWriter retryingMixedCancel2 =
+                writerReturningWithRetries(txCanceled("ConditionalCheckFailed", "None", "None", "TransactionConflict", "None"), 3, calls, sleeps);
         assertInstanceOf(
                 ReservationWriter.CancelOutcome.StateOrVersionConflict.class,
-                writerReturning(txCanceled("ConditionalCheckFailed", "None", "None", "TransactionConflict", "None"))
-                        .cancel(cancelled, 1L, T0.plusSeconds(10), UUID.randomUUID(), cancelRecord, List.of()));
+                retryingMixedCancel2.cancel(cancelled, 1L, T0.plusSeconds(10), UUID.randomUUID(), cancelRecord, List.of()));
+        assertEquals(1, calls.get());
+        assertEquals(0, sleeps.get());
 
-        // TX-EXP: mezcla ConditionalCheckFailed en índice 0 + TransactionConflict en índice 1 -> AlreadyClosedOrModified
+        // TX-EXP: mezcla ConditionalCheckFailed en índice 0 + TransactionConflict en índice 1 -> AlreadyClosedOrModified (1 llamada, 0 esperas)
+        calls.set(0);
+        sleeps.set(0);
+        DynamoReservationWriter retryingMixedExp1 =
+                writerReturningWithRetries(txCanceled("ConditionalCheckFailed", "TransactionConflict", "None", "None"), 3, calls, sleeps);
         assertInstanceOf(
                 ReservationWriter.ExpireOutcome.AlreadyClosedOrModified.class,
-                writerReturning(txCanceled("ConditionalCheckFailed", "TransactionConflict", "None", "None"))
-                        .expireForSweep(expired, 1L, List.of()));
+                retryingMixedExp1.expireForSweep(expired, 1L, List.of()));
+        assertEquals(1, calls.get());
+        assertEquals(0, sleeps.get());
 
-        // TX-EXP: mezcla TransactionConflict en índice 2 + ConditionalCheckFailed en índice 1 -> BrokenHoldInvariant
+        // TX-EXP: mezcla TransactionConflict en índice 2 + ConditionalCheckFailed en índice 1 -> BrokenHoldInvariant (1 llamada, 0 esperas)
+        calls.set(0);
+        sleeps.set(0);
+        DynamoReservationWriter retryingMixedExp2 =
+                writerReturningWithRetries(txCanceled("None", "ConditionalCheckFailed", "TransactionConflict", "None"), 3, calls, sleeps);
         assertInstanceOf(
                 ReservationWriter.ExpireOutcome.BrokenHoldInvariant.class,
-                writerReturning(txCanceled("None", "ConditionalCheckFailed", "TransactionConflict", "None"))
-                        .expire(expired, 1L, List.of()));
+                retryingMixedExp2.expire(expired, 1L, List.of()));
+        assertEquals(1, calls.get());
+        assertEquals(0, sleeps.get());
+    }
+
+    private static DynamoReservationWriter writerReturningWithRetries(
+            TransactionCanceledException failure, int maxRetries, AtomicInteger calls, AtomicInteger sleeps) {
+        DynamoDbClient stub = stubDynamo(req -> {
+            calls.incrementAndGet();
+            throw failure;
+        });
+        return new DynamoReservationWriter(
+                stub, "urbanmove-reservations", ENVELOPES, maxRetries, ms -> sleeps.incrementAndGet());
     }
 
     private static Reservation.Active sampleActive() {
