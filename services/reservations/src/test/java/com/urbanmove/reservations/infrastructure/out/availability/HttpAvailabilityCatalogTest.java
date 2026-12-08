@@ -17,6 +17,10 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
@@ -205,6 +209,62 @@ final class HttpAvailabilityCatalogTest {
                     HttpAvailabilityCatalog.DEFAULT_TOTAL_DEADLINE.compareTo(Duration.ofSeconds(5)) <= 0);
         } finally {
             server.stop(0);
+        }
+    }
+
+    @Test
+    void timesOutAndRetriesAsTransientWhenServerSendsHeadersAndNeverFinishesBody() throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        CountDownLatch releaseHandlers = new CountDownLatch(1);
+        ExecutorService executor = Executors.newCachedThreadPool();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.setExecutor(executor);
+        server.createContext("/", exchange -> {
+            calls.incrementAndGet();
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            // Declara 200 bytes pero solo escribe el prefijo y bloquea sin cerrar el cuerpo
+            exchange.sendResponseHeaders(200, 200);
+            try {
+                OutputStream out = exchange.getResponseBody();
+                out.write("{\"vehicleId\":\"veh-0042\"".getBytes(StandardCharsets.UTF_8));
+                out.flush();
+                releaseHandlers.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            } catch (Exception ignored) {
+                // La conexión puede haberse cancelado al vencer el plazo en el cliente.
+            } finally {
+                exchange.close();
+            }
+        });
+        server.start();
+        try {
+            HttpAvailabilityCatalog catalog = new HttpAvailabilityCatalog(
+                    HTTP,
+                    JSON,
+                    URI.create("http://127.0.0.1:" + server.getAddress().getPort()),
+                    Duration.ofMillis(120),
+                    Duration.ofMillis(10),
+                    Duration.ofMillis(350),
+                    java.time.Clock.systemUTC(),
+                    () -> null);
+
+            long startedNanos = System.nanoTime();
+            assertInstanceOf(
+                    AvailabilityCatalog.VehicleCheckResult.Unavailable.class,
+                    catalog.checkVehicle(VEH_ID));
+            long elapsedMs = Duration.ofNanos(System.nanoTime() - startedNanos).toMillis();
+
+            org.junit.jupiter.api.Assertions.assertTrue(
+                    calls.get() >= 2,
+                    "Body timeout must be treated as transient and retried while deadline allows, got calls=" + calls.get());
+            org.junit.jupiter.api.Assertions.assertTrue(
+                    elapsedMs < 1_000,
+                    "Body timeout must cancel the future and finish within bounded deadline, got " + elapsedMs + " ms");
+        } finally {
+            releaseHandlers.countDown();
+            server.stop(0);
+            executor.shutdownNow();
         }
     }
 }

@@ -14,11 +14,16 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -108,7 +113,7 @@ public final class HttpAvailabilityCatalog implements AvailabilityCatalog {
             HttpRequest request = buildRequest(targetUri, attemptTimeout, context);
             executedAttempts++;
             try {
-                HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+                HttpResponse<String> response = sendWithTimeout(request, attemptTimeout);
                 int status = response.statusCode();
                 if (status == 200) {
                     return parseAvailabilityBody(vehicleId, response.body());
@@ -155,6 +160,31 @@ public final class HttpAvailabilityCatalog implements AvailabilityCatalog {
                 .addKeyValue("reason", lastProblem)
                 .log("Availability service unavailable after retries");
         return new VehicleCheckResult.Unavailable();
+    }
+
+    private HttpResponse<String> sendWithTimeout(HttpRequest request, Duration attemptTimeout)
+            throws IOException, InterruptedException {
+        CompletableFuture<HttpResponse<String>> future =
+                http.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+        try {
+            return future.orTimeout(attemptTimeout.toNanos(), TimeUnit.NANOSECONDS).get();
+        } catch (InterruptedException e) {
+            future.cancel(true);
+            throw e;
+        } catch (ExecutionException e) {
+            future.cancel(true);
+            Throwable cause = e.getCause();
+            if (cause instanceof TimeoutException) {
+                throw new HttpTimeoutException("request timed out after " + attemptTimeout.toMillis() + " ms");
+            }
+            if (cause instanceof IOException io) {
+                throw io;
+            }
+            if (cause instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            throw new IOException("Unexpected HTTP execution failure", cause);
+        }
     }
 
     private static HttpRequest buildRequest(URI targetUri, Duration requestTimeout, RequestContext context) {
