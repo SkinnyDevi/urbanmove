@@ -1,29 +1,39 @@
 package com.urbanmove.reservations.architecture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
-/** Test JUnit puro de fronteras arquitectónicas del servicio reservations (ADR-008 D1, D2 y D6). */
+/** Test JUnit puro de fronteras arquitectónicas del servicio reservations (ADR-008 D1, D2, D6 y D9). */
 final class ArchitectureBoundariesTest {
 
     private static final String BASE_PACKAGE = "com.urbanmove.reservations";
     private static final Path SERVICE_ROOT =
-            Path.of("src/main/java/com/urbanmove/reservations");
+            resolveModuleRoot().resolve("src/main/java/com/urbanmove/reservations");
     private static final Path ARCHITECTURE_ROOT = SERVICE_ROOT.resolve("architecture");
     private static final Path INFRASTRUCTURE_ROOT = SERVICE_ROOT.resolve("infrastructure");
     private static final Pattern IMPORT_PATTERN =
             Pattern.compile("^\\s*import\\s+(?:static\\s+)?([^;]+);\\s*$");
+    private static final Pattern NULL_LITERAL = Pattern.compile("\\bnull\\b");
+    private static final Pattern NULL_BOUNDARY_GUARD = Pattern.compile("\\b(?:raw|rawRoles|role)\\s*==\\s*null\\b");
+    private static final Pattern EXPLICIT_TYPE_CAST =
+            Pattern.compile("\\(\\s*[A-Z][A-Za-z0-9_]*(?:\\.[A-Z][A-Za-z0-9_]*)*\\s*\\)\\s*[a-zA-Z_(]");
+    private static final Pattern SUPPLIER_DECL = Pattern.compile("\\bSupplier<[^>]+>\\s+(\\w+)");
+    private static final Pattern DOT_GET_CALL = Pattern.compile("([\\w)]+)\\s*\\.\\s*get\\s*\\(\\s*\\)");
 
     @Test
     void architectureImportsOnlyJavaAndOwnArchitecturePackage() throws IOException {
@@ -70,9 +80,6 @@ final class ArchitectureBoundariesTest {
     @Test
     void infrastructureInDoesNotImportOutHealthOrConfig() throws IOException {
         Path infraIn = INFRASTRUCTURE_ROOT.resolve("in");
-        if (!Files.isDirectory(infraIn)) {
-            return;
-        }
         List<String> violations = new ArrayList<>();
         for (Path file : javaFilesUnder(infraIn)) {
             for (String imported : readImports(file)) {
@@ -91,9 +98,6 @@ final class ArchitectureBoundariesTest {
     @Test
     void infrastructureOutDoesNotImportInHealthOrConfig() throws IOException {
         Path infraOut = INFRASTRUCTURE_ROOT.resolve("out");
-        if (!Files.isDirectory(infraOut)) {
-            return;
-        }
         List<String> violations = new ArrayList<>();
         for (Path file : javaFilesUnder(infraOut)) {
             for (String imported : readImports(file)) {
@@ -111,9 +115,6 @@ final class ArchitectureBoundariesTest {
 
     @Test
     void noInfrastructureOutsideConfigImportsConfig() throws IOException {
-        if (!Files.isDirectory(INFRASTRUCTURE_ROOT)) {
-            return;
-        }
         List<String> violations = new ArrayList<>();
         for (Path file : javaFilesUnder(INFRASTRUCTURE_ROOT)) {
             String rel = relative(file);
@@ -134,9 +135,6 @@ final class ArchitectureBoundariesTest {
     @Test
     void infrastructureOutSubfoldersDoNotImportEachOtherExceptDocumentedOutbox() throws IOException {
         Path infraOut = INFRASTRUCTURE_ROOT.resolve("out");
-        if (!Files.isDirectory(infraOut)) {
-            return;
-        }
         String outPrefix = BASE_PACKAGE + ".infrastructure.out.";
         List<String> violations = new ArrayList<>();
         for (Path file : javaFilesUnder(infraOut)) {
@@ -177,11 +175,8 @@ final class ArchitectureBoundariesTest {
     }
 
     @Test
-    void portsOutSubfoldersMirrorInfrastructureOutWhenPresent() throws IOException {
+    void portsOutSubfoldersMirrorInfrastructureOut() throws IOException {
         Path infraOut = INFRASTRUCTURE_ROOT.resolve("out");
-        if (!Files.isDirectory(infraOut)) {
-            return;
-        }
         List<String> portsOutDirs = directSubfolders(ARCHITECTURE_ROOT.resolve("ports/out"));
         List<String> infraOutDirs = directSubfolders(infraOut);
         assertEquals(portsOutDirs, infraOutDirs, "ports/out and infrastructure/out subfolders must match (ADR-008 D2)");
@@ -211,6 +206,131 @@ final class ArchitectureBoundariesTest {
                 "Objects.requireNonNull is only allowed in DI constructors (ADR-008 D6): " + violations);
     }
 
+    @Test
+    void architectureHasNoNullLiteralsExplicitCastsOrOptionalGetB10() throws IOException {
+        List<String> violations = new ArrayList<>();
+        for (Path file : javaFilesUnder(ARCHITECTURE_ROOT)) {
+            String rel = relative(file);
+            String source = Files.readString(file, StandardCharsets.UTF_8);
+            violations.addAll(findArchitectureStyleViolations(rel, source));
+        }
+        assertTrue(
+                violations.isEmpty(),
+                "Forbidden null/cast/Optional.get() in architecture/ (ADR-008 D9): " + violations);
+
+        // Autoverificación del detector: captura código real e ignora comentarios y strings
+        String cleanWithCommentsAndStrings = """
+                class Sample {
+                    // null (Caller.Human) caller command.userId().get()
+                    /* yield null; */
+                    String msg = "null (Caller.Human) opt.get()";
+                    String block = \"\"\"
+                            null (Caller.Human) opt.get()
+                            \"\"\";
+                }
+                """;
+        assertTrue(findArchitectureStyleViolations("architecture/usecases/Sample.java", cleanWithCommentsAndStrings).isEmpty());
+
+        String dirty = """
+                class Bad {
+                    Object f(java.util.Optional<String> opt, Object caller) {
+                        Object x = null;
+                        Caller.Human h = (Caller.Human) caller;
+                        return opt.get();
+                    }
+                }
+                """;
+        List<String> detected = findArchitectureStyleViolations("architecture/usecases/Bad.java", dirty);
+        assertEquals(3, detected.size(), "Expected null, cast and Optional.get() violations: " + detected);
+    }
+
+    private static List<String> findArchitectureStyleViolations(String rel, String source) {
+        String code = stripCommentsAndStrings(source);
+        List<String> violations = new ArrayList<>();
+
+        // 1. Literales null (en usecases/ y ports/ ninguno; en model/ solo guardas de parseo raw == null)
+        String codeForNullCheck = rel.startsWith("architecture/model/")
+                ? NULL_BOUNDARY_GUARD.matcher(code).replaceAll("RAW_CHECK")
+                : code;
+        if (NULL_LITERAL.matcher(codeForNullCheck).find()) {
+            violations.add(rel + " (null literal)");
+        }
+
+        // 2. Conversiones de tipo explícitas como (Caller.Human)
+        Matcher castMatcher = EXPLICIT_TYPE_CAST.matcher(code);
+        if (castMatcher.find()) {
+            violations.add(rel + " (explicit cast: " + castMatcher.group().trim() + ")");
+        }
+
+        // 3. Optional.get() (permitiendo únicamente Supplier.get() sobre campos/variables Supplier<...>)
+        Set<String> supplierNames = new HashSet<>();
+        Matcher supMatcher = SUPPLIER_DECL.matcher(code);
+        while (supMatcher.find()) {
+            supplierNames.add(supMatcher.group(1));
+        }
+        Matcher getMatcher = DOT_GET_CALL.matcher(code);
+        while (getMatcher.find()) {
+            String receiver = getMatcher.group(1);
+            if (!supplierNames.contains(receiver)) {
+                violations.add(rel + " (Optional.get() on " + receiver + ")");
+                break;
+            }
+        }
+        return violations;
+    }
+
+    private static String stripCommentsAndStrings(String source) {
+        StringBuilder out = new StringBuilder(source.length());
+        int n = source.length();
+        int i = 0;
+        while (i < n) {
+            char c = source.charAt(i);
+            char next = i + 1 < n ? source.charAt(i + 1) : '\0';
+            if (c == '/' && next == '/') {
+                i += 2;
+                while (i < n && source.charAt(i) != '\n') {
+                    i++;
+                }
+                out.append(' ');
+            } else if (c == '/' && next == '*') {
+                i += 2;
+                while (i + 1 < n && !(source.charAt(i) == '*' && source.charAt(i + 1) == '/')) {
+                    i++;
+                }
+                i = Math.min(i + 2, n);
+                out.append(' ');
+            } else if (c == '"' && i + 2 < n && source.charAt(i + 1) == '"' && source.charAt(i + 2) == '"') {
+                i += 3;
+                while (i + 2 < n
+                        && !(source.charAt(i) == '"' && source.charAt(i + 1) == '"' && source.charAt(i + 2) == '"')) {
+                    if (source.charAt(i) == '\\' && i + 1 < n) {
+                        i += 2;
+                    } else {
+                        i++;
+                    }
+                }
+                i = Math.min(i + 3, n);
+                out.append(' ');
+            } else if (c == '"' || c == '\'') {
+                char quote = c;
+                i++;
+                while (i < n && source.charAt(i) != quote) {
+                    if (source.charAt(i) == '\\' && i + 1 < n) {
+                        i += 2;
+                    } else {
+                        i++;
+                    }
+                }
+                i = Math.min(i + 1, n);
+                out.append(' ');
+            } else {
+                out.append(c);
+                i++;
+            }
+        }
+        return out.toString();
+    }
+
     private static boolean isAllowedOutboxCoupling(String rel, String imported) {
         if ("infrastructure/out/persistence/DynamoReservationWriter.java".equals(rel)
                 && (imported.equals(BASE_PACKAGE + ".infrastructure.out.events.EventEnvelopes")
@@ -228,20 +348,19 @@ final class ArchitectureBoundariesTest {
     }
 
     private static List<Path> javaFilesUnder(Path directory) throws IOException {
-        if (!Files.isDirectory(directory)) {
-            return List.of();
-        }
+        assertTrue(Files.isDirectory(directory), "Required source directory does not exist: " + directory);
+        List<Path> files;
         try (Stream<Path> stream = Files.walk(directory)) {
-            return stream.filter(path -> Files.isRegularFile(path) && path.toString().endsWith(".java"))
+            files = stream.filter(path -> Files.isRegularFile(path) && path.toString().endsWith(".java"))
                     .sorted()
                     .toList();
         }
+        assertFalse(files.isEmpty(), "Expected at least one Java file under: " + directory);
+        return files;
     }
 
     private static List<String> directSubfolders(Path directory) throws IOException {
-        if (!Files.isDirectory(directory)) {
-            return List.of();
-        }
+        assertTrue(Files.isDirectory(directory), "Required directory does not exist: " + directory);
         try (Stream<Path> stream = Files.list(directory)) {
             return stream.filter(Files::isDirectory)
                     .map(path -> path.getFileName().toString())
@@ -263,5 +382,19 @@ final class ArchitectureBoundariesTest {
 
     private static String relative(Path file) {
         return SERVICE_ROOT.relativize(file).toString().replace('\\', '/');
+    }
+
+    private static Path resolveModuleRoot() {
+        try {
+            Path testClasses = Path.of(
+                    ArchitectureBoundariesTest.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+            Path moduleRoot = testClasses.getParent().getParent();
+            assertTrue(
+                    Files.isDirectory(moduleRoot.resolve("src/main/java")),
+                    "Resolved module root does not contain src/main/java: " + moduleRoot);
+            return moduleRoot;
+        } catch (URISyntaxException e) {
+            throw new IllegalStateException("Cannot resolve module root", e);
+        }
     }
 }

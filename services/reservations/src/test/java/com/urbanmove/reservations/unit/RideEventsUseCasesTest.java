@@ -337,6 +337,27 @@ final class RideEventsUseCasesTest {
                 assertInstanceOf(Lookup.Found.class, store.findById(ownId)).value());
     }
 
+    @Test
+    void retriesHoldStateConflictUpToMaxAttemptsAndFailsWhenExhaustedM5() {
+        ReservationId ownId = new ReservationId("res-retry");
+        store.seedReservation(active(ownId, V1, USER_A, T0, T0.plus(Duration.ofMinutes(15))), true);
+
+        // 2 HoldStateConflict consecutivos -> reintenta y aplica al 3er intento
+        store.failNextApplyRideStartedWithHoldStateConflict(2);
+        var applied = assertInstanceOf(
+                ApplyRideStarted.Result.Applied.class,
+                rideStartedUseCase.execute(rideStarted(
+                        UUID.randomUUID(), RIDE_1, V1, USER_A, Optional.of(ownId), T0.plusSeconds(5))));
+        assertEquals(Optional.of(ownId), applied.summary().convertedReservationId());
+
+        // MAX_ATTEMPTS HoldStateConflict consecutivos -> lanza IllegalStateException para que SQS reintente sin ACK
+        store.failNextApplyRideStartedWithHoldStateConflict(ApplyRideStartedUseCase.MAX_ATTEMPTS);
+        org.junit.jupiter.api.Assertions.assertThrows(
+                IllegalStateException.class,
+                () -> rideStartedUseCase.execute(rideStarted(
+                        UUID.randomUUID(), RIDE_2, V2, USER_B, Optional.empty(), T0.plusSeconds(10))));
+    }
+
     private static Reservation.Active active(
             ReservationId resId, VehicleId vehId, UserId usrId, Instant reservedAt, Instant expiresAt) {
         return active(resId, vehId, usrId, reservedAt, expiresAt, UUID.randomUUID());

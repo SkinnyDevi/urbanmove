@@ -16,6 +16,7 @@ import com.urbanmove.reservations.architecture.model.vehicle.VehicleId;
 import com.urbanmove.reservations.architecture.model.vehicle.VehicleType;
 import com.urbanmove.reservations.architecture.ports.out.events.EventDispatcher;
 import com.urbanmove.reservations.infrastructure.out.events.EventEnvelopes;
+import com.urbanmove.reservations.integration.RideEventFixtures;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
@@ -102,5 +103,45 @@ final class EventEnvelopeContractTest {
         assertEquals("ReservationExpired", node.get("eventType").asText());
         assertEquals("2026-11-15T09:00:00.000Z", node.get("payload").get("reservedAt").asText());
         assertEquals("2026-11-15T09:15:00.000Z", node.get("payload").get("expiredAt").asText());
+    }
+
+    @Test
+    void integrationFixturesRideStartedAndRideFinishedMatchAsyncApiSchemaM6() throws Exception {
+        JsonNode startedWithRes = JSON.readTree(RideEventFixtures.rideStartedJson(
+                UUID.randomUUID(),
+                "ride-0456",
+                "veh-0042",
+                "SCOOTER",
+                "usr-0007",
+                "res-0123",
+                "tafira",
+                T0,
+                UUID.randomUUID()));
+        assertEventMatchesContract(startedWithRes);
+
+        JsonNode startedWithoutRes = JSON.readTree(RideEventFixtures.rideStartedJson(
+                UUID.randomUUID(),
+                "ride-0457",
+                "veh-0042",
+                "BIKE",
+                "usr-0007",
+                null,
+                "tafira",
+                T0,
+                UUID.randomUUID()));
+        assertEventMatchesContract(startedWithoutRes);
+
+        JsonNode finished = JSON.readTree(RideEventFixtures.rideFinishedJson(
+                UUID.randomUUID(),
+                "ride-0456",
+                "veh-0042",
+                "SCOOTER",
+                "usr-0007",
+                "tafira",
+                "triana",
+                T0,
+                EXP,
+                UUID.randomUUID()));
+        assertEventMatchesContract(finished);
     }
 }

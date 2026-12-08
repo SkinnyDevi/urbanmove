@@ -131,5 +131,11 @@ final class EventTranslatorTest {
                 .replace("urbanmove.other", "urbanmove.rides")
                 .replace("\"reservationId\": null,", "");
         assertThrows(EventTranslator.MalformedEventException.class, () -> translator.translate(missingResId));
+
+        // rideId por encima de RideId.MAX_LENGTH (64) se rechaza limpiamente en la frontera anticorrupción (M3)
+        String oversizedRideId = badSource
+                .replace("urbanmove.other", "urbanmove.rides")
+                .replace("ride-0456", "ride-" + "a".repeat(RideId.MAX_LENGTH));
+        assertThrows(EventTranslator.MalformedEventException.class, () -> translator.translate(oversizedRideId));
     }
 }

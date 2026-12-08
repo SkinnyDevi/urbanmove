@@ -1,9 +1,11 @@
 package com.urbanmove.reservationexpiration.architecture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -19,7 +21,7 @@ final class ArchitectureBoundariesTest {
 
     private static final String BASE_PACKAGE = "com.urbanmove.reservationexpiration";
     private static final Path SERVICE_ROOT =
-            Path.of("src/main/java/com/urbanmove/reservationexpiration");
+            resolveModuleRoot().resolve("src/main/java/com/urbanmove/reservationexpiration");
     private static final Path ARCHITECTURE_ROOT = SERVICE_ROOT.resolve("architecture");
     private static final Path INFRASTRUCTURE_ROOT = SERVICE_ROOT.resolve("infrastructure");
     private static final Pattern IMPORT_PATTERN =
@@ -27,9 +29,6 @@ final class ArchitectureBoundariesTest {
 
     @Test
     void architectureImportsOnlyJavaAndOwnArchitecturePackage() throws IOException {
-        if (!Files.isDirectory(ARCHITECTURE_ROOT)) {
-            return;
-        }
         List<String> violations = new ArrayList<>();
         for (Path file : javaFilesUnder(ARCHITECTURE_ROOT)) {
             for (String imported : readImports(file)) {
@@ -46,9 +45,6 @@ final class ArchitectureBoundariesTest {
     @Test
     void modelDoesNotImportPortsOrUsecases() throws IOException {
         Path modelRoot = ARCHITECTURE_ROOT.resolve("model");
-        if (!Files.isDirectory(modelRoot)) {
-            return;
-        }
         List<String> violations = new ArrayList<>();
         for (Path file : javaFilesUnder(modelRoot)) {
             for (String imported : readImports(file)) {
@@ -64,9 +60,6 @@ final class ArchitectureBoundariesTest {
     @Test
     void portsInDoNotImportPortsOut() throws IOException {
         Path portsInRoot = ARCHITECTURE_ROOT.resolve("ports/in");
-        if (!Files.isDirectory(portsInRoot)) {
-            return;
-        }
         List<String> violations = new ArrayList<>();
         for (Path file : javaFilesUnder(portsInRoot)) {
             for (String imported : readImports(file)) {
@@ -81,9 +74,6 @@ final class ArchitectureBoundariesTest {
     @Test
     void infrastructureInDoesNotImportOutHealthOrConfig() throws IOException {
         Path infraIn = INFRASTRUCTURE_ROOT.resolve("in");
-        if (!Files.isDirectory(infraIn)) {
-            return;
-        }
         List<String> violations = new ArrayList<>();
         for (Path file : javaFilesUnder(infraIn)) {
             String rel = relative(file);
@@ -103,9 +93,6 @@ final class ArchitectureBoundariesTest {
     @Test
     void infrastructureOutDoesNotImportInHealthOrConfig() throws IOException {
         Path infraOut = INFRASTRUCTURE_ROOT.resolve("out");
-        if (!Files.isDirectory(infraOut)) {
-            return;
-        }
         List<String> violations = new ArrayList<>();
         for (Path file : javaFilesUnder(infraOut)) {
             for (String imported : readImports(file)) {
@@ -123,9 +110,6 @@ final class ArchitectureBoundariesTest {
 
     @Test
     void noInfrastructureOutsideConfigImportsConfig() throws IOException {
-        if (!Files.isDirectory(INFRASTRUCTURE_ROOT)) {
-            return;
-        }
         List<String> violations = new ArrayList<>();
         for (Path file : javaFilesUnder(INFRASTRUCTURE_ROOT)) {
             String rel = relative(file);
@@ -146,9 +130,6 @@ final class ArchitectureBoundariesTest {
     @Test
     void infrastructureOutSubfoldersDoNotImportEachOther() throws IOException {
         Path infraOut = INFRASTRUCTURE_ROOT.resolve("out");
-        if (!Files.isDirectory(infraOut)) {
-            return;
-        }
         String outPrefix = BASE_PACKAGE + ".infrastructure.out.";
         List<String> violations = new ArrayList<>();
         for (Path file : javaFilesUnder(infraOut)) {
@@ -178,14 +159,9 @@ final class ArchitectureBoundariesTest {
     }
 
     @Test
-    void portsInSubfoldersMirrorUsecasesSubfoldersWhenPresent() throws IOException {
+    void portsInSubfoldersMirrorUsecasesSubfolders() throws IOException {
         Path portsIn = ARCHITECTURE_ROOT.resolve("ports/in");
         Path usecases = ARCHITECTURE_ROOT.resolve("usecases");
-        if (!Files.isDirectory(portsIn) && !Files.isDirectory(usecases)) {
-            return;
-        }
-        assertTrue(Files.isDirectory(portsIn), "architecture/ports/in must exist when usecases exists");
-        assertTrue(Files.isDirectory(usecases), "architecture/usecases must exist when ports/in exists");
         assertEquals(
                 directSubfolders(portsIn),
                 directSubfolders(usecases),
@@ -193,13 +169,9 @@ final class ArchitectureBoundariesTest {
     }
 
     @Test
-    void portsOutSubfoldersMirrorInfrastructureOutWhenPresent() throws IOException {
+    void portsOutSubfoldersMirrorInfrastructureOut() throws IOException {
         Path infraOut = INFRASTRUCTURE_ROOT.resolve("out");
-        if (!Files.isDirectory(infraOut)) {
-            return;
-        }
         Path portsOut = ARCHITECTURE_ROOT.resolve("ports/out");
-        assertTrue(Files.isDirectory(portsOut), "architecture/ports/out must exist when infrastructure/out exists");
         assertEquals(
                 directSubfolders(portsOut),
                 directSubfolders(infraOut),
@@ -229,8 +201,6 @@ final class ArchitectureBoundariesTest {
                 requireViolations.add(rel + " (outside usecases in architecture/)");
                 continue;
             }
-            // Dentro de cualquier clase de src/main, requireNonNull solo puede aparecer antes del primer método
-            // (en constructores / constructores compactos de inyección).
             String simpleName = file.getFileName().toString().replace(".java", "");
             Matcher m = methodDecl.matcher(source);
             int firstMethodIdx = -1;
@@ -263,14 +233,19 @@ final class ArchitectureBoundariesTest {
     }
 
     private static List<Path> javaFilesUnder(Path directory) throws IOException {
+        assertTrue(Files.isDirectory(directory), "Required source directory does not exist: " + directory);
+        List<Path> files;
         try (Stream<Path> stream = Files.walk(directory)) {
-            return stream.filter(path -> Files.isRegularFile(path) && path.toString().endsWith(".java"))
+            files = stream.filter(path -> Files.isRegularFile(path) && path.toString().endsWith(".java"))
                     .sorted()
                     .toList();
         }
+        assertFalse(files.isEmpty(), "Expected at least one Java file under: " + directory);
+        return files;
     }
 
     private static List<String> directSubfolders(Path directory) throws IOException {
+        assertTrue(Files.isDirectory(directory), "Required directory does not exist: " + directory);
         try (Stream<Path> stream = Files.list(directory)) {
             return stream.filter(Files::isDirectory)
                     .map(path -> path.getFileName().toString())
@@ -292,5 +267,19 @@ final class ArchitectureBoundariesTest {
 
     private static String relative(Path file) {
         return SERVICE_ROOT.relativize(file).toString().replace('\\', '/');
+    }
+
+    private static Path resolveModuleRoot() {
+        try {
+            Path testClasses = Path.of(
+                    ArchitectureBoundariesTest.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+            Path moduleRoot = testClasses.getParent().getParent();
+            assertTrue(
+                    Files.isDirectory(moduleRoot.resolve("src/main/java")),
+                    "Resolved module root does not contain src/main/java: " + moduleRoot);
+            return moduleRoot;
+        } catch (URISyntaxException e) {
+            throw new IllegalStateException("Cannot resolve module root", e);
+        }
     }
 }

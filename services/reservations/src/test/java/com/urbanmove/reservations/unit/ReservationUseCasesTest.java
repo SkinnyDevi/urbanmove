@@ -331,6 +331,38 @@ final class ReservationUseCasesTest {
                     Reservation.Expired.class,
                     assertInstanceOf(Lookup.Found.class, store.findById(expiredUsr2.reservationId())).value());
         }
+
+        @Test
+        void returnsConcurrentConflictOnCreateAndCancelAndTruncatesPersistedInstantsToMillisM5() {
+            // 1. ConcurrentConflict en create -> 409 concurrent-update
+            store.failNextCreateWithConcurrentConflict();
+            assertInstanceOf(
+                    CreateReservation.Result.ConcurrentConflict.class,
+                    createUseCase.execute(new CreateReservation.Command(
+                            CALLER_A, VEH_1, UUID.randomUUID(), UUID.randomUUID())));
+
+            // 2. Crea con nanosegundos -> almacenado recortado a .SSS (paridad con DynamoDB)
+            clock.set(Instant.parse("2026-11-15T09:00:00.123456789Z"));
+            var created = assertInstanceOf(
+                    CreateReservation.Result.Created.class,
+                    createUseCase.execute(new CreateReservation.Command(
+                            CALLER_A, VEH_1, UUID.randomUUID(), UUID.randomUUID())));
+            Reservation persisted = assertInstanceOf(
+                    Reservation.class,
+                    assertInstanceOf(Lookup.Found.class, store.findById(created.reservation().reservationId())).value());
+            assertEquals(Instant.parse("2026-11-15T09:00:00.123Z"), persisted.reservedAt());
+
+            // 3. ConcurrentConflict en cancel -> 409 concurrent-update
+            store.failNextCancelWithConcurrentConflict();
+            assertInstanceOf(
+                    CancelReservation.Result.ConcurrentConflict.class,
+                    cancelUseCase.execute(new CancelReservation.Command(
+                            CALLER_A,
+                            created.reservation().reservationId(),
+                            Optional.empty(),
+                            UUID.randomUUID(),
+                            UUID.randomUUID())));
+        }
     }
 
     @Nested
