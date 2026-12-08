@@ -24,11 +24,13 @@ public final class ListReservationsUseCase implements ListReservations {
 
     @Override
     public Result execute(Command command) {
-        Caller caller = command.caller();
+        if (!(command.caller() instanceof Caller.Human human)) {
+            return new Result.Forbidden();
+        }
         Optional<UserId> effectiveUserId;
-        if (caller.hasRole(Role.ADMIN)) {
+        if (human.hasRole(Role.ADMIN)) {
             effectiveUserId = command.userId();
-        } else if (caller instanceof Caller.Human human && human.hasRole(Role.USER)) {
+        } else if (human.hasRole(Role.USER)) {
             if (command.userId().filter(requested -> !requested.equals(human.userId())).isPresent()) {
                 return new Result.Forbidden();
             }

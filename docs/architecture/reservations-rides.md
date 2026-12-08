@@ -18,6 +18,17 @@ El ciclo transaccional de uso de un vehículo eléctrico (bicicleta o patinete) 
 | `rides` | Microservicio HTTP (`:8094`) | Inicia y finaliza viajes (por el dueño o cierre administrativo por `admin`), garantiza un único viaje activo por usuario y por vehículo, valida la zona de destino contra `zones` y calcula duración y coste preliminar con `RidePricingStrategy` (D6). No consume eventos. | `urbanmove-rides` |
 | `reservation-expiration` | Función AWS Lambda (EventBridge `rate(1 minute)`) | Dispara cada minuto `POST /reservations/expirations` (`expireReservations`) con token de servicio `svc-reservation-expiration` (rol `admin`) y `RetryPolicy` (D3). Nunca accede directamente a DynamoDB. | Ninguna |
 
+**Control de acceso por ruta y tipo de invocador en `reservations` (mitigación de R2-A1):** los tokens técnicos de servicio (`Caller.Service`, `sub` con prefijo `svc-`) **solo** se aceptan en `POST /reservations/expirations` (rol `admin`). Todas las demás rutas exigen cuentas humanas (`Caller.Human`), devolviendo `403 Forbidden` a cualquier `Caller.Service` (incluyendo `svc-reservation-expiration` con rol `admin`):
+
+| Ruta | `Caller.Human` permitido | `Caller.Service` |
+|---|---|---|
+| `POST /reservations` | `user` | `403` |
+| `POST /reservations/{reservationId}/cancel` | `user` (dueño) | `403` |
+| `GET /reservations` | `user` (propias), `admin` | `403` |
+| `GET /reservations/{reservationId}` | `user` (dueño), `maintenance`, `admin` | `403` |
+| `GET /reservations/vehicles/{vehicleId}/hold` | `user`, `maintenance`, `admin` (`rides` reenvía el JWT humano del cliente) | `403` |
+| `POST /reservations/expirations` | `admin` | `admin` (`svc-reservation-expiration`) |
+
 ### 1.1. Estados de los agregados (patrón State)
 
 Ambos agregados encapsulan sus invariantes y transiciones legales con el patrón **State** (`sealed interface` con un método por acción que lanza `InvalidStateTransitionError` ante transiciones ilegales, mapeado a `409 /problems/invalid-state-transition`):
@@ -956,4 +967,4 @@ Cumpliendo `AGENTS.md` §8 (`data.aws_iam_role.lab_role.arn`, sin `aws_iam_role`
 * **Tabla DynamoDB `urbanmove-reservations`:** `PAY_PER_REQUEST`, clave `pk (S)`, índices globales `gsi1` (`gsi1pk`, `gsi1sk`, `ALL`), `gsi2` (`gsi2pk`, `gsi2sk`, `ALL`) y `gsi3` (`gsi3pk`, `gsi3sk`, `ALL`), TTL activado en `expiresAt`.
 * **Colas SQS y suscripción SNS:** `reservations-dlq` (retención 4 días), `reservations-queue` con `redrive_policy` (`maxReceiveCount = 3`) y `aws_sns_topic_subscription` al tópico `urbanmove-domain-events` con `raw_message_delivery = true` y `filter_policy = {"eventType": ["RideStarted", "RideFinished"]}`.
 * **Servicio ECS Fargate `reservations`:** imagen en ECR (`services/reservations/Dockerfile`), `cpu = "256"`, `memory = "512"`, `assign_public_ip = true` en subredes públicas con Security Group restrictivo (permitiendo entrada al puerto `8080` solo desde el ALB / Security Group de la Lambda `reservation-expiration`), registrado con URL interna estable mediante **AWS Cloud Map** (`http://reservations.urbanmove.local:8080`) o **ALB interno**, `execution_role_arn` y `task_role_arn` = `LabRole`, `DYNAMODB_CREATE_TABLE = "false"`, `AVAILABILITY_URL`, `EVENTS_TOPIC_ARN`, `EVENTS_QUEUE_URL`, `RESERVATION_TTL_MINUTES = "15"`, `LIST_HISTORY_DAYS = "90"` y `JWT_SECRET` inyectado de forma segura.
-* **Lambda `reservation-expiration` y regla EventBridge:** desplegada dentro de la VPC (`vpc_config`, **sin NAT Gateway**, comprobando previamente que `LabRole` permite gestionar ENIs) con Security Group propio que solo alcanza `reservations:8080`, `aws_cloudwatch_log_group` precreado (`depends_on`), `maximum_event_age_in_seconds` acotado y `aws_sqs_queue_policy` para `events.amazonaws.com` en `reservation-expiration-dlq`; detalle completo en [`docs/architecture/reservation-expiration.md`](reservation-expiration.md#7-despliegue-en-local-y-recursos-terraform-tarea-a-17).
+* **Lambda `reservation-expiration` y regla EventBridge:** desplegada dentro de la VPC (`vpc_config`, **sin NAT Gateway**, comprobando previamente que `LabRole` permite gestionar ENIs) con Security Group propio que solo alcanza `reservations:8080`, `aws_cloudwatch_log_group` precreado (`depends_on`), `maximum_event_age_in_seconds` acotado y `aws_sqs_queue_policy` para `events.amazonaws.com` en `reservation-expiration-dlq`; además `reservations` restringe el token `Caller.Service` exclusivamente a `POST /reservations/expirations` (`403` en el resto de rutas); detalle completo en [`docs/architecture/reservation-expiration.md`](reservation-expiration.md#7-despliegue-en-local-y-recursos-terraform-tarea-a-17).

@@ -23,10 +23,10 @@ public final class GetVehicleHoldUseCase implements GetVehicleHold {
 
     @Override
     public Result execute(Command command) {
-        Caller caller = command.caller();
-        if (!caller.hasRole(Role.USER)
-                && !caller.hasRole(Role.MAINTENANCE)
-                && !caller.hasRole(Role.ADMIN)) {
+        if (!(command.caller() instanceof Caller.Human human)
+                || (!human.hasRole(Role.USER)
+                        && !human.hasRole(Role.MAINTENANCE)
+                        && !human.hasRole(Role.ADMIN))) {
             return new Result.Forbidden();
         }
 
@@ -38,11 +38,10 @@ public final class GetVehicleHoldUseCase implements GetVehicleHold {
             case VehicleHold.Empty(var vehicleId) ->
                     new Result.Found(new HoldView(vehicleId, false, false, Optional.empty(), Optional.empty()));
             case VehicleHold.Active(var vehicleId, var reservationId, var ownerId, var expiresAt) -> {
-                boolean heldByRequester =
-                        caller instanceof Caller.Human human && human.userId().equals(ownerId);
+                boolean heldByRequester = human.userId().equals(ownerId);
                 boolean canSeeReservationId = heldByRequester
-                        || caller.hasRole(Role.MAINTENANCE)
-                        || caller.hasRole(Role.ADMIN);
+                        || human.hasRole(Role.MAINTENANCE)
+                        || human.hasRole(Role.ADMIN);
                 Optional<ReservationId> visibleReservationId =
                         canSeeReservationId ? Optional.of(reservationId) : Optional.empty();
                 yield new Result.Found(new HoldView(

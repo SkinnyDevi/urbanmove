@@ -3,13 +3,11 @@ package com.urbanmove.reservations.architecture.usecases.reservation;
 import com.urbanmove.reservations.architecture.model.access.Caller;
 import com.urbanmove.reservations.architecture.model.access.Role;
 import com.urbanmove.reservations.architecture.model.reservation.Reservation;
-import com.urbanmove.reservations.architecture.model.reservation.UserId;
 import com.urbanmove.reservations.architecture.ports.in.reservation.GetReservation;
 import com.urbanmove.reservations.architecture.ports.out.Lookup;
 import com.urbanmove.reservations.architecture.ports.out.persistence.ReservationReader;
 import java.time.Clock;
 import java.util.Objects;
-import java.util.Optional;
 
 /** Caso de uso: consultar una reserva por identificador con pertenencia y expiración perezosa sin escritura. */
 public final class GetReservationUseCase implements GetReservation {
@@ -24,19 +22,18 @@ public final class GetReservationUseCase implements GetReservation {
 
     @Override
     public Result execute(Command command) {
-        Caller caller = command.caller();
-        boolean privileged = caller.hasRole(Role.ADMIN) || caller.hasRole(Role.MAINTENANCE);
-        Optional<UserId> requesterUserId = caller instanceof Caller.Human human && human.hasRole(Role.USER)
-                ? Optional.of(human.userId())
-                : Optional.empty();
-        if (!privileged && requesterUserId.isEmpty()) {
+        if (!(command.caller() instanceof Caller.Human human)) {
+            return new Result.Forbidden();
+        }
+        boolean privileged = human.hasRole(Role.ADMIN) || human.hasRole(Role.MAINTENANCE);
+        if (!privileged && !human.hasRole(Role.USER)) {
             return new Result.Forbidden();
         }
 
         return switch (reservationReader.findById(command.reservationId())) {
             case Lookup.NotFound<Reservation> ignored -> new Result.NotFound();
             case Lookup.Found<Reservation>(Reservation reservation) -> {
-                if (!privileged && !requesterUserId.map(reservation.userId()::equals).orElse(false)) {
+                if (!privileged && !human.userId().equals(reservation.userId())) {
                     yield new Result.Forbidden();
                 }
                 yield new Result.Found(reservation.projectIfExpired(clock.instant()));

@@ -675,5 +675,41 @@ final class ReservationUseCasesTest {
             assertEquals(1, expiredPage.items().size());
             assertInstanceOf(Reservation.Expired.class, expiredPage.items().get(0));
         }
+
+        @Test
+        void rejectsServiceAdminTokenOnReadEndpointsWhileAllowingHumanAdmin() {
+            var created = assertInstanceOf(
+                    CreateReservation.Result.Created.class,
+                    createUseCase.execute(new CreateReservation.Command(
+                            CALLER_A, VEH_1, UUID.randomUUID(), UUID.randomUUID())));
+            ReservationId resId = created.reservation().reservationId();
+            Caller serviceAdmin = new Caller.Service(
+                    new ServiceId("svc-reservation-expiration"), RoleSet.of(Role.ADMIN));
+
+            // Token de servicio (incluso con rol ADMIN) -> Forbidden en consultas
+            assertInstanceOf(
+                    GetReservation.Result.Forbidden.class,
+                    getUseCase.execute(new GetReservation.Command(serviceAdmin, resId)));
+            assertInstanceOf(
+                    ListReservations.Result.Forbidden.class,
+                    listUseCase.execute(new ListReservations.Command(
+                            serviceAdmin, Set.of(), Optional.empty(), Optional.empty(), Optional.empty(), 50, Optional.empty())));
+            assertInstanceOf(
+                    GetVehicleHold.Result.Forbidden.class,
+                    holdUseCase.execute(new GetVehicleHold.Command(serviceAdmin, VEH_1)));
+
+            // Admin humano -> permitido en todos los endpoints de lectura
+            assertInstanceOf(
+                    GetReservation.Result.Found.class,
+                    getUseCase.execute(new GetReservation.Command(CALLER_ADMIN, resId)));
+            assertInstanceOf(
+                    ListReservations.Result.Listed.class,
+                    listUseCase.execute(new ListReservations.Command(
+                            CALLER_ADMIN, Set.of(), Optional.empty(), Optional.empty(), Optional.empty(), 50, Optional.empty())));
+            var adminHold = assertInstanceOf(
+                    GetVehicleHold.Result.Found.class,
+                    holdUseCase.execute(new GetVehicleHold.Command(CALLER_ADMIN, VEH_1))).view();
+            assertEquals(Optional.of(resId), adminHold.reservationId());
+        }
     }
 }

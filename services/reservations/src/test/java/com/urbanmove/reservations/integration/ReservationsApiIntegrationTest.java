@@ -162,6 +162,33 @@ final class ReservationsApiIntegrationTest extends ReservationsApiTestSupport {
             JsonNode adminHold = json(get("/reservations/vehicles/" + veh + "/hold", adminToken()));
             assertEquals(resId, adminHold.get("reservationId").asText());
         }
+
+        @Test
+        void serviceTokenIsRestrictedToExpirationsWhileHumanAdminCanAccessAllRoutes() {
+            String user = newUserId();
+            String veh = newVehicleId();
+            AVAILABILITY.putVehicle(veh, "SCOOTER", "tafira", "AVAILABLE");
+
+            HttpResponse<String> created =
+                    post("/reservations", userToken(user), UUID.randomUUID().toString(), Map.of("vehicleId", veh));
+            assertEquals(201, created.statusCode());
+            String resId = json(created).get("reservationId").asText();
+
+            String svcJwt = serviceExpirationToken();
+            String humanAdminJwt = adminToken();
+
+            // Token de servicio (svc-reservation-expiration, roles=[admin]): 403 en consultas y 200 en expirations
+            assertEquals(403, get("/reservations/" + resId, svcJwt).statusCode());
+            assertEquals(403, get("/reservations", svcJwt).statusCode());
+            assertEquals(403, get("/reservations/vehicles/" + veh + "/hold", svcJwt).statusCode());
+            assertEquals(200, post("/reservations/expirations", svcJwt, null, Map.of("maxBatchSize", 10)).statusCode());
+
+            // Admin humano: 200 en todas las rutas
+            assertEquals(200, get("/reservations/" + resId, humanAdminJwt).statusCode());
+            assertEquals(200, get("/reservations", humanAdminJwt).statusCode());
+            assertEquals(200, get("/reservations/vehicles/" + veh + "/hold", humanAdminJwt).statusCode());
+            assertEquals(200, post("/reservations/expirations", humanAdminJwt, null, Map.of("maxBatchSize", 10)).statusCode());
+        }
     }
 
     @Nested
