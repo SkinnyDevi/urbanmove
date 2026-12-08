@@ -420,12 +420,11 @@ public final class InMemoryReservationsStore
         processed.add(eventId);
         endedRides.put(rideId, new EndedRideTombstone(rideId, vehicleId, finishedAt));
         ActiveRideMarker current = activeRides.get(vehicleId);
-        boolean removed = false;
-        if (current != null && current.rideId().equals(rideId)) {
-            activeRides.remove(vehicleId);
-            removed = true;
+        if (current != null && !current.rideId().equals(rideId)) {
+            return new RideFinishedWriteOutcome.MarkerOwnedByOtherRide();
         }
-        return new RideFinishedWriteOutcome.Applied(removed);
+        activeRides.remove(vehicleId);
+        return new RideFinishedWriteOutcome.MarkerReleasedOrAbsent();
     }
 
     private static StateFilter stateOf(Reservation reservation) {

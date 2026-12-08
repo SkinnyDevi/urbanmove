@@ -177,9 +177,16 @@ public interface ReservationWriter {
 
     /** Resultado tipado de `TX-RIDE-FINISHED`. */
     sealed interface RideFinishedWriteOutcome
-            permits RideFinishedWriteOutcome.Applied, RideFinishedWriteOutcome.Duplicate {
+            permits RideFinishedWriteOutcome.MarkerReleasedOrAbsent,
+                    RideFinishedWriteOutcome.MarkerOwnedByOtherRide,
+                    RideFinishedWriteOutcome.Duplicate {
 
-        record Applied(boolean activeRideMarkerRemoved) implements RideFinishedWriteOutcome {
+        /** Transacción completa aplicada: el marcador de este viaje se borró o no existía. */
+        record MarkerReleasedOrAbsent() implements RideFinishedWriteOutcome {
+        }
+
+        /** Lápida escrita sin borrar el marcador porque pertenece a otro viaje. */
+        record MarkerOwnedByOtherRide() implements RideFinishedWriteOutcome {
         }
 
         record Duplicate() implements RideFinishedWriteOutcome {

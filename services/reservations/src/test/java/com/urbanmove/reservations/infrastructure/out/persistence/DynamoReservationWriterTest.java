@@ -1,8 +1,11 @@
 package com.urbanmove.reservations.infrastructure.out.persistence;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.urbanmove.reservations.architecture.model.reservation.DomainEvent;
@@ -22,18 +25,23 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Queue;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.CancellationReason;
+import software.amazon.awssdk.services.dynamodb.model.IdempotentParameterMismatchException;
 import software.amazon.awssdk.services.dynamodb.model.TransactWriteItemsRequest;
 import software.amazon.awssdk.services.dynamodb.model.TransactWriteItemsResponse;
 import software.amazon.awssdk.services.dynamodb.model.TransactionCanceledException;
+import software.amazon.awssdk.services.dynamodb.model.TransactionInProgressException;
 
 /** Tests unitarios de `DynamoReservationWriter`: prioridades de índices, reintentos y respaldo de RideFinished. */
 final class DynamoReservationWriterTest {
@@ -173,13 +181,68 @@ final class DynamoReservationWriterTest {
 
         DynamoReservationWriter writer =
                 new DynamoReservationWriter(stub, "urbanmove-reservations", ENVELOPES, CLOCK, 3, ms -> {});
-        var result = assertInstanceOf(
-                ReservationWriter.RideFinishedWriteOutcome.Applied.class,
+        assertInstanceOf(
+                ReservationWriter.RideFinishedWriteOutcome.MarkerOwnedByOtherRide.class,
                 writer.applyRideFinished(
                         UUID.randomUUID(), new RideId("ride-1"), new VehicleId("veh-1"), T0, T0));
 
-        assertEquals(false, result.activeRideMarkerRemoved());
         assertEquals(2, capturedSecondTxSize.get());
+
+        // Transacción completa sin conflicto -> MarkerReleasedOrAbsent
+        DynamoReservationWriter okWriter = new DynamoReservationWriter(
+                stubDynamo(req -> TransactWriteItemsResponse.builder().build()),
+                "urbanmove-reservations",
+                ENVELOPES,
+                CLOCK,
+                3,
+                ms -> {});
+        assertInstanceOf(
+                ReservationWriter.RideFinishedWriteOutcome.MarkerReleasedOrAbsent.class,
+                okWriter.applyRideFinished(
+                        UUID.randomUUID(), new RideId("ride-2"), new VehicleId("veh-2"), T0, T0));
+    }
+
+    @Test
+    void setsDistinctClientRequestTokenPerLogicalAttemptHandlesInProgressAndPropagatesMismatch() {
+        List<String> tokens = new ArrayList<>();
+        DynamoDbClient inProgressStub = stubDynamo(req -> {
+            assertNotNull(req.clientRequestToken());
+            assertFalse(req.clientRequestToken().isBlank());
+            assertTrue(req.clientRequestToken().length() <= 36);
+            tokens.add(req.clientRequestToken());
+            throw TransactionInProgressException.builder().message("in progress").build();
+        });
+        DynamoReservationWriter writer =
+                new DynamoReservationWriter(inProgressStub, "urbanmove-reservations", ENVELOPES, CLOCK, 2, ms -> {});
+
+        Reservation.Active active = sampleActive();
+        var outcome = writer.create(
+                active,
+                UUID.randomUUID(),
+                new IdempotencyStore.IdempotencyRecord("CREATE_RESERVATION", "usr-1:veh-1", active.reservationId()),
+                List.of(),
+                T0);
+        assertInstanceOf(ReservationWriter.CreateOutcome.ConcurrentConflict.class, outcome);
+        assertEquals(3, tokens.size());
+        assertEquals(3, new HashSet<>(tokens).size(), "Each logical retry must use a fresh clientRequestToken");
+
+        // IdempotentParameterMismatchException no se reintenta y se propaga como error
+        AtomicInteger mismatchCalls = new AtomicInteger();
+        DynamoDbClient mismatchStub = stubDynamo(req -> {
+            mismatchCalls.incrementAndGet();
+            throw IdempotentParameterMismatchException.builder().message("mismatch").build();
+        });
+        DynamoReservationWriter mismatchWriter =
+                new DynamoReservationWriter(mismatchStub, "urbanmove-reservations", ENVELOPES, CLOCK, 3, ms -> {});
+        assertThrows(
+                IdempotentParameterMismatchException.class,
+                () -> mismatchWriter.create(
+                        active,
+                        UUID.randomUUID(),
+                        new IdempotencyStore.IdempotencyRecord("CREATE_RESERVATION", "usr-1:veh-1", active.reservationId()),
+                        List.of(),
+                        T0));
+        assertEquals(1, mismatchCalls.get());
     }
 
     private static Reservation.Active sampleActive() {

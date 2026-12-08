@@ -7,20 +7,43 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.urbanmove.reservations.architecture.model.access.Caller;
+import com.urbanmove.reservations.architecture.model.access.Role;
+import com.urbanmove.reservations.architecture.model.access.RoleSet;
+import com.urbanmove.reservations.architecture.model.access.ServiceId;
 import com.urbanmove.reservations.architecture.model.reservation.Reservation;
 import com.urbanmove.reservations.architecture.model.reservation.ReservationId;
 import com.urbanmove.reservations.architecture.model.reservation.UserId;
 import com.urbanmove.reservations.architecture.model.reservation.ZoneId;
 import com.urbanmove.reservations.architecture.model.vehicle.VehicleId;
 import com.urbanmove.reservations.architecture.model.vehicle.VehicleType;
+import com.urbanmove.reservations.architecture.ports.in.expiration.ExpireReservations;
+import com.urbanmove.reservations.architecture.ports.out.events.EventDispatcher;
 import com.urbanmove.reservations.architecture.ports.out.persistence.ReservationReader;
+import com.urbanmove.reservations.architecture.usecases.expiration.ExpireReservationsUseCase;
+import com.urbanmove.reservations.architecture.usecases.reservation.CreateReservationUseCase;
+import com.urbanmove.reservations.infrastructure.aws.AwsClients;
 import com.urbanmove.reservations.infrastructure.config.ReservationsApplication;
 import com.urbanmove.reservations.infrastructure.config.ServiceConfig;
+import com.urbanmove.reservations.infrastructure.health.HealthCheckHandler;
+import com.urbanmove.reservations.infrastructure.http.RequestContextHolder;
+import com.urbanmove.reservations.infrastructure.in.http.RequestParser;
+import com.urbanmove.reservations.infrastructure.in.http.ReservationHandlers;
+import com.urbanmove.reservations.infrastructure.in.http.ReservationsHttpApi;
+import com.urbanmove.reservations.infrastructure.in.http.TokenVerifier;
+import com.urbanmove.reservations.infrastructure.out.availability.HttpAvailabilityCatalog;
+import com.urbanmove.reservations.infrastructure.out.events.EventEnvelopes;
+import com.urbanmove.reservations.infrastructure.out.persistence.DynamoIdempotencyStore;
 import com.urbanmove.reservations.infrastructure.out.persistence.DynamoReservationReader;
+import com.urbanmove.reservations.infrastructure.out.persistence.DynamoReservationWriter;
 import com.urbanmove.reservations.infrastructure.out.persistence.ReservationItems;
 import com.urbanmove.reservations.infrastructure.out.persistence.ReservationsTable;
 import com.urbanmove.reservations.unit.MutableClock;
+import io.javalin.Javalin;
+import java.io.IOException;
 import java.lang.reflect.Proxy;
+import java.net.http.HttpClient;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.Instant;
@@ -35,9 +58,14 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import software.amazon.awssdk.http.ExecutableHttpRequest;
+import software.amazon.awssdk.http.HttpExecuteRequest;
+import software.amazon.awssdk.http.HttpExecuteResponse;
+import software.amazon.awssdk.http.SdkHttpClient;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 import software.amazon.awssdk.services.dynamodb.model.QueryResponse;
@@ -950,6 +978,161 @@ final class ReservationsApiIntegrationTest extends ReservationsApiTestSupport {
                 ReservationReader.ListOutcome crossMode = reader.list(new ReservationReader.SearchQuery(
                         Set.of(), Optional.empty(), Optional.empty(), Optional.empty(), 5, firstActiveCursor, now));
                 assertTrue(crossMode instanceof ReservationReader.ListOutcome.InvalidCursor);
+            } finally {
+                DYNAMO.deleteTable(r -> r.tableName(table));
+            }
+        }
+    }
+
+    @Nested
+    class TransactionalClientRequestTokenIdempotency {
+
+        @Test
+        void lostResponseAfterCommitRetriesWithSameClientRequestTokenForCreateAndExpire() {
+            String table = "urbanmove-reservations-crt-it-" + UUID.randomUUID().toString().substring(0, 8);
+            ReservationsTable.createIfMissing(DYNAMO, table);
+
+            AtomicBoolean dropNextTransactResponse = new AtomicBoolean(false);
+            AtomicInteger transactHttpCalls = new AtomicInteger(0);
+            SdkHttpClient realHttp = AwsClients.httpClient();
+            SdkHttpClient droppingHttp = new SdkHttpClient() {
+                @Override
+                public ExecutableHttpRequest prepareRequest(HttpExecuteRequest request) {
+                    ExecutableHttpRequest delegate = realHttp.prepareRequest(request);
+                    boolean isTransact = request.httpRequest()
+                            .firstMatchingHeader("X-Amz-Target")
+                            .map(target -> target.endsWith(".TransactWriteItems"))
+                            .orElse(false);
+                    if (!isTransact) {
+                        return delegate;
+                    }
+                    return new ExecutableHttpRequest() {
+                        @Override
+                        public HttpExecuteResponse call() throws IOException {
+                            transactHttpCalls.incrementAndGet();
+                            HttpExecuteResponse response = delegate.call();
+                            if (dropNextTransactResponse.compareAndSet(true, false)) {
+                                response.responseBody().ifPresent(body -> {
+                                    try {
+                                        body.close();
+                                    } catch (IOException ignored) {
+                                        // Ignorado al simular pérdida de respuesta.
+                                    }
+                                });
+                                throw new IOException("Simulated lost response after DynamoDB commit");
+                            }
+                            return response;
+                        }
+
+                        @Override
+                        public void abort() {
+                            delegate.abort();
+                        }
+                    };
+                }
+
+                @Override
+                public String clientName() {
+                    return "dropping-test-http";
+                }
+
+                @Override
+                public void close() {
+                    realHttp.close();
+                }
+            };
+
+            MutableClock clock = new MutableClock(BASE_TIME);
+            ObjectMapper mapper = new ObjectMapper();
+            try (DynamoDbClient retryingDynamo = AwsClients.dynamoDb(REGION, Optional.of(ENDPOINT), droppingHttp)) {
+                EventEnvelopes envelopes = new EventEnvelopes(mapper);
+                DynamoReservationReader reader = new DynamoReservationReader(retryingDynamo, table);
+                DynamoReservationWriter writer = new DynamoReservationWriter(retryingDynamo, table, envelopes, clock);
+                DynamoIdempotencyStore idemStore = new DynamoIdempotencyStore(retryingDynamo, table);
+                EventDispatcher noopDispatcher = events -> {};
+
+                String veh = newVehicleId();
+                String user = newUserId();
+                AVAILABILITY.putVehicle(veh, "SCOOTER", "tafira", "AVAILABLE");
+                RequestContextHolder contextHolder = new RequestContextHolder();
+                HttpAvailabilityCatalog catalog = new HttpAvailabilityCatalog(
+                        HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build(),
+                        mapper,
+                        AVAILABILITY.url(),
+                        Duration.ofSeconds(2),
+                        Duration.ofMillis(50),
+                        contextHolder);
+
+                CreateReservationUseCase createUseCase = new CreateReservationUseCase(
+                        reader,
+                        writer,
+                        idemStore,
+                        catalog,
+                        noopDispatcher,
+                        () -> new ReservationId("res-" + UUID.randomUUID()),
+                        UUID::randomUUID,
+                        clock,
+                        Duration.ofMinutes(15));
+                ExpireReservationsUseCase expireUseCase =
+                        new ExpireReservationsUseCase(reader, writer, noopDispatcher, UUID::randomUUID, clock);
+
+                // 1. TX-CREATE confirmada en DynamoDB con respuesta perdida -> reintento SDK devuelve 201 con Location
+                ReservationHandlers handlers = new ReservationHandlers(
+                        new RequestParser(mapper),
+                        createUseCase,
+                        cmd -> {
+                            throw new UnsupportedOperationException();
+                        },
+                        cmd -> {
+                            throw new UnsupportedOperationException();
+                        },
+                        cmd -> {
+                            throw new UnsupportedOperationException();
+                        },
+                        cmd -> {
+                            throw new UnsupportedOperationException();
+                        },
+                        expireUseCase);
+                Javalin api = ReservationsHttpApi.create(
+                        mapper,
+                        new TokenVerifier(TEST_JWT_SECRET),
+                        new HealthCheckHandler("reservations-service", List.of()),
+                        contextHolder,
+                        handlers);
+                api.start(0);
+                String createdId;
+                try {
+                    dropNextTransactResponse.set(true);
+                    transactHttpCalls.set(0);
+                    HttpResponse<String> response = requestOnPort(
+                            api.port(),
+                            "POST",
+                            "/reservations",
+                            "Bearer " + userToken(user),
+                            UUID.randomUUID().toString(),
+                            UUID.randomUUID().toString(),
+                            Map.of("vehicleId", veh));
+                    assertEquals(201, response.statusCode(), "SDK retry with clientRequestToken must return 201, not 200: " + response.body());
+                    createdId = json(response).get("reservationId").asText();
+                    assertEquals("/reservations/" + createdId, response.headers().firstValue("Location").orElse(""));
+                    assertEquals(2, transactHttpCalls.get(), "Expected initial commit + SDK idempotent retry");
+                } finally {
+                    api.stop();
+                }
+
+                // 2. TX-EXP confirmada en DynamoDB con respuesta perdida -> reintento SDK cuenta la reserva como expirada
+                clock.advance(Duration.ofMinutes(16));
+                dropNextTransactResponse.set(true);
+                transactHttpCalls.set(0);
+                ExpireReservations.Result expResult = expireUseCase.execute(
+                        new ExpireReservations.Command(
+                                new Caller.Service(new ServiceId("svc-reservation-expiration"), RoleSet.of(Role.ADMIN)),
+                                50));
+                assertTrue(expResult instanceof ExpireReservations.Result.Completed);
+                ExpireReservations.BatchSummary summary = ((ExpireReservations.Result.Completed) expResult).summary();
+                assertEquals(1, summary.expiredCount(), "SDK retry with clientRequestToken must count reservation as expired");
+                assertEquals(List.of(new ReservationId(createdId)), summary.reservationIds());
+                assertEquals(2, transactHttpCalls.get(), "Expected initial commit + SDK idempotent retry");
             } finally {
                 DYNAMO.deleteTable(r -> r.tableName(table));
             }

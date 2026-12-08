@@ -33,8 +33,10 @@ public final class ApplyRideFinishedUseCase implements ApplyRideFinished {
                 command.vehicleId(),
                 command.finishedAt(),
                 clock.instant())) {
-            case ReservationWriter.RideFinishedWriteOutcome.Applied(boolean removed) ->
-                    new Result.Applied(removed);
+            case ReservationWriter.RideFinishedWriteOutcome.MarkerReleasedOrAbsent ignored ->
+                    new Result.MarkerReleasedOrAbsent();
+            case ReservationWriter.RideFinishedWriteOutcome.MarkerOwnedByOtherRide ignored ->
+                    new Result.MarkerOwnedByOtherRide();
             case ReservationWriter.RideFinishedWriteOutcome.Duplicate ignored ->
                     new Result.Duplicate();
         };

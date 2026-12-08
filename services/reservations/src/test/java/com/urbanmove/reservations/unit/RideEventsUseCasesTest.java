@@ -271,13 +271,18 @@ final class RideEventsUseCasesTest {
                 V1, RIDE_1, USER_A, T0, T0.plus(Duration.ofHours(24))));
 
         UUID finId1 = UUID.randomUUID();
-        var applied1 = assertInstanceOf(
-                ApplyRideFinished.Result.Applied.class,
+        assertInstanceOf(
+                ApplyRideFinished.Result.MarkerReleasedOrAbsent.class,
                 rideFinishedUseCase.execute(new ApplyRideFinished.Command(
                         finId1, RIDE_1, V1, T0.plusSeconds(60), UUID.randomUUID())));
-        assertTrue(applied1.activeRideMarkerRemoved());
         assertInstanceOf(Lookup.NotFound.class, store.findActiveRide(V1));
         assertInstanceOf(Lookup.Found.class, store.findEndedRide(RIDE_1));
+
+        // Sin marcador presente -> también devuelve MarkerReleasedOrAbsent (no miente sobre borrado)
+        assertInstanceOf(
+                ApplyRideFinished.Result.MarkerReleasedOrAbsent.class,
+                rideFinishedUseCase.execute(new ApplyRideFinished.Command(
+                        UUID.randomUUID(), new RideId("ride-absent"), V1, T0.plusSeconds(65), UUID.randomUUID())));
 
         // Duplicado -> Duplicate
         assertInstanceOf(
@@ -289,11 +294,10 @@ final class RideEventsUseCasesTest {
         store.seedActiveRide(new ReservationReader.ActiveRideMarker(
                 V1, RIDE_2, USER_B, T0.plusSeconds(120), T0.plus(Duration.ofHours(24))));
         RideId oldRide = new RideId("ride-old");
-        var appliedOld = assertInstanceOf(
-                ApplyRideFinished.Result.Applied.class,
+        assertInstanceOf(
+                ApplyRideFinished.Result.MarkerOwnedByOtherRide.class,
                 rideFinishedUseCase.execute(new ApplyRideFinished.Command(
                         UUID.randomUUID(), oldRide, V1, T0.plusSeconds(10), UUID.randomUUID())));
-        assertFalse(appliedOld.activeRideMarkerRemoved());
         assertInstanceOf(Lookup.Found.class, store.findActiveRide(V1));
         assertInstanceOf(Lookup.Found.class, store.findEndedRide(oldRide));
     }

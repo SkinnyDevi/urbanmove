@@ -20,9 +20,15 @@ public interface ApplyRideFinished {
     }
 
     /** Resultado sellado del procesamiento de `RideFinished`. */
-    sealed interface Result permits Result.Applied, Result.Duplicate {
+    sealed interface Result
+            permits Result.MarkerReleasedOrAbsent,
+                    Result.MarkerOwnedByOtherRide,
+                    Result.Duplicate {
 
-        record Applied(boolean activeRideMarkerRemoved) implements Result {
+        record MarkerReleasedOrAbsent() implements Result {
+        }
+
+        record MarkerOwnedByOtherRide() implements Result {
         }
 
         record Duplicate() implements Result {

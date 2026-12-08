@@ -148,11 +148,17 @@ public final class SqsEventConsumer implements Runnable {
 
     private void handleRideFinished(ApplyRideFinished.Command cmd) {
         switch (applyRideFinished.execute(cmd)) {
-            case ApplyRideFinished.Result.Applied(boolean removed) -> log.atInfo()
+            case ApplyRideFinished.Result.MarkerReleasedOrAbsent ignored -> log.atInfo()
                     .addKeyValue("eventId", cmd.eventId().toString())
                     .addKeyValue("rideId", cmd.rideId().value())
                     .addKeyValue("vehicleId", cmd.vehicleId().value())
-                    .addKeyValue("activeRideMarkerRemoved", removed)
+                    .addKeyValue("activeRideMarker", "released_or_absent")
+                    .log("RideFinished applied");
+            case ApplyRideFinished.Result.MarkerOwnedByOtherRide ignored -> log.atInfo()
+                    .addKeyValue("eventId", cmd.eventId().toString())
+                    .addKeyValue("rideId", cmd.rideId().value())
+                    .addKeyValue("vehicleId", cmd.vehicleId().value())
+                    .addKeyValue("activeRideMarker", "owned_by_other_ride")
                     .log("RideFinished applied");
             case ApplyRideFinished.Result.Duplicate ignored -> log.atInfo()
                     .addKeyValue("eventId", cmd.eventId().toString())

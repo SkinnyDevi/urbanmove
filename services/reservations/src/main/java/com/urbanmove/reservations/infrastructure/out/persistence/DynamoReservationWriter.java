@@ -31,8 +31,11 @@ import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 import software.amazon.awssdk.services.dynamodb.model.CancellationReason;
+import software.amazon.awssdk.services.dynamodb.model.IdempotentParameterMismatchException;
 import software.amazon.awssdk.services.dynamodb.model.TransactWriteItem;
+import software.amazon.awssdk.services.dynamodb.model.TransactWriteItemsRequest;
 import software.amazon.awssdk.services.dynamodb.model.TransactionCanceledException;
+import software.amazon.awssdk.services.dynamodb.model.TransactionInProgressException;
 
 /** Adaptador DynamoDB transaccional de `reservations` (`TX-CREATE`, `TX-CANCEL`, `TX-EXP`, `TX-RIDE-*`). */
 public final class DynamoReservationWriter implements ReservationWriter {
@@ -114,6 +117,8 @@ public final class DynamoReservationWriter implements ReservationWriter {
         try {
             executeTransaction(items);
             return new CreateOutcome.Created();
+        } catch (TransactionInProgressException e) {
+            return new CreateOutcome.ConcurrentConflict();
         } catch (TransactionCanceledException e) {
             List<CancellationReason> reasons = e.cancellationReasons();
             if (hasTransactionConflict(reasons)) {
@@ -176,6 +181,8 @@ public final class DynamoReservationWriter implements ReservationWriter {
         try {
             executeTransaction(items);
             return new CancelOutcome.Cancelled();
+        } catch (TransactionInProgressException e) {
+            return new CancelOutcome.ConcurrentConflict();
         } catch (TransactionCanceledException e) {
             List<CancellationReason> reasons = e.cancellationReasons();
             if (hasTransactionConflict(reasons)) {
@@ -220,6 +227,11 @@ public final class DynamoReservationWriter implements ReservationWriter {
         try {
             executeTransaction(items);
             return new ExpireOutcome.Expired();
+        } catch (TransactionInProgressException e) {
+            log.atWarn()
+                    .addKeyValue("reservationId", expired.reservationId().value())
+                    .log("TX-EXP hit TransactionInProgress after retries");
+            return new ExpireOutcome.ConcurrentConflict();
         } catch (TransactionCanceledException e) {
             List<CancellationReason> reasons = e.cancellationReasons();
             if (hasTransactionConflict(reasons)) {
@@ -384,7 +396,7 @@ public final class DynamoReservationWriter implements ReservationWriter {
         // TX-RIDE-FINISHED-FULL (3 ítems)
         try {
             executeTransaction(List.of(putProcessed, putRideEnded, deleteRideMarker));
-            return new RideFinishedWriteOutcome.Applied(true);
+            return new RideFinishedWriteOutcome.MarkerReleasedOrAbsent();
         } catch (TransactionCanceledException e) {
             List<CancellationReason> reasons = e.cancellationReasons();
             if (hasTransactionConflict(reasons)) {
@@ -401,7 +413,7 @@ public final class DynamoReservationWriter implements ReservationWriter {
         // Respaldo TX-RIDE-FINISHED-TOMBSTONE (el marcador pertenece a otro viaje posterior)
         try {
             executeTransaction(List.of(putProcessed, putRideEnded));
-            return new RideFinishedWriteOutcome.Applied(false);
+            return new RideFinishedWriteOutcome.MarkerOwnedByOtherRide();
         } catch (TransactionCanceledException e) {
             List<CancellationReason> reasons = e.cancellationReasons();
             if (!hasTransactionConflict(reasons) && failed(reasons, 0)) {
@@ -485,13 +497,33 @@ public final class DynamoReservationWriter implements ReservationWriter {
 
     private void executeTransaction(List<TransactWriteItem> items) {
         for (int attempt = 0; ; attempt++) {
+            TransactWriteItemsRequest request = TransactWriteItemsRequest.builder()
+                    .clientRequestToken(UUID.randomUUID().toString())
+                    .transactItems(items)
+                    .build();
             try {
-                dynamo.transactWriteItems(r -> r.transactItems(items));
+                dynamo.transactWriteItems(request);
                 return;
+            } catch (IdempotentParameterMismatchException e) {
+                log.atError()
+                        .addKeyValue("attempt", attempt + 1)
+                        .addKeyValue("reason", e.getMessage())
+                        .log("DynamoDB IdempotentParameterMismatchException");
+                throw e;
+            } catch (TransactionInProgressException e) {
+                if (attempt < maxTxConflictRetries) {
+                    long backoffMs = randomConflictBackoffMs();
+                    log.atWarn()
+                            .addKeyValue("attempt", attempt + 1)
+                            .addKeyValue("retryInMs", backoffMs)
+                            .log("DynamoDB transaction in progress, retrying");
+                    sleeper.accept(backoffMs);
+                    continue;
+                }
+                throw e;
             } catch (TransactionCanceledException e) {
                 if (hasTransactionConflict(e.cancellationReasons()) && attempt < maxTxConflictRetries) {
-                    long backoffMs = ThreadLocalRandom.current()
-                            .nextLong(MIN_CONFLICT_BACKOFF_MS, MAX_CONFLICT_BACKOFF_MS + 1);
+                    long backoffMs = randomConflictBackoffMs();
                     log.atWarn()
                             .addKeyValue("attempt", attempt + 1)
                             .addKeyValue("retryInMs", backoffMs)
@@ -502,6 +534,11 @@ public final class DynamoReservationWriter implements ReservationWriter {
                 throw e;
             }
         }
+    }
+
+    private static long randomConflictBackoffMs() {
+        return ThreadLocalRandom.current()
+                .nextLong(MIN_CONFLICT_BACKOFF_MS, MAX_CONFLICT_BACKOFF_MS + 1);
     }
 
     private static boolean hasTransactionConflict(List<CancellationReason> reasons) {
