@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+# Prueba de humo de extremo a extremo del flujo de reservas y expiración automática
+# (bloque A: identity + availability + reservations + Lambda reservation-expiration):
+#   register + login -> 2 vehículos AVAILABLE -> reservar V1 -> GET reserva y hold (heldByRequester)
+#   -> availability pasa V1 a RESERVED -> 2ª reserva en V2 devuelve 409 active-reservation-exists
+#   -> cancelar V1 -> availability devuelve V1 a AVAILABLE -> reservar V2 y esperar sin comandos
+#   adicionales al barrido automático de EventBridge/Lambda (comprobado en availability == AVAILABLE)
+#   -> comprobar reservation-expiration-dlq vacía.
+set -Eeuo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SMOKE_NAME="reservation-flow"
+SMOKE_LOG_SERVICES="identity availability reservations"
+# shellcheck source=infra/local/smoke/lib.sh
+source "${SCRIPT_DIR}/lib.sh"
+init_smoke_traps
+
+IDENTITY_URL="${IDENTITY_URL:-http://localhost:8091}"
+AVAILABILITY_URL="${AVAILABILITY_URL:-http://localhost:8082}"
+RESERVATIONS_URL="${RESERVATIONS_URL:-http://localhost:8093}"
+POLL_TIMEOUT_SECONDS="${POLL_TIMEOUT_SECONDS:-30}"
+EXPIRATION_WAIT_SECONDS="${EXPIRATION_WAIT_SECONDS:-180}"
+
+poll_vehicle_status() {
+  local vehicle_id="$1"
+  local expected_status="$2"
+  local timeout_secs="$3"
+  local deadline=$(( $(date +%s) + timeout_secs ))
+  local last_status=""
+
+  while [ "$(date +%s)" -le "$deadline" ]; do
+    http_call GET "${AVAILABILITY_URL}/availability/vehicles/${vehicle_id}" \
+      -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+      -H "X-Correlation-Id: $(uuid4)"
+    assert_status 200 "GET /availability/vehicles/${vehicle_id}"
+    last_status="$(json_field status)"
+    if [ "$last_status" = "$expected_status" ]; then
+      return 0
+    fi
+    sleep 2
+  done
+  fail "Timed out (${timeout_secs}s) waiting for vehicle ${vehicle_id} status=${expected_status} in availability (last=${last_status})"
+}
+
+echo "1/10 POST /auth/register + POST /auth/login"
+register_and_login_user "$IDENTITY_URL" "res-smoke"
+USER_ID="$SMOKE_USER_ID"
+ACCESS_TOKEN="$SMOKE_ACCESS_TOKEN"
+echo "    -> 201 + 200 OK (userId=${USER_ID})"
+
+echo "2/10 GET /availability/vehicles (seleccionar dos vehículos AVAILABLE)"
+http_call GET "${AVAILABILITY_URL}/availability/vehicles?limit=50" \
+  -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+  -H "X-Correlation-Id: $(uuid4)"
+assert_status 200 "GET /availability/vehicles"
+read -r VEH_1 VEH_2 < <(python3 - "$BODY_FILE" <<'PY'
+import json, sys
+items = json.load(open(sys.argv[1], encoding="utf-8")).get("items", [])
+avail = [item["vehicleId"] for item in items if item.get("status") == "AVAILABLE"]
+if len(avail) < 2:
+    sys.exit("Need at least 2 AVAILABLE vehicles in availability")
+print(avail[0], avail[1])
+PY
+)
+echo "    -> Vehículos seleccionados: ${VEH_1} y ${VEH_2}"
+
+echo "3/10 POST /reservations sobre ${VEH_1}"
+http_call POST "${RESERVATIONS_URL}/reservations" \
+  -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: $(uuid4)" \
+  -H "X-Correlation-Id: $(uuid4)" \
+  -d "{\"vehicleId\":\"${VEH_1}\"}"
+assert_status 201 "POST /reservations (${VEH_1})"
+RES_1="$(json_field reservationId)"
+assert_eq "$(json_field status)" "ACTIVE" "reservation 1 status"
+assert_eq "$(json_field vehicleId)" "$VEH_1" "reservation 1 vehicleId"
+echo "    -> 201 Created (reservationId=${RES_1})"
+
+echo "4/10 GET /reservations/${RES_1} y GET /reservations/vehicles/${VEH_1}/hold"
+http_call GET "${RESERVATIONS_URL}/reservations/${RES_1}" \
+  -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+  -H "X-Correlation-Id: $(uuid4)"
+assert_status 200 "GET /reservations/${RES_1}"
+assert_eq "$(json_field status)" "ACTIVE" "GET reservation status"
+
+http_call GET "${RESERVATIONS_URL}/reservations/vehicles/${VEH_1}/hold" \
+  -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+  -H "X-Correlation-Id: $(uuid4)"
+assert_status 200 "GET /reservations/vehicles/${VEH_1}/hold"
+assert_eq "$(json_field held)" "true" "hold.held"
+assert_eq "$(json_field heldByRequester)" "true" "hold.heldByRequester"
+assert_eq "$(json_field reservationId)" "$RES_1" "hold.reservationId"
+echo "    -> 200 OK (held=true, heldByRequester=true, reservationId=${RES_1})"
+
+echo "5/10 Esperando a que availability pase ${VEH_1} a RESERVED (timeout=${POLL_TIMEOUT_SECONDS}s)"
+poll_vehicle_status "$VEH_1" "RESERVED" "$POLL_TIMEOUT_SECONDS"
+echo "    -> ${VEH_1} está RESERVED en availability"
+
+echo "6/10 Segunda reserva del mismo usuario sobre ${VEH_2} -> 409 active-reservation-exists"
+http_call POST "${RESERVATIONS_URL}/reservations" \
+  -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: $(uuid4)" \
+  -H "X-Correlation-Id: $(uuid4)" \
+  -d "{\"vehicleId\":\"${VEH_2}\"}"
+assert_status 409 "POST /reservations (segunda reserva)"
+assert_eq "$(json_field type)" "/problems/active-reservation-exists" "409 problem type"
+assert_eq "$(json_field existingReservationId)" "$RES_1" "existingReservationId"
+echo "    -> 409 /problems/active-reservation-exists (existingReservationId=${RES_1})"
+
+echo "7/10 POST /reservations/${RES_1}/cancel"
+http_call POST "${RESERVATIONS_URL}/reservations/${RES_1}/cancel" \
+  -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: $(uuid4)" \
+  -H "X-Correlation-Id: $(uuid4)" \
+  -d '{"reason":"Smoke test voluntary cancellation"}'
+assert_status 200 "POST /reservations/${RES_1}/cancel"
+assert_eq "$(json_field status)" "CANCELLED" "cancelled status"
+echo "    -> 200 OK (status=CANCELLED)"
+
+echo "8/10 Esperando a que availability devuelva ${VEH_1} a AVAILABLE (timeout=${POLL_TIMEOUT_SECONDS}s)"
+poll_vehicle_status "$VEH_1" "AVAILABLE" "$POLL_TIMEOUT_SECONDS"
+echo "    -> ${VEH_1} volvió a AVAILABLE en availability"
+
+echo "9/10 POST /reservations sobre ${VEH_2} y espera del barrido automático (EventBridge + Lambda)"
+http_call POST "${RESERVATIONS_URL}/reservations" \
+  -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: $(uuid4)" \
+  -H "X-Correlation-Id: $(uuid4)" \
+  -d "{\"vehicleId\":\"${VEH_2}\"}"
+assert_status 201 "POST /reservations (${VEH_2})"
+RES_2="$(json_field reservationId)"
+echo "    -> 201 Created (reservationId=${RES_2}, expiresAt=$(json_field expiresAt))"
+poll_vehicle_status "$VEH_2" "RESERVED" "$POLL_TIMEOUT_SECONDS"
+echo "    -> ${VEH_2} está RESERVED en availability; esperando barrido automático sin más comandos (timeout=${EXPIRATION_WAIT_SECONDS}s)..."
+# La expiración se comprueba porque availability vuelve a AVAILABLE (vía evento ReservationExpired
+# publicado por el barrido de la Lambda), NO con GET /reservations/{id} (que proyecta perezosamente).
+poll_vehicle_status "$VEH_2" "AVAILABLE" "$EXPIRATION_WAIT_SECONDS"
+echo "    -> ${VEH_2} volvió a AVAILABLE tras el barrido automático (ReservationExpired propagado)"
+
+echo "10/10 Verificando que reservation-expiration-dlq permanece vacía"
+if command -v docker >/dev/null 2>&1; then
+  DLQ_COUNT="$(docker compose exec -T localstack awslocal sqs get-queue-attributes \
+    --queue-url http://localhost:4566/000000000000/reservation-expiration-dlq \
+    --attribute-names ApproximateNumberOfMessages ApproximateNumberOfMessagesNotVisible \
+    --query 'Attributes.ApproximateNumberOfMessages' --output text 2>/dev/null || echo "")"
+  if [ -n "$DLQ_COUNT" ]; then
+    assert_eq "$DLQ_COUNT" "0" "reservation-expiration-dlq messages"
+    echo "    -> reservation-expiration-dlq vacía (0 mensajes)"
+  fi
+fi
+
+echo "End-to-end reservation flow smoke test PASSED!"

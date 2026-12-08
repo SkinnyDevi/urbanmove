@@ -54,6 +54,7 @@ create_consumer notifications "UserRegistered VehicleReserved ReservationCancell
 create_consumer telemetry "VehiclePurchased RideFinished RelocationOrderCompleted VehicleReturnedToService"
 create_consumer inventory "VehiclePurchased VehicleWithdrawnForMaintenance VehicleReturnedToService"
 create_consumer profiles "UserRegistered"
+create_consumer reservations "RideStarted RideFinished"
 create_consumer relocation "DemandHotspotDetected"
 create_consumer maintenance-detection "VehicleBatteryLow"
 create_consumer analytics-ingestion ""
@@ -136,3 +137,76 @@ deploy_analytics_ingestion() {
   echo "Lambda analytics-ingestion conectada a analytics-ingestion-queue"
 }
 deploy_analytics_ingestion || echo "AVISO: no se pudo desplegar la Lambda analytics-ingestion"
+
+# --- Lambda reservation-expiration (bloque A) ---------------------------------------------------
+# EventBridge rate(1 minute) -> Lambda -> POST /reservations/expirations (JWT svc-reservation-expiration).
+# La regla se crea DISABLED y se activa cuando reservations está healthy (docker-compose.yml),
+# garantizando que reservation-expiration-dlq permanezca vacía en un arranque normal.
+RESERVATION_EXPIRATION_DLQ_URL=$(awslocal sqs create-queue --queue-name reservation-expiration-dlq \
+  --region "$REGION" --query QueueUrl --output text)
+RESERVATION_EXPIRATION_DLQ_ARN=$(awslocal sqs get-queue-attributes --queue-url "$RESERVATION_EXPIRATION_DLQ_URL" \
+  --attribute-names QueueArn --region "$REGION" --query Attributes.QueueArn --output text)
+echo "Cola DLQ reservation-expiration-dlq creada ($RESERVATION_EXPIRATION_DLQ_ARN)"
+
+deploy_reservation_expiration() {
+  local jar=/opt/lambdas/reservation-expiration/reservation-expiration.jar
+  if [ ! -f "$jar" ]; then
+    echo "AVISO: no existe $jar (compila con: cd lambdas && mvn package). Lambda no desplegada."
+    return 0
+  fi
+  printf '{"Variables":{"RESERVATIONS_URL":"http://reservations:8080","JWT_SECRET":"%s"}}' "$JWT_SECRET" \
+    > /tmp/reservation-expiration-env.json
+  local fn_arn
+  fn_arn=$(awslocal lambda create-function --function-name reservation-expiration --region "$REGION" \
+    --runtime java21 --memory-size 256 --timeout 30 \
+    --handler com.urbanmove.reservationexpiration.infrastructure.config.ReservationExpirationHandler::handleRequest \
+    --role arn:aws:iam::000000000000:role/LabRole \
+    --environment file:///tmp/reservation-expiration-env.json \
+    --zip-file "fileb://$jar" --query FunctionArn --output text)
+  rm -f /tmp/reservation-expiration-env.json
+
+  awslocal lambda wait function-active-v2 --function-name reservation-expiration --region "$REGION"
+
+  # Fallos de ejecución: AWS Lambda reintenta 2 veces y envía el sobre de fallo a reservation-expiration-dlq.
+  awslocal lambda put-function-event-invoke-config --function-name reservation-expiration --region "$REGION" \
+    --maximum-retry-attempts 2 \
+    --destination-config "{\"OnFailure\":{\"Destination\":\"${RESERVATION_EXPIRATION_DLQ_ARN}\"}}" > /dev/null
+
+  local rule_name=urbanmove-reservation-expiration-schedule
+  local rule_arn
+  printf '[{"Id":"reservation-expiration-target","Arn":"%s","DeadLetterConfig":{"Arn":"%s"}}]' \
+    "$fn_arn" "$RESERVATION_EXPIRATION_DLQ_ARN" > /tmp/reservation-expiration-targets.json
+  rule_arn=$(awslocal events put-rule --name "$rule_name" --region "$REGION" \
+    --schedule-expression "rate(1 minute)" --state DISABLED --query RuleArn --output text)
+
+  awslocal lambda add-permission --function-name reservation-expiration --region "$REGION" \
+    --statement-id eventbridge-reservation-expiration \
+    --action lambda:InvokeFunction \
+    --principal events.amazonaws.com \
+    --source-arn "$rule_arn" > /dev/null
+
+  awslocal events put-targets --rule "$rule_name" --region "$REGION" \
+    --targets file:///tmp/reservation-expiration-targets.json > /dev/null
+
+  # En LocalStack 4.14.0, EnableRule solo cambia el metadato sin registrar el job en el planificador:
+  # el job se registra al llamar a put-targets sobre una regla ENABLED. Esperamos en segundo plano
+  # a que reservations responda 200 en /health para activar la regla y registrar el target sin
+  # disparos fallidos en el arranque (reservation-expiration-dlq queda vacía).
+  nohup bash -c '
+    for _ in $(seq 1 150); do
+      if curl -sf --max-time 2 http://reservations:8080/health > /dev/null 2>&1; then
+        awslocal events put-rule --name "'"$rule_name"'" --region "'"$REGION"'" \
+          --schedule-expression "rate(1 minute)" --state ENABLED > /dev/null
+        awslocal events put-targets --rule "'"$rule_name"'" --region "'"$REGION"'" \
+          --targets file:///tmp/reservation-expiration-targets.json > /dev/null
+        echo "Regla '"$rule_name"' activada tras /health 200 de reservations"
+        exit 0
+      fi
+      sleep 2
+    done
+    echo "AVISO: reservations no respondió /health en 300 s; regla '"$rule_name"' sigue DISABLED"
+  ' > /tmp/activate-reservation-expiration.log 2>&1 < /dev/null &
+
+  echo "Lambda reservation-expiration desplegada (regla $rule_name en estado DISABLED hasta que reservations esté healthy)"
+}
+deploy_reservation_expiration || echo "AVISO: no se pudo desplegar la Lambda reservation-expiration"

@@ -29,7 +29,7 @@ services:
       AWS_DEFAULT_REGION: us-east-1
       # Las Lambdas corren en contenedores propios; en esta red pueden llamar a http://maintenance:8080
       LAMBDA_DOCKER_NETWORK: urbanmove-net
-      # init-aws.sh lo pasa a la Lambda maintenance-detection para firmar su JWT de servicio
+      # init-aws.sh lo pasa a las Lambdas maintenance-detection y reservation-expiration para firmar su JWT de servicio
       JWT_SECRET: ${JWT_SECRET:?Define JWT_SECRET en .env}
     ports:
       - "4566:4566"
@@ -38,6 +38,7 @@ services:
       - ./infra/local/localstack/init-aws.sh:/etc/localstack/init/ready.d/init-aws.sh:ro
       - ./lambdas/maintenance-detection/target:/opt/lambdas/maintenance-detection:ro
       - ./lambdas/analytics-ingestion/target:/opt/lambdas/analytics-ingestion:ro
+      - ./lambdas/reservation-expiration/target:/opt/lambdas/reservation-expiration:ro
     depends_on:
       lambda-build:
         condition: service_completed_successfully
@@ -46,7 +47,7 @@ services:
       test: ["CMD-SHELL", "curl -sf http://localhost:4566/_localstack/init/ready | grep -Eq '\"completed\": ?true'"]
       interval: 5s
       timeout: 3s
-      retries: 30
+      retries: 60
 
   zones:
     build:
@@ -275,6 +276,35 @@ services:
         condition: service_healthy
       # zones no es crítico para arrancar profiles (ADR-008 D8): no se exige service_healthy
       zones:
+        condition: service_started
+    restart: unless-stopped
+
+  reservations:
+    build:
+      context: ./services
+      dockerfile: reservations/Dockerfile
+    environment:
+      AWS_REGION: us-east-1
+      AWS_ENDPOINT_URL: http://localstack:4566
+      # Credenciales ficticias que acepta LocalStack (no son secretos). En ECS se usa el rol LabRole.
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      DYNAMODB_TABLE: urbanmove-reservations
+      DYNAMODB_CREATE_TABLE: "true"      # en AWS la tabla la crea Terraform
+      EVENTS_TOPIC_ARN: arn:aws:sns:us-east-1:000000000000:urbanmove-domain-events
+      # Su cola del bus de eventos (la crea init-aws.sh, con DLQ y filtro por RideStarted y RideFinished)
+      EVENTS_QUEUE_URL: http://localstack:4566/000000000000/reservations-queue
+      AVAILABILITY_URL: http://availability:8080   # para comprobar disponibilidad (AVAILABLE), tipo y zona
+      # Ventana de vigencia de la reserva en minutos (15 por defecto; 1 en system-smoke para probar el barrido)
+      RESERVATION_TTL_MINUTES: ${RESERVATION_TTL_MINUTES:-15}
+      JWT_SECRET: ${JWT_SECRET:?Define JWT_SECRET en .env}
+    ports:
+      - "8093:8080"
+    depends_on:
+      localstack:
+        condition: service_healthy
+      # availability no es crítico para arrancar reservations (ADR-008 D8): no se exige service_healthy
+      availability:
         condition: service_started
     restart: unless-stopped
 
