@@ -564,15 +564,8 @@ public final class DynamoReservationWriter implements ReservationWriter {
     }
 
     private void executeTransaction(List<TransactWriteItem> items, int conflictRetries, Duration callTimeout) {
+        TransactWriteItemsRequest request = buildTransactionRequest(items, UUID.randomUUID().toString(), callTimeout);
         for (int attempt = 0; ; attempt++) {
-            TransactWriteItemsRequest.Builder builder = TransactWriteItemsRequest.builder()
-                    .clientRequestToken(UUID.randomUUID().toString())
-                    .transactItems(items);
-            if (callTimeout != null) {
-                builder.overrideConfiguration(c -> c.apiCallTimeout(callTimeout)
-                        .apiCallAttemptTimeout(callTimeout));
-            }
-            TransactWriteItemsRequest request = builder.build();
             try {
                 dynamo.transactWriteItems(request);
                 return;
@@ -588,7 +581,7 @@ public final class DynamoReservationWriter implements ReservationWriter {
                     log.atWarn()
                             .addKeyValue("attempt", attempt + 1)
                             .addKeyValue("retryInMs", backoffMs)
-                            .log("DynamoDB transaction in progress, retrying");
+                            .log("DynamoDB transaction in progress, retrying with same clientRequestToken");
                     sleeper.accept(backoffMs);
                     continue;
                 }
@@ -599,13 +592,26 @@ public final class DynamoReservationWriter implements ReservationWriter {
                     log.atWarn()
                             .addKeyValue("attempt", attempt + 1)
                             .addKeyValue("retryInMs", backoffMs)
-                            .log("DynamoDB transaction conflict, retrying");
+                            .log("DynamoDB transaction conflict, retrying with new clientRequestToken");
                     sleeper.accept(backoffMs);
+                    request = buildTransactionRequest(items, UUID.randomUUID().toString(), callTimeout);
                     continue;
                 }
                 throw e;
             }
         }
+    }
+
+    private static TransactWriteItemsRequest buildTransactionRequest(
+            List<TransactWriteItem> items, String clientRequestToken, Duration callTimeout) {
+        TransactWriteItemsRequest.Builder builder = TransactWriteItemsRequest.builder()
+                .clientRequestToken(clientRequestToken)
+                .transactItems(items);
+        if (callTimeout != null) {
+            builder.overrideConfiguration(c -> c.apiCallTimeout(callTimeout)
+                    .apiCallAttemptTimeout(callTimeout));
+        }
+        return builder.build();
     }
 
     private static long randomConflictBackoffMs() {

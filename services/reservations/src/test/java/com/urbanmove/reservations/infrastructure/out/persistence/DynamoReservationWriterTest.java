@@ -207,30 +207,63 @@ final class DynamoReservationWriterTest {
     }
 
     @Test
-    void setsDistinctClientRequestTokenPerLogicalAttemptHandlesInProgressAndPropagatesMismatch() {
-        List<String> tokens = new ArrayList<>();
-        DynamoDbClient inProgressStub = stubDynamo(req -> {
+    void reusesClientRequestTokenOnTransactionInProgressGeneratesNewOnCanceledAndPropagatesMismatch() {
+        Reservation.Active active = sampleActive();
+        IdempotencyStore.IdempotencyRecord record =
+                new IdempotencyStore.IdempotencyRecord("CREATE_RESERVATION", "usr-1:veh-1", active.reservationId());
+
+        // 1. TransactionInProgressException en llamada 1 y éxito en llamada 2 -> mismo token y Created (201 + Location)
+        List<String> inProgressTokens = new ArrayList<>();
+        List<TransactWriteItemsRequest> inProgressRequests = new ArrayList<>();
+        DynamoDbClient recoverInProgressStub = stubDynamo(req -> {
             assertNotNull(req.clientRequestToken());
             assertFalse(req.clientRequestToken().isBlank());
             assertTrue(req.clientRequestToken().length() <= 36);
-            tokens.add(req.clientRequestToken());
-            throw TransactionInProgressException.builder().message("in progress").build();
+            inProgressTokens.add(req.clientRequestToken());
+            inProgressRequests.add(req);
+            if (inProgressTokens.size() == 1) {
+                throw TransactionInProgressException.builder().message("in progress").build();
+            }
+            return TransactWriteItemsResponse.builder().build();
         });
-        DynamoReservationWriter writer =
-                new DynamoReservationWriter(inProgressStub, "urbanmove-reservations", ENVELOPES, 2, ms -> {});
+        DynamoReservationWriter recoverWriter =
+                new DynamoReservationWriter(recoverInProgressStub, "urbanmove-reservations", ENVELOPES, 2, ms -> {});
+        assertInstanceOf(
+                ReservationWriter.CreateOutcome.Created.class,
+                recoverWriter.create(active, UUID.randomUUID(), record, List.of(), T0));
+        assertEquals(2, inProgressTokens.size());
+        assertEquals(inProgressTokens.get(0), inProgressTokens.get(1), "TransactionInProgress retry must reuse the same clientRequestToken");
+        assertEquals(inProgressRequests.get(0), inProgressRequests.get(1), "TransactionInProgress retry must reuse the exact same request");
 
-        Reservation.Active active = sampleActive();
-        var outcome = writer.create(
-                active,
-                UUID.randomUUID(),
-                new IdempotencyStore.IdempotencyRecord("CREATE_RESERVATION", "usr-1:veh-1", active.reservationId()),
-                List.of(),
-                T0);
-        assertInstanceOf(ReservationWriter.CreateOutcome.ConcurrentConflict.class, outcome);
-        assertEquals(3, tokens.size());
-        assertEquals(3, new HashSet<>(tokens).size(), "Each logical retry must use a fresh clientRequestToken");
+        // 2. TransactionInProgressException agotado -> todos los reintentos conservan el mismo token
+        List<String> exhaustedInProgressTokens = new ArrayList<>();
+        DynamoDbClient exhaustedInProgressStub = stubDynamo(req -> {
+            exhaustedInProgressTokens.add(req.clientRequestToken());
+            throw TransactionInProgressException.builder().message("still in progress").build();
+        });
+        DynamoReservationWriter exhaustedInProgressWriter =
+                new DynamoReservationWriter(exhaustedInProgressStub, "urbanmove-reservations", ENVELOPES, 2, ms -> {});
+        assertInstanceOf(
+                ReservationWriter.CreateOutcome.ConcurrentConflict.class,
+                exhaustedInProgressWriter.create(active, UUID.randomUUID(), record, List.of(), T0));
+        assertEquals(3, exhaustedInProgressTokens.size());
+        assertEquals(1, new HashSet<>(exhaustedInProgressTokens).size());
 
-        // IdempotentParameterMismatchException no se reintenta y se propaga como error
+        // 3. TransactionCanceledException(TransactionConflict) -> token nuevo en cada reintento lógico
+        List<String> conflictTokens = new ArrayList<>();
+        DynamoDbClient conflictStub = stubDynamo(req -> {
+            conflictTokens.add(req.clientRequestToken());
+            throw txCanceled("TransactionConflict", "None", "None", "None", "None", "None");
+        });
+        DynamoReservationWriter conflictWriter =
+                new DynamoReservationWriter(conflictStub, "urbanmove-reservations", ENVELOPES, 2, ms -> {});
+        assertInstanceOf(
+                ReservationWriter.CreateOutcome.ConcurrentConflict.class,
+                conflictWriter.create(active, UUID.randomUUID(), record, List.of(), T0));
+        assertEquals(3, conflictTokens.size());
+        assertEquals(3, new HashSet<>(conflictTokens).size(), "TransactionCanceled retry must generate a fresh clientRequestToken");
+
+        // 4. IdempotentParameterMismatchException no se reintenta y se propaga como error
         AtomicInteger mismatchCalls = new AtomicInteger();
         DynamoDbClient mismatchStub = stubDynamo(req -> {
             mismatchCalls.incrementAndGet();
@@ -240,12 +273,7 @@ final class DynamoReservationWriterTest {
                 new DynamoReservationWriter(mismatchStub, "urbanmove-reservations", ENVELOPES, 3, ms -> {});
         assertThrows(
                 IdempotentParameterMismatchException.class,
-                () -> mismatchWriter.create(
-                        active,
-                        UUID.randomUUID(),
-                        new IdempotencyStore.IdempotencyRecord("CREATE_RESERVATION", "usr-1:veh-1", active.reservationId()),
-                        List.of(),
-                        T0));
+                () -> mismatchWriter.create(active, UUID.randomUUID(), record, List.of(), T0));
         assertEquals(1, mismatchCalls.get());
     }
 
