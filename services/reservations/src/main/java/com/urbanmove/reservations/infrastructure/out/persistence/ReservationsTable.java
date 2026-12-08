@@ -37,6 +37,7 @@ public final class ReservationsTable {
     public static final String HOLD_EXPIRES_AT = "holdExpiresAt";
 
     public static final String ACTIVE_EXPIRATIONS_PARTITION = "ACTIVE_EXPIRATIONS";
+    public static final String BROKEN_HOLDS_PARTITION = "BROKEN_HOLDS";
     public static final String OUTBOX_PARTITION = "OUTBOX";
     public static final String RESERVATION_PREFIX = "RESERVATION#";
     public static final String DAILY_RESERVATIONS_PREFIX = "RESERVATIONS#";

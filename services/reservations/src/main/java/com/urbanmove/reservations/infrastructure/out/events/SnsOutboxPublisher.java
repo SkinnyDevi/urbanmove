@@ -6,8 +6,10 @@ import static com.urbanmove.reservations.infrastructure.out.persistence.Reservat
 import static com.urbanmove.reservations.infrastructure.out.persistence.ReservationsTable.PK;
 
 import com.urbanmove.reservations.architecture.ports.out.events.EventDispatcher;
+import com.urbanmove.reservations.infrastructure.aws.AwsClients;
 import com.urbanmove.reservations.infrastructure.logging.JsonLogEncoder;
 import com.urbanmove.reservations.infrastructure.out.persistence.ReservationsTable;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -43,17 +45,32 @@ public final class SnsOutboxPublisher implements EventDispatcher {
 
     @Override
     public void dispatch(List<OutgoingEvent> events) {
+        dispatchInternal(events, null);
+    }
+
+    @Override
+    public void dispatchBestEffort(List<OutgoingEvent> events) {
+        dispatchInternal(events, AwsClients.SWEEP_DISPATCH_CALL_TIMEOUT);
+    }
+
+    private void dispatchInternal(List<OutgoingEvent> events, Duration perCallTimeout) {
         for (OutgoingEvent event : events) {
             try {
-                Map<String, AttributeValue> item = dynamo.getItem(r -> r.tableName(table)
-                                .consistentRead(true)
-                                .key(Map.of(
-                                        PK,
-                                        AttributeValue.fromS(ReservationsTable.outboxKey(
-                                                event.eventId().toString())))))
+                Map<String, AttributeValue> item = dynamo.getItem(r -> {
+                            r.tableName(table)
+                                    .consistentRead(true)
+                                    .key(Map.of(
+                                            PK,
+                                            AttributeValue.fromS(ReservationsTable.outboxKey(
+                                                    event.eventId().toString()))));
+                            if (perCallTimeout != null) {
+                                r.overrideConfiguration(c -> c.apiCallTimeout(perCallTimeout)
+                                        .apiCallAttemptTimeout(perCallTimeout));
+                            }
+                        })
                         .item();
                 if (item != null && !item.isEmpty()) {
-                    publish(item);
+                    publish(item, perCallTimeout);
                 }
             } catch (SdkException e) {
                 log.atWarn()
@@ -105,6 +122,10 @@ public final class SnsOutboxPublisher implements EventDispatcher {
     }
 
     private boolean publish(Map<String, AttributeValue> item) {
+        return publish(item, null);
+    }
+
+    private boolean publish(Map<String, AttributeValue> item, Duration perCallTimeout) {
         String eventId = item.get("eventId").s();
         String eventType = item.get("eventType").s();
         String envelope = item.get("envelope").s();
@@ -114,16 +135,28 @@ public final class SnsOutboxPublisher implements EventDispatcher {
             MDC.put(JsonLogEncoder.CORRELATION_ID, correlationAttr.s());
         }
         try {
-            String messageId = sns.publish(r -> r.topicArn(topicArn)
-                            .message(envelope)
-                            .messageAttributes(Map.of(
-                                    "eventType",
-                                    MessageAttributeValue.builder()
-                                            .dataType("String")
-                                            .stringValue(eventType)
-                                            .build())))
+            String messageId = sns.publish(r -> {
+                        r.topicArn(topicArn)
+                                .message(envelope)
+                                .messageAttributes(Map.of(
+                                        "eventType",
+                                        MessageAttributeValue.builder()
+                                                .dataType("String")
+                                                .stringValue(eventType)
+                                                .build()));
+                        if (perCallTimeout != null) {
+                            r.overrideConfiguration(c -> c.apiCallTimeout(perCallTimeout)
+                                    .apiCallAttemptTimeout(perCallTimeout));
+                        }
+                    })
                     .messageId();
-            dynamo.deleteItem(r -> r.tableName(table).key(Map.of(PK, item.get(PK))));
+            dynamo.deleteItem(r -> {
+                r.tableName(table).key(Map.of(PK, item.get(PK)));
+                if (perCallTimeout != null) {
+                    r.overrideConfiguration(c -> c.apiCallTimeout(perCallTimeout)
+                            .apiCallAttemptTimeout(perCallTimeout));
+                }
+            });
             log.atInfo()
                     .addKeyValue("eventId", eventId)
                     .addKeyValue("eventType", eventType)

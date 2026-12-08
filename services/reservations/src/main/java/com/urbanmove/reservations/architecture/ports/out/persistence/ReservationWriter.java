@@ -33,6 +33,17 @@ public interface ReservationWriter {
             long expectedVersion,
             List<EventDispatcher.OutgoingEvent> events);
 
+    /** Variante de `TX-EXP` para el barrido: sin reintentos de conflicto y con timeout acotado. */
+    default ExpireOutcome expireForSweep(
+            Reservation.Expired expired,
+            long expectedVersion,
+            List<EventDispatcher.OutgoingEvent> events) {
+        return expire(expired, expectedVersion, events);
+    }
+
+    /** Mueve a cuarentena (`gsi1pk = BROKEN_HOLDS`) una reserva `ACTIVE` con invariante de HOLD rota. */
+    void quarantineBrokenHold(Reservation.Active reservation);
+
     RideStartedWriteOutcome applyRideStarted(RideStartedPlan plan);
 
     RideFinishedWriteOutcome applyRideFinished(

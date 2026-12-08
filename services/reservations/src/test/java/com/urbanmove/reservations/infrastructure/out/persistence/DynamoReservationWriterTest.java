@@ -19,9 +19,12 @@ import com.urbanmove.reservations.architecture.model.vehicle.VehicleType;
 import com.urbanmove.reservations.architecture.ports.out.events.EventDispatcher;
 import com.urbanmove.reservations.architecture.ports.out.persistence.IdempotencyStore;
 import com.urbanmove.reservations.architecture.ports.out.persistence.ReservationWriter;
+import com.urbanmove.reservations.architecture.usecases.expiration.ExpireReservationsUseCase;
+import com.urbanmove.reservations.infrastructure.aws.AwsClients;
 import com.urbanmove.reservations.infrastructure.out.events.EventEnvelopes;
 import java.lang.reflect.Proxy;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayDeque;
@@ -33,15 +36,20 @@ import java.util.Queue;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.CancellationReason;
 import software.amazon.awssdk.services.dynamodb.model.IdempotentParameterMismatchException;
+import software.amazon.awssdk.services.dynamodb.model.QueryRequest;
+import software.amazon.awssdk.services.dynamodb.model.QueryResponse;
 import software.amazon.awssdk.services.dynamodb.model.TransactWriteItemsRequest;
 import software.amazon.awssdk.services.dynamodb.model.TransactWriteItemsResponse;
 import software.amazon.awssdk.services.dynamodb.model.TransactionCanceledException;
 import software.amazon.awssdk.services.dynamodb.model.TransactionInProgressException;
+import software.amazon.awssdk.services.dynamodb.model.UpdateItemRequest;
+import software.amazon.awssdk.services.dynamodb.model.UpdateItemResponse;
 
 /** Tests unitarios de `DynamoReservationWriter`: prioridades de índices, reintentos y respaldo de RideFinished. */
 final class DynamoReservationWriterTest {
@@ -243,6 +251,89 @@ final class DynamoReservationWriterTest {
                         List.of(),
                         T0));
         assertEquals(1, mismatchCalls.get());
+    }
+
+    @Test
+    void sweepExpirationUsesZeroRetriesShortTimeoutsQuarantineAndWorstCaseBoundBelowLambdaTimeout() {
+        AtomicInteger txCalls = new AtomicInteger();
+        AtomicInteger sleeps = new AtomicInteger();
+        AtomicReference<Duration> txCallTimeout = new AtomicReference<>();
+        AtomicReference<UpdateItemRequest> quarantineRequest = new AtomicReference<>();
+        AtomicReference<QueryRequest> queryRequest = new AtomicReference<>();
+
+        DynamoDbClient stub = (DynamoDbClient) Proxy.newProxyInstance(
+                DynamoDbClient.class.getClassLoader(),
+                new Class<?>[] {DynamoDbClient.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "transactWriteItems" -> {
+                        TransactWriteItemsRequest req = (TransactWriteItemsRequest) args[0];
+                        txCalls.incrementAndGet();
+                        txCallTimeout.set(req.overrideConfiguration().flatMap(c -> c.apiCallTimeout()).orElse(null));
+                        throw txCanceled("TransactionConflict", "None", "None", "None");
+                    }
+                    case "updateItem" -> {
+                        quarantineRequest.set((UpdateItemRequest) args[0]);
+                        yield UpdateItemResponse.builder().build();
+                    }
+                    case "query" -> {
+                        queryRequest.set((QueryRequest) args[0]);
+                        yield QueryResponse.builder().items(List.of()).build();
+                    }
+                    default -> throw new UnsupportedOperationException("Unexpected method: " + method.getName());
+                });
+
+        DynamoReservationWriter writer =
+                new DynamoReservationWriter(stub, "urbanmove-reservations", ENVELOPES, CLOCK, 3, ms -> sleeps.incrementAndGet());
+        Reservation.Active active = sampleActive();
+        Reservation.Expired expired = new Reservation.Expired(
+                active.reservationId(),
+                active.vehicleId(),
+                active.vehicleType(),
+                active.userId(),
+                active.zoneId(),
+                active.reservedAt(),
+                active.expiresAt(),
+                active.originCorrelationId(),
+                2L,
+                active.expiresAt());
+
+        // 1. expireForSweep NO reintenta conflictos y aplica SWEEP_TX_TIMEOUT (500 ms)
+        assertInstanceOf(
+                ReservationWriter.ExpireOutcome.ConcurrentConflict.class,
+                writer.expireForSweep(expired, 1L, List.of()));
+        assertEquals(1, txCalls.get(), "Sweep TX-EXP must not retry conflicts");
+        assertEquals(0, sleeps.get(), "Sweep TX-EXP must not sleep on conflict");
+        assertEquals(AwsClients.SWEEP_TX_TIMEOUT, txCallTimeout.get());
+
+        // 2. quarantineBrokenHold mueve gsi1pk a BROKEN_HOLDS con SWEEP_QUARANTINE_TIMEOUT (300 ms)
+        writer.quarantineBrokenHold(active);
+        UpdateItemRequest qReq = quarantineRequest.get();
+        assertNotNull(qReq);
+        assertEquals(ReservationsTable.BROKEN_HOLDS_PARTITION, qReq.expressionAttributeValues().get(":broken").s());
+        assertEquals(
+                Optional.of(AwsClients.SWEEP_QUARANTINE_TIMEOUT),
+                qReq.overrideConfiguration().flatMap(c -> c.apiCallTimeout()));
+
+        // 3. findExpiredActiveCandidates aplica SWEEP_QUERY_TIMEOUT (400 ms)
+        DynamoReservationReader reader = new DynamoReservationReader(stub, "urbanmove-reservations");
+        reader.findExpiredActiveCandidates(EXP, 50, Optional.empty());
+        assertEquals(
+                Optional.of(AwsClients.SWEEP_QUERY_TIMEOUT),
+                queryRequest.get().overrideConfiguration().flatMap(c -> c.apiCallTimeout()));
+
+        // 4. Demostración matemática de cota superior del servidor < HTTP_TIMEOUT de Lambda (3000 ms)
+        Duration worstCaseAfterTx = AwsClients.SWEEP_QUARANTINE_TIMEOUT.compareTo(AwsClients.SWEEP_DISPATCH_TIMEOUT) >= 0
+                ? AwsClients.SWEEP_QUARANTINE_TIMEOUT
+                : AwsClients.SWEEP_DISPATCH_TIMEOUT;
+        Duration worstCasePerCandidate = AwsClients.SWEEP_TX_TIMEOUT.plus(worstCaseAfterTx);
+        assertEquals(ExpireReservationsUseCase.DEFAULT_WORST_CASE_PER_PAGE, AwsClients.SWEEP_QUERY_TIMEOUT);
+        assertEquals(ExpireReservationsUseCase.DEFAULT_WORST_CASE_PER_CANDIDATE, worstCasePerCandidate);
+        Duration lambdaDefaultHttpTimeout = Duration.ofMillis(3_000);
+        // Antes de cada página/candidato se exige now < deadline - worstCase, por lo que el peor caso total <= deadline
+        assertTrue(
+                ExpireReservationsUseCase.DEFAULT_TIME_BUDGET.compareTo(lambdaDefaultHttpTimeout) < 0,
+                "Server sweep worst case " + ExpireReservationsUseCase.DEFAULT_TIME_BUDGET
+                        + " must be strictly below Lambda HTTP_TIMEOUT " + lambdaDefaultHttpTimeout);
     }
 
     private static Reservation.Active sampleActive() {

@@ -161,6 +161,75 @@ final class ExpireReservationsUseCaseTest {
         assertTrue(summary.hasMore());
     }
 
+    @Test
+    void quarantinesBrokenHoldInvariantsSo150PlusBrokenCandidatesNeverStallSweep() {
+        Instant exp = T0.plus(Duration.ofMinutes(15));
+        int brokenCount = 155;
+        for (int i = 0; i < brokenCount; i++) {
+            String id = String.format("res-broken-%03d", i);
+            String veh = String.format("veh-broken-%03d", i);
+            store.seedReservation(active(id, veh, "usr-b-" + i, exp.plusMillis(i), UUID.randomUUID()), false);
+            store.seedVehicleHold(new VehicleHold.Active(
+                    new VehicleId(veh), new ReservationId("res-other-" + i), new UserId("usr-other"), exp.plusSeconds(600)));
+        }
+        // 3 reservas válidas al final de la cola, detrás de las 155 rotas
+        for (int i = 0; i < 3; i++) {
+            String id = "res-valid-" + i;
+            store.seedReservation(
+                    active(id, "veh-valid-" + i, "usr-v-" + i, exp.plusSeconds(10 + i), UUID.randomUUID()), true);
+        }
+
+        int totalExpired = 0;
+        int ticks = 0;
+        boolean hasMore;
+        do {
+            var summary = assertInstanceOf(
+                    ExpireReservations.Result.Completed.class,
+                    useCase.execute(new ExpireReservations.Command(SERVICE_ADMIN, 50))).summary();
+            totalExpired += summary.expiredCount();
+            hasMore = summary.hasMore();
+            ticks++;
+            assertTrue(ticks <= 10, "Sweep stalled on broken hold invariants");
+        } while (hasMore);
+
+        assertEquals(3, totalExpired);
+        assertEquals(3, dispatcher.dispatched().size());
+        for (int i = 0; i < brokenCount; i++) {
+            ReservationId id = new ReservationId(String.format("res-broken-%03d", i));
+            assertTrue(store.isQuarantined(id), "Expected broken hold to be quarantined: " + id);
+            assertInstanceOf(
+                    Reservation.Active.class,
+                    assertInstanceOf(Lookup.Found.class, store.findById(id)).value());
+        }
+    }
+
+    @Test
+    void worstCaseSweepStaysStrictlyBelowDeadlineAndLambdaHttpTimeout() {
+        Instant exp = T0.plus(Duration.ofMinutes(15));
+        for (int i = 0; i < 20; i++) {
+            store.seedReservation(
+                    active(String.format("res-slow-%02d", i), "veh-s-" + i, "usr-s-" + i, exp.plusSeconds(i), UUID.randomUUID()),
+                    true);
+        }
+        // Simula el peor caso en cada operación: query = 400 ms, TX + dispatch = 800 ms
+        store.onEachCandidateQuery(() -> clock.advance(ExpireReservationsUseCase.DEFAULT_WORST_CASE_PER_PAGE));
+        store.onEachExpire(() -> clock.advance(ExpireReservationsUseCase.DEFAULT_WORST_CASE_PER_CANDIDATE));
+
+        Instant started = clock.instant();
+        var summary = assertInstanceOf(
+                ExpireReservations.Result.Completed.class,
+                useCase.execute(new ExpireReservations.Command(SERVICE_ADMIN, 50))).summary();
+        Duration elapsed = Duration.between(started, clock.instant());
+
+        assertTrue(summary.hasMore());
+        assertTrue(
+                elapsed.compareTo(ExpireReservationsUseCase.DEFAULT_TIME_BUDGET) <= 0,
+                "Elapsed " + elapsed + " exceeded server deadline " + ExpireReservationsUseCase.DEFAULT_TIME_BUDGET);
+        assertTrue(
+                elapsed.compareTo(Duration.ofMillis(3_000)) < 0,
+                "Elapsed " + elapsed + " must stay strictly below Lambda HTTP_TIMEOUT (3000 ms)");
+    }
+
     private static Reservation.Active active(
             String resId, String vehId, String usrId, Instant expiresAt, UUID corrId) {
         return new Reservation.Active(

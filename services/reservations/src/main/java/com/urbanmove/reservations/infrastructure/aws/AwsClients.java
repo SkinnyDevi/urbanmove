@@ -18,6 +18,11 @@ public final class AwsClients {
 
     public static final Duration ATTEMPT_TIMEOUT = Duration.ofSeconds(2);
     public static final Duration CALL_TIMEOUT = Duration.ofSeconds(3);
+    public static final Duration SWEEP_QUERY_TIMEOUT = Duration.ofMillis(400);
+    public static final Duration SWEEP_TX_TIMEOUT = Duration.ofMillis(500);
+    public static final Duration SWEEP_QUARANTINE_TIMEOUT = Duration.ofMillis(300);
+    public static final Duration SWEEP_DISPATCH_CALL_TIMEOUT = Duration.ofMillis(100);
+    public static final Duration SWEEP_DISPATCH_TIMEOUT = SWEEP_DISPATCH_CALL_TIMEOUT.multipliedBy(3);
 
     private AwsClients() {
     }

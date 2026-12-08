@@ -2,6 +2,7 @@ package com.urbanmove.reservations.infrastructure.out.persistence;
 
 import static com.urbanmove.reservations.infrastructure.out.persistence.ReservationItems.n;
 import static com.urbanmove.reservations.infrastructure.out.persistence.ReservationItems.s;
+import static com.urbanmove.reservations.infrastructure.out.persistence.ReservationsTable.BROKEN_HOLDS_PARTITION;
 import static com.urbanmove.reservations.infrastructure.out.persistence.ReservationsTable.EXPIRES_AT;
 import static com.urbanmove.reservations.infrastructure.out.persistence.ReservationsTable.GSI1_PK;
 import static com.urbanmove.reservations.infrastructure.out.persistence.ReservationsTable.GSI1_SK;
@@ -15,6 +16,7 @@ import com.urbanmove.reservations.architecture.model.vehicle.VehicleId;
 import com.urbanmove.reservations.architecture.ports.out.events.EventDispatcher;
 import com.urbanmove.reservations.architecture.ports.out.persistence.IdempotencyStore;
 import com.urbanmove.reservations.architecture.ports.out.persistence.ReservationWriter;
+import com.urbanmove.reservations.infrastructure.aws.AwsClients;
 import com.urbanmove.reservations.infrastructure.out.events.EventEnvelopes;
 import java.time.Clock;
 import java.time.Duration;
@@ -28,14 +30,19 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.LongConsumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import software.amazon.awssdk.core.exception.ApiCallAttemptTimeoutException;
+import software.amazon.awssdk.core.exception.ApiCallTimeoutException;
+import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 import software.amazon.awssdk.services.dynamodb.model.CancellationReason;
+import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
 import software.amazon.awssdk.services.dynamodb.model.IdempotentParameterMismatchException;
 import software.amazon.awssdk.services.dynamodb.model.TransactWriteItem;
 import software.amazon.awssdk.services.dynamodb.model.TransactWriteItemsRequest;
 import software.amazon.awssdk.services.dynamodb.model.TransactionCanceledException;
 import software.amazon.awssdk.services.dynamodb.model.TransactionInProgressException;
+import software.amazon.awssdk.services.dynamodb.model.UpdateItemRequest;
 
 /** Adaptador DynamoDB transaccional de `reservations` (`TX-CREATE`, `TX-CANCEL`, `TX-EXP`, `TX-RIDE-*`). */
 public final class DynamoReservationWriter implements ReservationWriter {
@@ -204,6 +211,61 @@ public final class DynamoReservationWriter implements ReservationWriter {
             Reservation.Expired expired,
             long expectedVersion,
             List<EventDispatcher.OutgoingEvent> events) {
+        return expireInternal(expired, expectedVersion, events, maxTxConflictRetries, null);
+    }
+
+    @Override
+    public ExpireOutcome expireForSweep(
+            Reservation.Expired expired,
+            long expectedVersion,
+            List<EventDispatcher.OutgoingEvent> events) {
+        return expireInternal(expired, expectedVersion, events, 0, AwsClients.SWEEP_TX_TIMEOUT);
+    }
+
+    @Override
+    public void quarantineBrokenHold(Reservation.Active reservation) {
+        UpdateItemRequest request = UpdateItemRequest.builder()
+                .tableName(table)
+                .key(Map.of(PK, s(ReservationsTable.reservationKey(reservation.reservationId().value()))))
+                .updateExpression("SET " + GSI1_PK + " = :broken")
+                .conditionExpression(ACTIVE_VERSION_CONDITION)
+                .expressionAttributeNames(Map.of("#status", "status"))
+                .expressionAttributeValues(Map.of(
+                        ":broken", s(BROKEN_HOLDS_PARTITION),
+                        ":active", s("ACTIVE"),
+                        ":expected", n(reservation.version())))
+                .overrideConfiguration(c -> c.apiCallTimeout(AwsClients.SWEEP_QUARANTINE_TIMEOUT)
+                        .apiCallAttemptTimeout(AwsClients.SWEEP_QUARANTINE_TIMEOUT))
+                .build();
+        try {
+            dynamo.updateItem(request);
+            log.atError()
+                    .addKeyValue("reservationId", reservation.reservationId().value())
+                    .addKeyValue("vehicleId", reservation.vehicleId().value())
+                    .addKeyValue("userId", reservation.userId().value())
+                    .addKeyValue("quarantinePartition", BROKEN_HOLDS_PARTITION)
+                    .log("Moved reservation with broken hold invariant to quarantine partition");
+        } catch (ConditionalCheckFailedException ignored) {
+            log.atInfo()
+                    .addKeyValue("reservationId", reservation.reservationId().value())
+                    .log("Reservation changed state before broken-hold quarantine update");
+        } catch (SdkException e) {
+            log.atError()
+                    .addKeyValue("reservationId", reservation.reservationId().value())
+                    .addKeyValue("vehicleId", reservation.vehicleId().value())
+                    .addKeyValue("userId", reservation.userId().value())
+                    .addKeyValue("error", e.getClass().getSimpleName())
+                    .addKeyValue("reason", e.getMessage())
+                    .log("Failed to move broken-hold reservation to quarantine partition");
+        }
+    }
+
+    private ExpireOutcome expireInternal(
+            Reservation.Expired expired,
+            long expectedVersion,
+            List<EventDispatcher.OutgoingEvent> events,
+            int conflictRetries,
+            Duration callTimeout) {
         List<TransactWriteItem> items = new ArrayList<>(4);
         // Índice 0: RESERVATION# (ACTIVE -> EXPIRED, retira gsi1)
         items.add(put(
@@ -225,19 +287,28 @@ public final class DynamoReservationWriter implements ReservationWriter {
         }
 
         try {
-            executeTransaction(items);
+            executeTransaction(items, conflictRetries, callTimeout);
             return new ExpireOutcome.Expired();
+        } catch (ApiCallTimeoutException | ApiCallAttemptTimeoutException e) {
+            if (callTimeout != null) {
+                log.atWarn()
+                        .addKeyValue("reservationId", expired.reservationId().value())
+                        .addKeyValue("timeoutMs", callTimeout.toMillis())
+                        .log("TX-EXP timed out during sweep; next tick will retry");
+                return new ExpireOutcome.ConcurrentConflict();
+            }
+            throw e;
         } catch (TransactionInProgressException e) {
             log.atWarn()
                     .addKeyValue("reservationId", expired.reservationId().value())
-                    .log("TX-EXP hit TransactionInProgress after retries");
+                    .log("TX-EXP hit TransactionInProgress");
             return new ExpireOutcome.ConcurrentConflict();
         } catch (TransactionCanceledException e) {
             List<CancellationReason> reasons = e.cancellationReasons();
             if (hasTransactionConflict(reasons)) {
                 log.atWarn()
                         .addKeyValue("reservationId", expired.reservationId().value())
-                        .log("TX-EXP hit TransactionConflict after retries");
+                        .log("TX-EXP hit TransactionConflict");
                 return new ExpireOutcome.ConcurrentConflict();
             }
             if (failed(reasons, 0)) {
@@ -496,11 +567,19 @@ public final class DynamoReservationWriter implements ReservationWriter {
     }
 
     private void executeTransaction(List<TransactWriteItem> items) {
+        executeTransaction(items, maxTxConflictRetries, null);
+    }
+
+    private void executeTransaction(List<TransactWriteItem> items, int conflictRetries, Duration callTimeout) {
         for (int attempt = 0; ; attempt++) {
-            TransactWriteItemsRequest request = TransactWriteItemsRequest.builder()
+            TransactWriteItemsRequest.Builder builder = TransactWriteItemsRequest.builder()
                     .clientRequestToken(UUID.randomUUID().toString())
-                    .transactItems(items)
-                    .build();
+                    .transactItems(items);
+            if (callTimeout != null) {
+                builder.overrideConfiguration(c -> c.apiCallTimeout(callTimeout)
+                        .apiCallAttemptTimeout(callTimeout));
+            }
+            TransactWriteItemsRequest request = builder.build();
             try {
                 dynamo.transactWriteItems(request);
                 return;
@@ -511,7 +590,7 @@ public final class DynamoReservationWriter implements ReservationWriter {
                         .log("DynamoDB IdempotentParameterMismatchException");
                 throw e;
             } catch (TransactionInProgressException e) {
-                if (attempt < maxTxConflictRetries) {
+                if (attempt < conflictRetries) {
                     long backoffMs = randomConflictBackoffMs();
                     log.atWarn()
                             .addKeyValue("attempt", attempt + 1)
@@ -522,7 +601,7 @@ public final class DynamoReservationWriter implements ReservationWriter {
                 }
                 throw e;
             } catch (TransactionCanceledException e) {
-                if (hasTransactionConflict(e.cancellationReasons()) && attempt < maxTxConflictRetries) {
+                if (hasTransactionConflict(e.cancellationReasons()) && attempt < conflictRetries) {
                     long backoffMs = randomConflictBackoffMs();
                     log.atWarn()
                             .addKeyValue("attempt", attempt + 1)

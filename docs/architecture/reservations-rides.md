@@ -41,7 +41,7 @@ Cada microservicio posee su propia tabla DynamoDB en modo bajo demanda (`PAY_PER
 
 | Prefijo `pk` | Propósito | Condición / TTL | Proyección en `gsi1` (disperso), `gsi2` (por usuario) y `gsi3` (diario admin) |
 |---|---|---|---|
-| `RESERVATION#<reservationId>` | Agregado `Reservation` (`status`, `version`, `vehicleId`, `vehicleType`, `userId`, `zoneId`, `reservedAt`, **`holdExpiresAt`** en texto ISO-8601 `S` —serializado como `expiresAt` en JSON/eventos—, `originCorrelationId`, campos de cierre). | Lectura por id con `consistentRead(true)`. Bloqueo optimista sobre `version` y `status = ACTIVE`. **Sin atributo numérico `expiresAt` de TTL** (nunca se autoelimina). | `gsi1` (**solo mientras `status == ACTIVE`**): `gsi1pk = "ACTIVE_EXPIRATIONS"`, `gsi1sk = "<holdExpiresAt>#<reservationId>"` (al cerrar la reserva se eliminan `gsi1pk`/`gsi1sk`, evitando particiones infinitas). `gsi2` (todas las reservas): `gsi2pk = "USER#<userId>"`, `gsi2sk = "<reservedAt>#<reservationId>"`. `gsi3` (todas las reservas): `gsi3pk = "RESERVATIONS#<yyyy-MM-dd>"` (fecha UTC de `reservedAt`), `gsi3sk = "<reservedAt>#<reservationId>"`. |
+| `RESERVATION#<reservationId>` | Agregado `Reservation` (`status`, `version`, `vehicleId`, `vehicleType`, `userId`, `zoneId`, `reservedAt`, **`holdExpiresAt`** en texto ISO-8601 `S` —serializado como `expiresAt` en JSON/eventos—, `originCorrelationId`, campos de cierre). | Lectura por id con `consistentRead(true)`. Bloqueo optimista sobre `version` y `status = ACTIVE`. **Sin atributo numérico `expiresAt` de TTL** (nunca se autoelimina). | `gsi1` (**solo mientras `status == ACTIVE`**): `gsi1pk = "ACTIVE_EXPIRATIONS"` (o `"BROKEN_HOLDS"` si el barrido lo pone en cuarentena), `gsi1sk = "<holdExpiresAt>#<reservationId>"` (al cerrar la reserva se eliminan `gsi1pk`/`gsi1sk`, evitando particiones infinitas). `gsi2` (todas las reservas): `gsi2pk = "USER#<userId>"`, `gsi2sk = "<reservedAt>#<reservationId>"`. `gsi3` (todas las reservas): `gsi3pk = "RESERVATIONS#<yyyy-MM-dd>"` (fecha UTC de `reservedAt`), `gsi3sk = "<reservedAt>#<reservationId>"`. |
 | `VEHICLE#<vehicleId>#HOLD` | Candado de unicidad: a lo sumo una reserva `ACTIVE` por vehículo (D2). Guarda `reservationId`, `userId` y **`holdExpiresAt`** (texto ISO-8601 `S`, **sin atributo numérico `expiresAt` de TTL**). | `attribute_not_exists(pk)` en creación; **todo `Delete` condicionado a `reservationId = :reservationId`** (evita borrar un hold nuevo por un barrido tardío). Lectura con `consistentRead(true)` en `getVehicleHold`. | No proyectado. |
 | `USER#<userId>#HOLD` | Candado de unicidad: a lo sumo una reserva `ACTIVE` por usuario. Guarda `reservationId`, `vehicleId` y **`holdExpiresAt`** (texto ISO-8601 `S`, **sin atributo numérico `expiresAt` de TTL**). | `attribute_not_exists(pk)` en creación; **todo `Delete` condicionado a `reservationId = :reservationId`**. | No proyectado. |
 | `VEHICLE#<vehicleId>#RIDE` | Marcador de viaje activo escrito al consumir `RideStarted` (A1 / ADR-007). Impide crear reservas mientras `availability` va retrasada. Guarda `rideId`, `userId`, `startedAt` y `expiresAt` (TTL defensivo `startedAt + 24 h`). | `Put` condicionado a `attribute_not_exists(pk) OR startedAt < :startedAt` (+ `ConditionCheck` sin `RIDE_ENDED#<rideId>`, omitido si `startedAt + 24 h <= now`); `ConditionCheck attribute_not_exists(pk) OR expiresAt < :nowEpoch` en `createReservation`; `RideFinished` incluye siempre `Delete` condicionado a `attribute_not_exists(pk) OR rideId = :rideId` (reintentando sin `Delete` solo si es de otro viaje). Atributo numérico `expiresAt` (`startedAt + 24 h`, red de seguridad frente a pérdida permanente de `RideFinished`). | No proyectado. |
@@ -212,16 +212,16 @@ Usada en: (a) cada elemento del barrido `POST /reservations/expirations`, (b) ex
 
 #### Barrido periódico (`POST /reservations/expirations` · `expireReservations`)
 
-1. Recorre `gsi1` con `gsi1pk = "ACTIVE_EXPIRATIONS"` y `gsi1sk <= "<nowIso>#~"` (cota inclusiva con formateador fijo `.SSS`: `holdExpiresAt == now` queda incluido), avanzando con `ExclusiveStartKey` si algunos candidatos se omiten, con **tres cotas de parada** para mantenerse siempre por debajo del timeout de `3 s` de la Lambda:
+1. Recorre `gsi1` con `gsi1pk = "ACTIVE_EXPIRATIONS"` y `gsi1sk <= "<nowIso>#~"` (cota inclusiva con formateador fijo `.SSS`: `holdExpiresAt == now` queda incluido), avanzando con `ExclusiveStartKey` si algunos candidatos se omiten, con **tres cotas de parada** y timeouts cortos vía `overrideConfiguration` para garantizar matemáticamente una respuesta **siempre por debajo de `3 s`** (`HTTP_TIMEOUT` de la Lambda):
    * haber expirado `maxBatchSize` reservas;
    * haber examinado `maxBatchSize * 3` candidatos;
-   * haber consumido el **presupuesto de tiempo del servidor (`2 s`)** antes de iniciar el siguiente candidato (dejando ~1 s de margen bajo el timeout de `3 s` de la Lambda para evitar solapamientos con `RetryPolicy`; además, los clientes de DynamoDB y SNS en `AwsClients` imponen `apiCallAttemptTimeout = 2 s` y `apiCallTimeout = 3 s` conforme a `AGENTS.md` §6.4).
+   * **presupuesto de tiempo del servidor (`deadline = 2500 ms`)** comprobando **`deadline - peor_caso_por_operación`** antes de iniciar cada página (`SWEEP_QUERY_TIMEOUT = 400 ms`) y cada candidato (`SWEEP_TX_TIMEOUT = 500 ms` sin reintentos de conflicto + `max(SWEEP_QUARANTINE_TIMEOUT = 300 ms, SWEEP_DISPATCH_TIMEOUT = 300 ms)` = `800 ms` máx. por candidato). En el peor caso absoluto el servidor responde en `<= 2500 ms < 3000 ms`, dejando `500 ms` de margen para red y serialización HTTP sin que la Lambda corte ni solape barridos sobre la cabeza de `gsi1`.
    * `hasMore = true` si quedaron páginas o candidatos pendientes en `gsi1` al alcanzar cualquiera de las tres cotas.
-2. Para cada reserva candidata `Active` con `!now.isBefore(active.expiresAt())`, ejecuta una **`TX-EXP`** independiente (`expiredAt = holdExpiresAt`):
-   * `Expired` → despacha `OUTBOX#ReservationExpired` (con `originCorrelationId`) y añade `reservationId` a `reservationIds`.
+2. Para cada reserva candidata `Active` con `!now.isBefore(active.expiresAt())`, ejecuta `expireForSweep` (una **`TX-EXP`** independiente con `expiredAt = holdExpiresAt`, **0 reintentos** de conflicto y `apiCallTimeout = 500 ms`):
+   * `Expired` → despacha `OUTBOX#ReservationExpired` en modo best-effort acotado (`3 × 100 ms = 300 ms` máx.; el relé de 5 s garantiza entrega si SNS va lento) con `originCorrelationId` y añade `reservationId` a `reservationIds`.
    * `AlreadyClosedOrModified` → log `INFO`, se omite y continúa.
-   * `ConcurrentConflict` → log `WARN`, se omite y continúa.
-   * `BrokenHoldInvariant` (índice 0 en `None` y fallo en 1 o 2 porque el `HOLD` apunta a otra reserva) → log **`ERROR`** con `reservationId`, `vehicleId`, `userId`, se omite y continúa (si el `HOLD` simplemente faltaba, `attribute_not_exists(pk) OR reservationId = :resId` cierra la reserva y desatasca `gsi1`).
+   * `ConcurrentConflict` (incluyendo `TransactionConflict`, `TransactionInProgress` o timeout de 500 ms) → log `WARN`, se omite sin reintentar y el siguiente tick lo recoge.
+   * `BrokenHoldInvariant` (índice 0 en `None` y fallo en 1 o 2 porque el `HOLD` apunta a otra reserva) → mueve el ítem de la reserva a la partición de cuarentena **`gsi1pk = "BROKEN_HOLDS"`** mediante `UpdateItem` condicional (`#status = ACTIVE AND version = :expected`, timeout `300 ms`), manteniendo `status = ACTIVE`, sin emitir evento ni tocar los `HOLD`, y registra log **`ERROR`** con `reservationId`, `vehicleId` y `userId` (desatascando la cabeza de `gsi1` incluso si hay ≥ 150 candidatos corruptos; procedimiento de reparación manual en §5.4). *(Si el `HOLD` simplemente faltaba, `attribute_not_exists(pk) OR reservationId = :resId` cierra la reserva directamente.)*
 3. Además, en la Lambda `reservation-expiration`, si una respuesta devuelve `expiredCount == 0` con `hasMore == true`, la Lambda registra `WARN` y detiene el bucle en lugar de girar hasta agotar `safetyMargin`.
 4. **Cota exacta y residuo documentado frente a `RideStarted` tardío (A2 / N4):** El barrido aplica estrictamente `holdExpiresAt <= now` según `reservations.yaml` (`gsi1sk <= "<now>#~"`) sin introducir ningún margen de gracia ni ventana muerta no contemplada en los contratos. Si `startRide` valida justo antes de `holdExpiresAt` y `RideStarted` llega tras el barrido, la reserva pasa a `EXPIRED`, `availability` mantiene `IN_USE` (`IN_USE → releaseReservation` es ilegal: el viaje físico nunca se interrumpe) y R5 registra `WARN` (Carrera 6 en §4).
 
@@ -905,6 +905,39 @@ Procedimiento de recuperación:
    ```
 
 *(Ver también los patrones de operación de DLQ documentados en [`history.md`](history.md) y [`maintenance-detection.md`](maintenance-detection.md).)*
+
+### 5.4. Inspeccionar y reparar reservas en cuarentena (`gsi1pk = "BROKEN_HOLDS"`)
+
+Cuando el barrido detecta un `BrokenHoldInvariant` (una reserva `ACTIVE` vencida cuyo `VEHICLE#<vehicleId>#HOLD` o `USER#<userId>#HOLD` apunta a otra reserva distinta), mueve el ítem a la partición `gsi1pk = "BROKEN_HOLDS"` sin modificar `status`, sin emitir eventos y sin tocar los candados `HOLD`, registrando un log `ERROR` con `reservationId`, `vehicleId` y `userId`.
+
+Procedimiento manual de reparación:
+
+1. **Listar los ítems en cuarentena:**
+   ```bash
+   aws dynamodb query \
+     --table-name urbanmove-reservations \
+     --index-name gsi1 \
+     --key-condition-expression "gsi1pk = :p" \
+     --expression-attribute-values '{":p":{"S":"BROKEN_HOLDS"}}'
+   ```
+2. **Inspeccionar los candados afectados** (`VEHICLE#<vehicleId>#HOLD` y `USER#<userId>#HOLD`) y la reserva a la que apuntan (`GetItem` con `--consistent-read`) para confirmar que pertenecen a una reserva legítima posterior y que la reserva en cuarentena debe cerrarse como `EXPIRED` sin tocar esos candados.
+3. **Cerrar manualmente la reserva en cuarentena** retirándola de `gsi1` (sustituyendo `<resId>`, `<holdExpiresAt>` y `<version>`):
+   ```bash
+   aws dynamodb update-item \
+     --table-name urbanmove-reservations \
+     --key '{"pk":{"S":"RESERVATION#<resId>"}}' \
+     --update-expression "SET #s = :expired, expiredAt = :expAt, version = :nextVer REMOVE gsi1pk, gsi1sk" \
+     --condition-expression "#s = :active AND version = :ver" \
+     --expression-attribute-names '{"#s":"status"}' \
+     --expression-attribute-values '{
+       ":expired":{"S":"EXPIRED"},
+       ":expAt":{"S":"<holdExpiresAt>"},
+       ":active":{"S":"ACTIVE"},
+       ":ver":{"N":"<version>"},
+       ":nextVer":{"N":"<version+1>"}
+     }'
+   ```
+4. **Publicar el evento compensatorio si procede** o auditar la discrepancia en `history` y en los logs estructurados con el `originCorrelationId` de la reserva antes de dar la incidencia por cerrada.
 
 ---
 

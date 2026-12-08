@@ -21,6 +21,7 @@ import com.urbanmove.reservations.architecture.model.vehicle.VehicleHold;
 import com.urbanmove.reservations.architecture.model.vehicle.VehicleId;
 import com.urbanmove.reservations.architecture.ports.out.Lookup;
 import com.urbanmove.reservations.architecture.ports.out.persistence.ReservationReader;
+import com.urbanmove.reservations.infrastructure.aws.AwsClients;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
@@ -143,7 +144,9 @@ public final class DynamoReservationReader implements ReservationReader {
                 .indexName(GSI1)
                 .keyConditionExpression(GSI1_PK + " = :active AND " + GSI1_SK + " <= :upper")
                 .expressionAttributeValues(values)
-                .limit(pageLimit);
+                .limit(pageLimit)
+                .overrideConfiguration(c -> c.apiCallTimeout(AwsClients.SWEEP_QUERY_TIMEOUT)
+                        .apiCallAttemptTimeout(AwsClients.SWEEP_QUERY_TIMEOUT));
 
         if (continuationToken.isPresent()) {
             String gsi1sk = continuationToken.get();

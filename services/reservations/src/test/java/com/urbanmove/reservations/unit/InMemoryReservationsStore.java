@@ -34,12 +34,15 @@ public final class InMemoryReservationsStore
     private final Map<RideId, EndedRideTombstone> endedRides = new HashMap<>();
     private final Map<UUID, IdempotencyRecord> idempotency = new HashMap<>();
     private final Set<UUID> processed = new HashSet<>();
+    private final Set<ReservationId> quarantinedHolds = new HashSet<>();
     private final List<EventDispatcher.OutgoingEvent> outbox = new ArrayList<>();
 
     private Runnable beforeNextCreate;
     private Runnable beforeNextCancel;
     private Runnable beforeNextApplyRideStarted;
     private Runnable onEachExpire;
+    private Runnable onEachCandidateQuery;
+    private Runnable onEachQuarantine;
 
     public synchronized void beforeNextCreate(Runnable hook) {
         this.beforeNextCreate = hook;
@@ -55,6 +58,18 @@ public final class InMemoryReservationsStore
 
     public synchronized void onEachExpire(Runnable hook) {
         this.onEachExpire = hook;
+    }
+
+    public synchronized void onEachCandidateQuery(Runnable hook) {
+        this.onEachCandidateQuery = hook;
+    }
+
+    public synchronized void onEachQuarantine(Runnable hook) {
+        this.onEachQuarantine = hook;
+    }
+
+    public synchronized boolean isQuarantined(ReservationId reservationId) {
+        return quarantinedHolds.contains(reservationId);
     }
 
     public synchronized void seedReservation(Reservation reservation, boolean withHolds) {
@@ -180,22 +195,32 @@ public final class InMemoryReservationsStore
     @Override
     public synchronized ExpirationCandidatePage findExpiredActiveCandidates(
             Instant upToInclusive, int pageLimit, Optional<String> continuationToken) {
-        int offset = continuationToken.map(Integer::parseInt).orElse(0);
+        if (onEachCandidateQuery != null) {
+            onEachCandidateQuery.run();
+        }
+        String afterKey = continuationToken.orElse("");
         List<Reservation.Active> all = reservations.values().stream()
                 .filter(Reservation.Active.class::isInstance)
                 .map(Reservation.Active.class::cast)
+                .filter(a -> !quarantinedHolds.contains(a.reservationId()))
                 .filter(a -> !upToInclusive.isBefore(a.expiresAt()))
-                .sorted(Comparator.comparing(Reservation::expiresAt)
-                        .thenComparing(r -> r.reservationId().value()))
+                .filter(a -> afterKey.isEmpty() || expirationSortKey(a).compareTo(afterKey) > 0)
+                .sorted(Comparator.comparing(InMemoryReservationsStore::expirationSortKey))
                 .toList();
 
-        if (offset >= all.size()) {
+        if (all.isEmpty()) {
             return new ExpirationCandidatePage(List.of(), Optional.empty());
         }
-        int end = Math.min(offset + pageLimit, all.size());
-        List<Reservation.Active> slice = all.subList(offset, end);
-        Optional<String> next = end < all.size() ? Optional.of(String.valueOf(end)) : Optional.empty();
+        int end = Math.min(pageLimit, all.size());
+        List<Reservation.Active> slice = all.subList(0, end);
+        Optional<String> next = end < all.size()
+                ? Optional.of(expirationSortKey(slice.get(slice.size() - 1)))
+                : Optional.empty();
         return new ExpirationCandidatePage(slice, next);
+    }
+
+    private static String expirationSortKey(Reservation.Active active) {
+        return active.expiresAt().toString() + "#" + active.reservationId().value();
     }
 
     @Override
@@ -314,6 +339,17 @@ public final class InMemoryReservationsStore
         userHolds.remove(expired.userId());
         outbox.addAll(events);
         return new ExpireOutcome.Expired();
+    }
+
+    @Override
+    public synchronized void quarantineBrokenHold(Reservation.Active reservation) {
+        if (onEachQuarantine != null) {
+            onEachQuarantine.run();
+        }
+        Reservation existing = reservations.get(reservation.reservationId());
+        if (existing instanceof Reservation.Active active && active.version() == reservation.version()) {
+            quarantinedHolds.add(reservation.reservationId());
+        }
     }
 
     @Override

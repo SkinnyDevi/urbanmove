@@ -462,6 +462,18 @@ final class ReservationsApiIntegrationTest extends ReservationsApiTestSupport {
                 assertEquals(
                         "res-newer-999",
                         readDynamoItem(inst.table, ReservationsTable.vehicleHoldKey(v2)).get("reservationId").s());
+
+                // El candidato con BrokenHoldInvariant pasa a cuarentena (gsi1pk = BROKEN_HOLDS) siguiendo ACTIVE
+                Map<String, AttributeValue> quarantined = readDynamoItem(inst.table, ReservationsTable.reservationKey(r2));
+                assertEquals("ACTIVE", quarantined.get("status").s());
+                assertEquals(ReservationsTable.BROKEN_HOLDS_PARTITION, quarantined.get(ReservationsTable.GSI1_PK).s());
+
+                // Un segundo barrido ya no se atasca en r2 y devuelve hasMore = false
+                HttpResponse<String> secondSweep = inst.post(
+                        "/reservations/expirations", serviceExpirationToken(), null, Map.of("maxBatchSize", 50));
+                assertEquals(200, secondSweep.statusCode(), secondSweep.body());
+                assertEquals(0, json(secondSweep).get("expiredCount").asInt());
+                assertFalse(json(secondSweep).get("hasMore").asBoolean());
             }
         }
     }

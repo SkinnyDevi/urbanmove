@@ -18,10 +18,15 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
 
-/** Caso de uso: barrido acotado por lotes de reservas vencidas con tres cotas de parada y outbox. */
+/**
+ * Caso de uso: barrido acotado por lotes de reservas vencidas con tres cotas de parada,
+ * reserva por peor caso por operación y cuarentena de invariantes rotas.
+ */
 public final class ExpireReservationsUseCase implements ExpireReservations {
 
-    public static final Duration DEFAULT_TIME_BUDGET = Duration.ofSeconds(2);
+    public static final Duration DEFAULT_TIME_BUDGET = Duration.ofMillis(2_500);
+    public static final Duration DEFAULT_WORST_CASE_PER_PAGE = Duration.ofMillis(400);
+    public static final Duration DEFAULT_WORST_CASE_PER_CANDIDATE = Duration.ofMillis(800);
     public static final int CANDIDATE_MULTIPLIER = 3;
 
     private final ReservationReader reservationReader;
@@ -30,6 +35,8 @@ public final class ExpireReservationsUseCase implements ExpireReservations {
     private final Supplier<UUID> eventIdGenerator;
     private final Clock clock;
     private final Duration timeBudget;
+    private final Duration worstCasePerPage;
+    private final Duration worstCasePerCandidate;
 
     public ExpireReservationsUseCase(
             ReservationReader reservationReader,
@@ -43,7 +50,9 @@ public final class ExpireReservationsUseCase implements ExpireReservations {
                 eventDispatcher,
                 eventIdGenerator,
                 clock,
-                DEFAULT_TIME_BUDGET);
+                DEFAULT_TIME_BUDGET,
+                DEFAULT_WORST_CASE_PER_PAGE,
+                DEFAULT_WORST_CASE_PER_CANDIDATE);
     }
 
     public ExpireReservationsUseCase(
@@ -53,14 +62,48 @@ public final class ExpireReservationsUseCase implements ExpireReservations {
             Supplier<UUID> eventIdGenerator,
             Clock clock,
             Duration timeBudget) {
+        this(
+                reservationReader,
+                reservationWriter,
+                eventDispatcher,
+                eventIdGenerator,
+                clock,
+                timeBudget,
+                DEFAULT_WORST_CASE_PER_PAGE,
+                DEFAULT_WORST_CASE_PER_CANDIDATE);
+    }
+
+    public ExpireReservationsUseCase(
+            ReservationReader reservationReader,
+            ReservationWriter reservationWriter,
+            EventDispatcher eventDispatcher,
+            Supplier<UUID> eventIdGenerator,
+            Clock clock,
+            Duration timeBudget,
+            Duration worstCasePerPage,
+            Duration worstCasePerCandidate) {
         this.reservationReader = Objects.requireNonNull(reservationReader, "reservationReader");
         this.reservationWriter = Objects.requireNonNull(reservationWriter, "reservationWriter");
         this.eventDispatcher = Objects.requireNonNull(eventDispatcher, "eventDispatcher");
         this.eventIdGenerator = Objects.requireNonNull(eventIdGenerator, "eventIdGenerator");
         this.clock = Objects.requireNonNull(clock, "clock");
         this.timeBudget = Objects.requireNonNull(timeBudget, "timeBudget");
+        this.worstCasePerPage = Objects.requireNonNull(worstCasePerPage, "worstCasePerPage");
+        this.worstCasePerCandidate = Objects.requireNonNull(worstCasePerCandidate, "worstCasePerCandidate");
         if (timeBudget.isNegative() || timeBudget.isZero()) {
             throw new IllegalArgumentException("timeBudget must be positive");
+        }
+        if (worstCasePerPage.isNegative()) {
+            throw new IllegalArgumentException("worstCasePerPage must be >= 0");
+        }
+        if (worstCasePerCandidate.isNegative()) {
+            throw new IllegalArgumentException("worstCasePerCandidate must be >= 0");
+        }
+        if (timeBudget.compareTo(worstCasePerPage) <= 0) {
+            throw new IllegalArgumentException("timeBudget must exceed worstCasePerPage");
+        }
+        if (timeBudget.compareTo(worstCasePerCandidate) <= 0) {
+            throw new IllegalArgumentException("timeBudget must exceed worstCasePerCandidate");
         }
     }
 
@@ -74,6 +117,8 @@ public final class ExpireReservationsUseCase implements ExpireReservations {
         int maxCandidates = maxBatchSize * CANDIDATE_MULTIPLIER;
         Instant sweepStartedAt = clock.instant();
         Instant deadline = sweepStartedAt.plus(timeBudget);
+        Instant candidateCutoff = deadline.minus(worstCasePerCandidate);
+        Instant pageCutoff = deadline.minus(worstCasePerPage);
         int pageLimit = Math.min(maxBatchSize + 1, 200);
 
         List<ReservationId> expiredIds = new ArrayList<>();
@@ -82,6 +127,10 @@ public final class ExpireReservationsUseCase implements ExpireReservations {
         Optional<String> token = Optional.empty();
 
         while (true) {
+            if (!clock.instant().isBefore(pageCutoff)) {
+                hasMore = true;
+                break;
+            }
             ReservationReader.ExpirationCandidatePage page =
                     reservationReader.findExpiredActiveCandidates(sweepStartedAt, pageLimit, token);
             List<Reservation.Active> candidates = page.candidates();
@@ -90,7 +139,7 @@ public final class ExpireReservationsUseCase implements ExpireReservations {
             for (int i = 0; i < candidates.size(); i++) {
                 if (expiredIds.size() >= maxBatchSize
                         || examined >= maxCandidates
-                        || !clock.instant().isBefore(deadline)) {
+                        || !clock.instant().isBefore(candidateCutoff)) {
                     hasMore = true;
                     stoppedEarly = true;
                     break;
@@ -107,19 +156,21 @@ public final class ExpireReservationsUseCase implements ExpireReservations {
                             .map(event -> new EventDispatcher.OutgoingEvent(
                                     eventIdGenerator.get(), candidate.originCorrelationId(), event))
                             .toList();
-                    switch (reservationWriter.expire(transitioned.reservation(), candidate.version(), outgoing)) {
+                    switch (reservationWriter.expireForSweep(
+                            transitioned.reservation(), candidate.version(), outgoing)) {
                         case ReservationWriter.ExpireOutcome.Expired ignored -> {
-                            eventDispatcher.dispatch(outgoing);
+                            eventDispatcher.dispatchBestEffort(outgoing);
                             expiredIds.add(candidate.reservationId());
                         }
                         case ReservationWriter.ExpireOutcome.AlreadyClosedOrModified ignored -> {
                             // Omitido sin error; ya cerrado o modificado concurrentemente.
                         }
                         case ReservationWriter.ExpireOutcome.ConcurrentConflict ignored -> {
-                            // Omitido sin error; el siguiente barrido lo absorberá.
+                            // Omitido sin reintentar en el escritor; el siguiente tick lo absorberá.
                         }
                         case ReservationWriter.ExpireOutcome.BrokenHoldInvariant ignored -> {
-                            // Registrado como ERROR en el escritor; se omite sin fallar el lote.
+                            // Mueve el candidato a gsi1pk = BROKEN_HOLDS para desatascar la cabeza de gsi1.
+                            reservationWriter.quarantineBrokenHold(candidate);
                         }
                     }
                 }
@@ -134,7 +185,8 @@ public final class ExpireReservationsUseCase implements ExpireReservations {
             }
             if (expiredIds.size() >= maxBatchSize
                     || examined >= maxCandidates
-                    || !clock.instant().isBefore(deadline)) {
+                    || !clock.instant().isBefore(pageCutoff)
+                    || !clock.instant().isBefore(candidateCutoff)) {
                 hasMore = true;
                 break;
             }

@@ -9,6 +9,11 @@ public interface EventDispatcher {
 
     void dispatch(List<OutgoingEvent> events);
 
+    /** Despacho best-effort con timeout corto para el barrido; el relé del outbox garantiza la entrega. */
+    default void dispatchBestEffort(List<OutgoingEvent> events) {
+        dispatch(events);
+    }
+
     /** Evento de dominio listo para su publicación con identificadores de trazabilidad. */
     record OutgoingEvent(UUID eventId, UUID correlationId, DomainEvent event) {
     }
