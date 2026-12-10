@@ -1,0 +1,137 @@
+package com.urbanmove.rides.unit;
+
+import com.urbanmove.rides.architecture.model.ride.Ride;
+import com.urbanmove.rides.architecture.model.ride.RideId;
+import com.urbanmove.rides.architecture.model.ride.UserId;
+import com.urbanmove.rides.architecture.model.vehicle.VehicleId;
+import com.urbanmove.rides.architecture.ports.in.ride.ListRides;
+import com.urbanmove.rides.architecture.ports.out.Lookup;
+import com.urbanmove.rides.architecture.ports.out.events.EventDispatcher;
+import com.urbanmove.rides.architecture.ports.out.persistence.IdempotencyStore;
+import com.urbanmove.rides.architecture.ports.out.persistence.RideReader;
+import com.urbanmove.rides.architecture.ports.out.persistence.RideWriter;
+import java.time.Instant;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+/** Doble en memoria de persistencia e idempotencia para pruebas unitarias puras de casos de uso. */
+final class InMemoryRidesStore implements IdempotencyStore, RideReader, RideWriter {
+
+    private final Map<RideId, Ride> rides = new HashMap<>();
+    private final Map<VehicleId, RideId> vehicleLocks = new HashMap<>();
+    private final Map<UserId, RideId> userLocks = new HashMap<>();
+    private final Map<UUID, IdempotencyRecord> idempotency = new HashMap<>();
+    private boolean forceVersionConflictOnce;
+
+    void forceVersionConflictOnce() {
+        this.forceVersionConflictOnce = true;
+    }
+
+    @Override
+    public Lookup<IdempotencyRecord> find(UUID idempotencyKey) {
+        IdempotencyRecord record = idempotency.get(idempotencyKey);
+        return record == null ? new Lookup.NotFound<>() : new Lookup.Found<>(record);
+    }
+
+    @Override
+    public Lookup<Ride> findById(RideId rideId) {
+        Ride ride = rides.get(rideId);
+        return ride == null ? new Lookup.NotFound<>() : new Lookup.Found<>(ride);
+    }
+
+    @Override
+    public Lookup<RideId> findActiveVehicleRide(VehicleId vehicleId) {
+        RideId id = vehicleLocks.get(vehicleId);
+        return id == null ? new Lookup.NotFound<>() : new Lookup.Found<>(id);
+    }
+
+    @Override
+    public Lookup<RideId> findActiveUserRide(UserId userId) {
+        RideId id = userLocks.get(userId);
+        return id == null ? new Lookup.NotFound<>() : new Lookup.Found<>(id);
+    }
+
+    @Override
+    public ListOutcome list(SearchQuery query) {
+        if (query.cursor().isPresent() && "bad-cursor".equals(query.cursor().get())) {
+            return new ListOutcome.InvalidCursor();
+        }
+        String before = query.cursor().orElse(null);
+        List<Ride> filtered = rides.values().stream()
+                .filter(r -> query.userId().isEmpty() || r.userId().equals(query.userId().get()))
+                .filter(r -> query.statuses().isEmpty() || query.statuses().contains(stateOf(r)))
+                .filter(r -> query.vehicleId().isEmpty() || r.vehicleId().equals(query.vehicleId().get()))
+                .filter(r -> query.originZoneId().isEmpty() || r.originZoneId().equals(query.originZoneId().get()))
+                .filter(r -> query.destinationZoneId().isEmpty()
+                        || (r instanceof Ride.Finished f && f.destinationZoneId().equals(query.destinationZoneId().get())))
+                .filter(r -> before == null || sortKey(r).compareTo(before) < 0)
+                .sorted(Comparator.comparing(InMemoryRidesStore::sortKey).reversed())
+                .toList();
+
+        boolean hasMore = filtered.size() > query.limit();
+        List<Ride> page = hasMore ? filtered.subList(0, query.limit()) : filtered;
+        Optional<String> next = hasMore ? Optional.of(sortKey(page.get(page.size() - 1))) : Optional.empty();
+        return new ListOutcome.Listed(new ListRides.RidePage(page, next));
+    }
+
+    @Override
+    public StartOutcome start(
+            Ride.Active ride,
+            UUID idempotencyKey,
+            IdempotencyRecord idempotencyRecord,
+            List<EventDispatcher.OutgoingEvent> events,
+            Instant now) {
+        if (idempotency.containsKey(idempotencyKey)) {
+            return new StartOutcome.IdempotencyKeyConflict();
+        }
+        if (vehicleLocks.containsKey(ride.vehicleId())) {
+            return new StartOutcome.VehicleRideConflict();
+        }
+        if (userLocks.containsKey(ride.userId())) {
+            return new StartOutcome.UserRideConflict();
+        }
+        rides.put(ride.rideId(), ride);
+        vehicleLocks.put(ride.vehicleId(), ride.rideId());
+        userLocks.put(ride.userId(), ride.rideId());
+        idempotency.put(idempotencyKey, idempotencyRecord);
+        return new StartOutcome.Created();
+    }
+
+    @Override
+    public FinishOutcome finish(
+            Ride.Finished ride,
+            long expectedVersion,
+            UUID idempotencyKey,
+            IdempotencyRecord idempotencyRecord,
+            List<EventDispatcher.OutgoingEvent> events,
+            Instant now) {
+        if (idempotency.containsKey(idempotencyKey)) {
+            return new FinishOutcome.IdempotencyKeyConflict();
+        }
+        if (forceVersionConflictOnce) {
+            forceVersionConflictOnce = false;
+            return new FinishOutcome.VersionConflict();
+        }
+        Ride existing = rides.get(ride.rideId());
+        if (!(existing instanceof Ride.Active) || existing.version() != expectedVersion) {
+            return new FinishOutcome.VersionConflict();
+        }
+        rides.put(ride.rideId(), ride);
+        vehicleLocks.remove(ride.vehicleId(), ride.rideId());
+        userLocks.remove(ride.userId(), ride.rideId());
+        idempotency.put(idempotencyKey, idempotencyRecord);
+        return new FinishOutcome.Finished();
+    }
+
+    private static ListRides.StateFilter stateOf(Ride ride) {
+        return ride instanceof Ride.Active ? ListRides.StateFilter.ACTIVE : ListRides.StateFilter.FINISHED;
+    }
+
+    private static String sortKey(Ride ride) {
+        return ride.startedAt().toString() + "#" + ride.rideId().value();
+    }
+}

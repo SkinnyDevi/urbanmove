@@ -23,6 +23,7 @@
     <module>maintenance-detection</module>
     <module>analytics-ingestion</module>
     <module>datamarts-builder</module>
+    <module>reservation-expiration</module>
   </modules>
 
   <properties>
