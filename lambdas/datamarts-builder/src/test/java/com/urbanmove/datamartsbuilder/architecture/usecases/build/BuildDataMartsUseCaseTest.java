@@ -1,7 +1,7 @@
 package com.urbanmove.datamartsbuilder.architecture.usecases.build;
 
-import com.urbanmove.datamartsbuilder.architecture.model.common.EventEnvelope;
 import com.urbanmove.datamartsbuilder.architecture.model.common.PeriodKey;
+import com.urbanmove.datamartsbuilder.architecture.model.common.PeriodType;
 import com.urbanmove.datamartsbuilder.architecture.model.common.TrustedEvent;
 import com.urbanmove.datamartsbuilder.architecture.model.common.UserId;
 import com.urbanmove.datamartsbuilder.architecture.model.common.VehicleId;
@@ -16,6 +16,7 @@ import com.urbanmove.datamartsbuilder.architecture.model.marts.UsersMart;
 import com.urbanmove.datamartsbuilder.architecture.model.state.RelocationOrderRecord;
 import com.urbanmove.datamartsbuilder.architecture.model.state.ReservationRecord;
 import com.urbanmove.datamartsbuilder.architecture.model.state.UserRoleState;
+import com.urbanmove.datamartsbuilder.architecture.model.state.VehicleState;
 import com.urbanmove.datamartsbuilder.architecture.model.state.VehicleTracker;
 import com.urbanmove.datamartsbuilder.architecture.ports.in.build.BuildDataMarts;
 import com.urbanmove.datamartsbuilder.architecture.ports.out.Lookup;
@@ -24,13 +25,13 @@ import com.urbanmove.datamartsbuilder.architecture.ports.out.datalake.TrustedEve
 import com.urbanmove.datamartsbuilder.architecture.ports.out.projection.AnalyticsMartStore;
 import com.urbanmove.datamartsbuilder.architecture.ports.out.projection.BuilderStateStore;
 import com.urbanmove.datamartsbuilder.architecture.ports.out.projection.ProcessedEventStore;
-
 import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -45,22 +46,25 @@ final class BuildDataMartsUseCaseTest {
     private static final Instant FIXED_NOW = Instant.parse("2026-11-09T12:00:00Z");
 
     @Test
-    void incrementalModeDeduplicatesWithinBatchAndAcrossRunsAndMaterializesMarts() {
-        TrustedEvent e1 = purchaseEvent("evt-1", Instant.parse("2026-11-09T08:00:00Z"), "veh-001");
-        TrustedEvent e2 = reserveEvent("evt-2", Instant.parse("2026-11-09T08:01:00Z"), "veh-001", "res-001");
-        TrustedEvent duplicateInBatch = purchaseEvent("evt-1", Instant.parse("2026-11-09T08:00:00Z"), "veh-001");
+    void incrementalModeDeduplicatesWithinBatchAndAcrossRunsAndReportsExactMartsWritten() {
+        TrustedEvent e1 = TestEvents.vehiclePurchased("evt-1", "2026-11-09T08:00:00Z", "veh-001", "BIKE", "zone-a");
+        TrustedEvent e2 = TestEvents.vehicleReserved("evt-2", "2026-11-09T08:01:00Z", "res-001", "veh-001", "BIKE", "usr-001", "zone-a");
+        TrustedEvent duplicateInBatch = TestEvents.vehiclePurchased("evt-1", "2026-11-09T08:00:00Z", "veh-001", "BIKE", "zone-a");
 
         InMemoryProcessedEventStore processedStore = new InMemoryProcessedEventStore();
         processedStore.seen.add("evt-already");
-        TrustedEvent alreadyProcessed = registerEvent("evt-already", Instant.parse("2026-11-09T07:59:00Z"));
+        TrustedEvent alreadyProcessed = TestEvents.userRegistered("evt-already", "2026-11-09T07:59:00Z", "usr-001", "user");
 
         FakeTrustedEventSource source = new FakeTrustedEventSource(
                 List.of(e2, duplicateInBatch, alreadyProcessed, e1));
         InMemoryStateStore stateStore = new InMemoryStateStore();
+        RecordingCuratedMartWriter curatedWriter = new RecordingCuratedMartWriter();
+        RecordingAnalyticsMartStore martStore = new RecordingAnalyticsMartStore();
+
         BuildDataMartsUseCase useCase = new BuildDataMartsUseCase(
                 source,
-                new NoopCuratedMartWriter(),
-                new NoopAnalyticsMartStore(),
+                curatedWriter,
+                martStore,
                 stateStore,
                 processedStore,
                 Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
@@ -71,26 +75,33 @@ final class BuildDataMartsUseCaseTest {
         assertEquals(4, result.eventsRead());
         assertEquals(2, result.eventsProcessed());
         assertEquals(2, result.duplicateEventsIgnored());
-        assertTrue(result.martsWritten() > 0);
+        // 2 demand + 1 fleet + 4 reservations (DAY, WEEK, MONTH, ALL) + 4 users (DAY, WEEK, MONTH, ALL) = 11
+        assertEquals(11, result.martsWritten());
+        assertEquals(curatedWriter.writeCount, result.martsWritten());
+        assertEquals(martStore.martSaveCount, result.martsWritten());
         assertEquals(List.of("evt-1", "evt-2"), processedStore.newlyClaimed);
         assertTrue(stateStore.vehicles.containsKey(new VehicleId("veh-001")));
+        assertTrue(stateStore.reservations.containsKey("res-001"));
     }
 
     @Test
-    void rebuildModeDeduplicatesWithinBatchWithoutBlockingReplay() {
-        TrustedEvent e1 = purchaseEvent("evt-1", Instant.parse("2026-11-09T08:00:00Z"), "veh-001");
-        TrustedEvent e1Dup = purchaseEvent("evt-1", Instant.parse("2026-11-09T08:00:00Z"), "veh-001");
-        TrustedEvent e2 = reserveEvent("evt-2", Instant.parse("2026-11-09T08:01:00Z"), "veh-001", "res-001");
+    void rebuildModeDeduplicatesWithinBatchWithoutBlockingReplayAndTracksLatestPeriods() {
+        TrustedEvent e1 = TestEvents.vehiclePurchased("evt-1", "2026-11-08T08:00:00Z", "veh-001", "BIKE", "zone-a");
+        TrustedEvent e1Dup = TestEvents.vehiclePurchased("evt-1", "2026-11-08T08:00:00Z", "veh-001", "BIKE", "zone-a");
+        TrustedEvent e2 = TestEvents.vehicleReserved("evt-2", "2026-11-09T08:01:00Z", "res-001", "veh-001", "BIKE", "usr-001", "zone-a");
 
         InMemoryProcessedEventStore processedStore = new InMemoryProcessedEventStore();
         processedStore.seen.add("evt-1");
         processedStore.seen.add("evt-2");
 
+        RecordingCuratedMartWriter curatedWriter = new RecordingCuratedMartWriter();
+        RecordingAnalyticsMartStore martStore = new RecordingAnalyticsMartStore();
+
         FakeTrustedEventSource source = new FakeTrustedEventSource(List.of(e2, e1Dup, e1));
         BuildDataMartsUseCase useCase = new BuildDataMartsUseCase(
                 source,
-                new NoopCuratedMartWriter(),
-                new NoopAnalyticsMartStore(),
+                curatedWriter,
+                martStore,
                 new InMemoryStateStore(),
                 processedStore,
                 Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
@@ -101,41 +112,87 @@ final class BuildDataMartsUseCaseTest {
         assertEquals(3, result.eventsRead());
         assertEquals(2, result.eventsProcessed());
         assertEquals(1, result.duplicateEventsIgnored());
-        assertTrue(result.martsWritten() > 0);
+        assertEquals(curatedWriter.writeCount, result.martsWritten());
         assertEquals(List.of(), processedStore.newlyClaimed);
+        assertEquals(new PeriodKey(PeriodType.DAY, "2026-11-09"), martStore.latestByType.get(PeriodType.DAY));
+        assertEquals(PeriodKey.all(), martStore.latestByType.get(PeriodType.ALL));
     }
 
-    private static TrustedEvent registerEvent(String eventId, Instant ts) {
-        return event(eventId, ts, "UserRegistered", Map.of(
-                "userId", "usr-001",
-                "emailHash", "a".repeat(64),
-                "fullNameHash", "b".repeat(64),
-                "role", "user"));
+    @Test
+    void emptyOrAllDuplicateBatchWritesNothing() {
+        InMemoryProcessedEventStore processedStore = new InMemoryProcessedEventStore();
+        processedStore.seen.add("evt-1");
+
+        RecordingCuratedMartWriter curatedWriter = new RecordingCuratedMartWriter();
+        RecordingAnalyticsMartStore martStore = new RecordingAnalyticsMartStore();
+
+        BuildDataMartsUseCase useCase = new BuildDataMartsUseCase(
+                new FakeTrustedEventSource(List.of(
+                        TestEvents.vehiclePurchased("evt-1", "2026-11-09T08:00:00Z", "veh-001", "BIKE", "zone-a"))),
+                curatedWriter,
+                martStore,
+                new InMemoryStateStore(),
+                processedStore,
+                Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
+
+        BuildDataMarts.Result result = useCase.execute(
+                new BuildDataMarts.Command.IncrementalFromKeys(List.of("trusted/a.jsonl"), "corr-empty"));
+
+        assertEquals(new BuildDataMarts.Result(1, 0, 1, 0), result);
+        assertEquals(0, curatedWriter.writeCount);
+        assertEquals(0, martStore.martSaveCount);
+        assertEquals(0, martStore.summarySaveCount);
     }
 
-    private static TrustedEvent purchaseEvent(String eventId, Instant ts, String vehicleId) {
-        return event(eventId, ts, "VehiclePurchased", Map.of(
-                "vehicleId", vehicleId,
-                "vehicleType", "BIKE",
-                "initialZoneId", "zone-a"));
-    }
+    @Test
+    void incrementalModeLoadsAndUpdatesAuxiliaryStateAcrossBatches() {
+        InMemoryStateStore stateStore = new InMemoryStateStore();
+        InMemoryProcessedEventStore processedStore = new InMemoryProcessedEventStore();
+        RecordingCuratedMartWriter curatedWriter = new RecordingCuratedMartWriter();
+        RecordingAnalyticsMartStore martStore = new RecordingAnalyticsMartStore();
 
-    private static TrustedEvent reserveEvent(String eventId, Instant ts, String vehicleId, String resId) {
-        return event(eventId, ts, "VehicleReserved", Map.of(
-                "reservationId", resId,
-                "vehicleId", vehicleId,
-                "vehicleType", "BIKE",
-                "userId", "usr-001",
-                "zoneId", "zone-a",
-                "expiresAt", ts.plusSeconds(900).toString()));
-    }
+        // Batch 1: purchase + reserve + relocation created + user registered
+        List<TrustedEvent> batch1 = List.of(
+                TestEvents.userRegistered("b1-u", "2026-11-09T07:50:00Z", "usr-1", "admin"),
+                TestEvents.vehiclePurchased("b1-p", "2026-11-09T07:55:00Z", "veh-1", "BIKE", "zone-a"),
+                TestEvents.vehicleReserved("b1-r", "2026-11-09T08:00:00Z", "res-1", "veh-1", "BIKE", "usr-1", "zone-a"),
+                TestEvents.relocationCreated("b1-o", "2026-11-09T08:05:00Z", "rel-1", "zone-b", "zone-a", "BIKE", 2, "PREDICTIVE_MODEL"));
 
-    private static TrustedEvent event(String eventId, Instant ts, String eventType, Map<String, Object> payload) {
-        return new TrustedEvent(
-                new EventEnvelope(eventId, ts, "urbanmove.test", eventType, "1.0.0", "corr-" + eventId),
-                ts,
-                false,
-                payload);
+        BuildDataMartsUseCase batch1UseCase = new BuildDataMartsUseCase(
+                new FakeTrustedEventSource(batch1),
+                curatedWriter,
+                martStore,
+                stateStore,
+                processedStore,
+                Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
+        batch1UseCase.execute(new BuildDataMarts.Command.IncrementalFromKeys(List.of("trusted/b1.jsonl"), "corr-b1"));
+
+        // Batch 2: ride started from res-1 + relocation completed for rel-1
+        List<TrustedEvent> batch2 = List.of(
+                TestEvents.rideStarted("b2-s", "2026-11-09T08:10:00Z", "ride-1", "veh-1", "BIKE", "usr-1", "res-1", "zone-a", "2026-11-09T08:10:00Z"),
+                TestEvents.relocationCompleted("b2-o", "2026-11-09T08:20:00Z", "rel-1", "zone-b", "zone-a", "BIKE",
+                        List.of("veh-1"), "2026-11-09T08:05:00Z", "2026-11-09T08:20:00Z", 0));
+
+        BuildDataMartsUseCase batch2UseCase = new BuildDataMartsUseCase(
+                new FakeTrustedEventSource(batch2),
+                curatedWriter,
+                martStore,
+                stateStore,
+                processedStore,
+                Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
+        BuildDataMarts.Result res2 = batch2UseCase.execute(
+                new BuildDataMarts.Command.IncrementalFromKeys(List.of("trusted/b2.jsonl"), "corr-b2"));
+
+        assertEquals(2, res2.eventsProcessed());
+        assertEquals(VehicleState.IN_USE, stateStore.vehicles.get(new VehicleId("veh-1")).state());
+        assertEquals(1, martStore.lastReservations.items().getFirst().convertedCount());
+        assertEquals(600.0, martStore.lastReservations.items().getFirst().avgReservationLeadSeconds());
+        assertEquals(
+                com.urbanmove.datamartsbuilder.architecture.model.common.RelocationStrategy.PREDICTIVE_MODEL,
+                martStore.lastOperations.items().getFirst().strategy());
+        assertEquals(
+                com.urbanmove.datamartsbuilder.architecture.model.common.UserRole.ADMIN,
+                martStore.lastUsers.items().getFirst().role());
     }
 
     private static final class FakeTrustedEventSource implements TrustedEventSource {
@@ -170,26 +227,46 @@ final class BuildDataMartsUseCaseTest {
         }
     }
 
-    private static final class NoopCuratedMartWriter implements CuratedMartWriter {
-        @Override public void writeDemand(DemandMart mart) {}
-        @Override public void writeFleet(FleetMart mart) {}
-        @Override public void writeMaintenance(MaintenanceMart mart) {}
-        @Override public void writeOperations(OperationsMart mart) {}
-        @Override public void writeRides(RidesMart mart) {}
-        @Override public void writeReservations(ReservationsMart mart) {}
-        @Override public void writeUsers(UsersMart mart) {}
+    private static final class RecordingCuratedMartWriter implements CuratedMartWriter {
+        int writeCount;
+
+        @Override public void writeDemand(DemandMart mart) { writeCount++; }
+        @Override public void writeFleet(FleetMart mart) { writeCount++; }
+        @Override public void writeMaintenance(MaintenanceMart mart) { writeCount++; }
+        @Override public void writeOperations(OperationsMart mart) { writeCount++; }
+        @Override public void writeRides(RidesMart mart) { writeCount++; }
+        @Override public void writeReservations(ReservationsMart mart) { writeCount++; }
+        @Override public void writeUsers(UsersMart mart) { writeCount++; }
     }
 
-    private static final class NoopAnalyticsMartStore implements AnalyticsMartStore {
-        @Override public void saveDemand(DemandMart mart) {}
-        @Override public void saveFleet(FleetMart mart) {}
-        @Override public void saveMaintenance(MaintenanceMart mart) {}
-        @Override public void saveOperations(OperationsMart mart) {}
-        @Override public void saveRides(RidesMart mart) {}
-        @Override public void saveReservations(ReservationsMart mart) {}
-        @Override public void saveUsers(UsersMart mart) {}
-        @Override public void saveSummary(SummarySnapshot snapshot) {}
-        @Override public void saveLatestPeriod(PeriodKey periodKey) {}
+    private static final class RecordingAnalyticsMartStore implements AnalyticsMartStore {
+        int martSaveCount;
+        int summarySaveCount;
+        final Map<PeriodType, PeriodKey> latestByType = new EnumMap<>(PeriodType.class);
+        ReservationsMart lastReservations;
+        OperationsMart lastOperations;
+        UsersMart lastUsers;
+
+        @Override public void saveDemand(DemandMart mart) { martSaveCount++; }
+        @Override public void saveFleet(FleetMart mart) { martSaveCount++; }
+        @Override public void saveMaintenance(MaintenanceMart mart) { martSaveCount++; }
+        @Override public void saveOperations(OperationsMart mart) {
+            martSaveCount++;
+            lastOperations = mart;
+        }
+        @Override public void saveRides(RidesMart mart) { martSaveCount++; }
+        @Override public void saveReservations(ReservationsMart mart) {
+            martSaveCount++;
+            lastReservations = mart;
+        }
+        @Override public void saveUsers(UsersMart mart) {
+            martSaveCount++;
+            lastUsers = mart;
+        }
+        @Override public void saveSummary(SummarySnapshot snapshot) { summarySaveCount++; }
+        @Override public void saveLatestPeriod(PeriodKey periodKey) {
+            latestByType.put(periodKey.periodType(), periodKey);
+        }
     }
 
     private static final class InMemoryStateStore implements BuilderStateStore {

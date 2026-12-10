@@ -198,13 +198,13 @@ public final class BuildDataMartsUseCase implements BuildDataMarts {
         analyticsMartStore.saveFleet(fleetMart);
         martsWritten++;
 
-        materializeMarts(
-				martsWritten,
-				maintenanceMarts,
-				operationsMarts,
-				ridesMarts,
-				reservationsMarts,
-				usersMarts);
+        martsWritten = materializeMarts(
+                martsWritten,
+                maintenanceMarts,
+                operationsMarts,
+                ridesMarts,
+                reservationsMarts,
+                usersMarts);
 
         Map<PeriodType, PeriodKey> latestByType = new EnumMap<>(PeriodType.class);
         for (SummarySnapshot snapshot : summaries) {
@@ -222,13 +222,14 @@ public final class BuildDataMartsUseCase implements BuildDataMarts {
         return new Result(eventsRead, uniqueEvents.size(), duplicatesIgnored, martsWritten);
     }
 
-	private void materializeMarts(int martsWritten,
-								 List<MaintenanceMart> maintenanceMarts,
-								 List<OperationsMart> operationsMarts,
-								 List<RidesMart> ridesMarts,
-								 List<ReservationsMart> reservationsMarts,
-								 List<UsersMart> usersMarts) {
-		for (MaintenanceMart mart : maintenanceMarts) {
+    private int materializeMarts(
+            int martsWritten,
+            List<MaintenanceMart> maintenanceMarts,
+            List<OperationsMart> operationsMarts,
+            List<RidesMart> ridesMarts,
+            List<ReservationsMart> reservationsMarts,
+            List<UsersMart> usersMarts) {
+        for (MaintenanceMart mart : maintenanceMarts) {
             materializeMaintenanceMart(mart);
             martsWritten++;
         }
@@ -248,7 +249,8 @@ public final class BuildDataMartsUseCase implements BuildDataMarts {
             materializeUsersMart(mart);
             martsWritten++;
         }
-	}
+        return martsWritten;
+    }
 
     private void materializeMaintenanceMart(MaintenanceMart mart) {
         curatedMartWriter.writeMaintenance(mart);
