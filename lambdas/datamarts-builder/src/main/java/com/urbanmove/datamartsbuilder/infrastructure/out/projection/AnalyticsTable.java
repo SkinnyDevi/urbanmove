@@ -9,6 +9,10 @@ public final class AnalyticsTable {
     public static final String GSI1_PK = "gsi1pk";
     public static final String GSI1_SK = "gsi1sk";
     public static final String EXPIRES_AT = "expiresAt";
+    public static final String EVENT_SK = "EVENT";
+    public static final String EVENT_ID = "eventId";
+    public static final String CORRELATION_ID = "correlationId";
+    public static final String PROCESSED_AT = "processedAt";
 
     public static final String DM_DEMAND_PREFIX = "DM_DEMAND#";
     public static final String DM_DEMAND_HOTSPOTS_PREFIX = "DM_DEMAND#HOTSPOTS#";
@@ -29,5 +33,9 @@ public final class AnalyticsTable {
     public static final String META_LATEST_PERIOD_PREFIX = "META#LATEST_PERIOD#";
 
     private AnalyticsTable() {
+    }
+
+    public static String processedPk(String eventId) {
+        return DMB_PROCESSED_PREFIX + eventId;
     }
 }

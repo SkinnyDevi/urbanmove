@@ -63,7 +63,7 @@ public final class LambdaComponents implements AutoCloseable {
 
         BuildDataMarts buildDataMarts = new BuildDataMartsUseCase(
                 eventSource, martWriter, martStore, stateStore, processedEventStore);
-        DatamartsBuilderHandler handler = new DatamartsBuilderHandler(buildDataMarts, config.safetyMargin());
+        DatamartsBuilderHandler handler = new DatamartsBuilderHandler(buildDataMarts, config.safetyMargin(), json);
         return new LambdaComponents(http, s3, dynamoDb, handler);
     }
 
