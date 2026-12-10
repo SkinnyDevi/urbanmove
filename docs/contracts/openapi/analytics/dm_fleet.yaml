@@ -36,7 +36,7 @@ components:
       additionalProperties: false
       required: [mart, snapshotAt, generatedAt, items]
       properties:
-        mart: { const: dm_fleet }
+        mart: { type: string, const: dm_fleet }
         snapshotAt: { type: string, format: date-time }
         generatedAt: { type: string, format: date-time }
         items:
