@@ -1,6 +1,6 @@
 # ADR-007 · Reservas sin doble reserva, conversión a viaje y compensación
 
-- **Estado:** propuesto por el bloque A (pendiente de aprobación por los bloques B, C y D en el PR de contratos).
+- **Estado:** propuesto por el bloque A (**aprobado por el bloque C** en lo relativo al catálogo AsyncAPI —suscripción de `reservations` a `RideStarted`/`RideFinished` y prefijo `SYSTEM_COMPENSATION:`—; pendiente de aprobación por los bloques B y D en el PR de contratos).
 - **Cierra:** decisión abierta 1 de [`docs/contracts/openapi/README.md`](../contracts/openapi/README.md) y decisión abierta 2 de [`docs/architecture/vehicle-state-machine.md`](../architecture/vehicle-state-machine.md).
 - **Detalle:** [`docs/architecture/reservations-rides.md`](../architecture/reservations-rides.md), [`reservations.yaml`](../contracts/openapi/reservations.yaml) y [`rides.yaml`](../contracts/openapi/rides.yaml).
 
@@ -50,7 +50,7 @@ Tanto la cancelación (`POST /reservations/{reservationId}/cancel`, `cancelReser
 
 ### 2. Conversión de reserva en viaje y seguimiento de viajes activos por evento (D4)
 
-`reservations` se suscribe en su cola dedicada (`reservations-queue` con DLQ `reservations-dlq`, `maxReceiveCount = 3`) a dos eventos existentes del catálogo (`RideStarted` y `RideFinished`, sin añadir eventos nuevos ni modificar esquemas; requiere aprobación del bloque C en el PR de contratos). Su consumidor es idempotente escribiendo `PROCESSED#<eventId>` con `attribute_not_exists(pk)` en la misma `TransactWriteItems` que el efecto:
+`reservations` se suscribe en su cola dedicada (`reservations-queue` con DLQ `reservations-dlq`, `maxReceiveCount = 3`) a dos eventos existentes del catálogo (`RideStarted` y `RideFinished`, sin añadir eventos nuevos ni modificar esquemas; **aprobado por el bloque C**). Su consumidor es idempotente escribiendo `PROCESSED#<eventId>` con `attribute_not_exists(pk)` en la misma `TransactWriteItems` que el efecto:
 
 - **Al recibir `RideStarted`:** evalúa las reglas independientes de la sección §3 (idempotencia, marcador de viaje activo `VEHICLE#<vehicleId>#RIDE`, candado del vehículo `VEHICLE#<vehicleId>#HOLD` y candado del usuario `USER#<userId>#HOLD`) y las compone en una única `TransactWriteItems`.
 - **Al recibir `RideFinished`:** ejecuta una única `TransactWriteItems` que combina:
@@ -93,7 +93,7 @@ Al vivir `reservations` y `rides` en tablas DynamoDB independientes ([ADR-001](A
 | **R4 · Hold del propio usuario en otro vehículo `V1`** | Existe `USER#<userId>#HOLD` sobre un vehículo `V1 != vehicleId` | `Update RESERVATION#<v1ResId>` (`ACTIVE → CANCELLED`, `cancelledAt`, `cancellationReason = "SYSTEM_COMPENSATION: user started ride <rideId> on another vehicle"`, retira `gsi1`, bloqueo optimista `version`), `Delete VEHICLE#<V1>#HOLD` (`reservationId = :v1ResId`), `Delete USER#<userId>#HOLD` (`reservationId = :v1ResId`), `Put OUTBOX#ReservationCancelled` con el `correlationId` del `RideStarted`. |
 | **R5 · Auditoría de `reservationId` ya cerrado** | `reservationId != null` y su estado ya era `EXPIRED` o `CANCELLED` (y no coincide con R3a) | No revierte el viaje y **no inhibe R2, R3b ni R4**; registra log `WARN` (inicio tardío sobre reserva ya `EXPIRED`/`CANCELLED`). |
 
-> **Distinción en analítica y notificaciones (prefijo `SYSTEM_COMPENSATION:`):** sin modificar el esquema `1.0.0` de `ReservationCancelled`, todas las cancelaciones originadas por compensación usan el prefijo estructurado `SYSTEM_COMPENSATION:` en `payload.reason` (acordado en [`docs/contracts/asyncapi/README.md`](../contracts/asyncapi/README.md), pendiente de confirmación de C y D en el PR). Además, `POST /reservations/{reservationId}/cancel` rechaza ese prefijo con `400 /problems/validation` (`not: { pattern: '^SYSTEM_COMPENSATION:' }`), impidiendo que un usuario suplante una compensación del sistema. Así `dm_users` y `dm_reservations` imputan con fiabilidad las cancelaciones voluntarias y `notifications` puede enviar un aviso diferenciado; si C y D prefieren un campo tipado opcional `cancelledBy`, se tramitará como `schemaVersion: 1.1.0`.
+> **Distinción en analítica y notificaciones (prefijo `SYSTEM_COMPENSATION:`):** sin modificar el esquema `1.0.0` de `ReservationCancelled`, todas las cancelaciones originadas por compensación usan el prefijo estructurado `SYSTEM_COMPENSATION:` en `payload.reason` (acordado en [`docs/contracts/asyncapi/README.md`](../contracts/asyncapi/README.md), **confirmado por el bloque C** y pendiente de confirmación de D en el PR). Además, `POST /reservations/{reservationId}/cancel` rechaza ese prefijo con `400 /problems/validation` (`not: { pattern: '^SYSTEM_COMPENSATION:' }`), impidiendo que un usuario suplante una compensación del sistema. Así `dm_users` y `dm_reservations` imputan con fiabilidad las cancelaciones voluntarias y `notifications` puede enviar un aviso diferenciado; si D prefiere un campo tipado opcional `cancelledBy`, se tramitará como `schemaVersion: 1.1.0`.
 
 #### Convergencia en el resto del sistema y límites conocidos de reordenación en `availability`
 
@@ -119,7 +119,7 @@ Al vivir `reservations` y `rides` en tablas DynamoDB independientes ([ADR-001](A
 **En contra:**
 
 - **Dependencias síncronas en el alta:** `POST /reservations` necesita que `availability` responda y `POST /rides` necesita a `reservations` y `availability`; una caída en esas lecturas produce `503 /problems/dependency-unavailable` (mitigado con comprobación previa de `IDEMPOTENCY#`, timeouts de `3 s` y reintentos con *backoff* + *jitter*).
-- **Suscripción de `reservations` a dos eventos:** `reservations-queue` (+ `reservations-dlq`) filtra `RideStarted` y `RideFinished` (requiere aprobación de C en `asyncapi.yaml` y alta en `init-aws.sh` y Terraform) y mantiene el marcador `VEHICLE#<id>#RIDE` y la lápida `RIDE_ENDED#<rideId>`.
+- **Suscripción de `reservations` a dos eventos:** `reservations-queue` (+ `reservations-dlq`) filtra `RideStarted` y `RideFinished` (**aprobado por C** en `asyncapi.yaml`; pendiente de alta en `init-aws.sh` y Terraform) y mantiene el marcador `VEHICLE#<id>#RIDE` y la lápida `RIDE_ENDED#<rideId>`.
 - **Ventana de compensación visible para el usuario A en 5A:** en el caso excepcional de la carrera simultánea, el usuario A recibe un `201` inicial y segundos después la cancelación automática (`SYSTEM_COMPENSATION:`) con notificación.
 - **Contención sobre claves de candado:** `VEHICLE#<id>#HOLD` y `USER#<id>#HOLD` concentran las transacciones concurrentes sobre un mismo recurso (se mide bajo carga con `tools/locust`).
 

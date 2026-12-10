@@ -1,6 +1,6 @@
 # ADR-001 · Base de datos por servicio
 
-- **Estado:** principio arquitectónico **vigente** ([`AGENTS.md`](../../AGENTS.md) §1.1.2); su formalización como ADR-001 y el mapa de tablas se someten a revisión de los bloques B, C y D en el PR de contratos del bloque A.
+- **Estado:** principio arquitectónico **vigente** ([`AGENTS.md`](../../AGENTS.md) §1.1.2); su formalización como ADR-001 y el mapa de tablas cuentan con la **aprobación del bloque C** y quedan pendientes de revisión de los bloques B y D en el PR de contratos del bloque A.
 - **Relacionados:** [ADR-004](ADR-004-propiedad-estado-vehiculo.md), [ADR-005](ADR-005-dynamodb-y-outbox.md), [ADR-007](ADR-007-reservas-sin-doble-reserva.md) y [`docs/datamarts/README.md`](../datamarts/README.md).
 
 ## Contexto
@@ -20,7 +20,7 @@ Si varios microservicios o Lambdas leen o escriben directamente sobre las mismas
 5. **Las Lambdas nunca acceden a la tabla de un microservicio operacional.** Cuando una Lambda necesita modificar estado en un microservicio operacional, invoca su API REST autenticándose con un token de servicio `svc-<lambda>` (`roles = [admin]`, firmado con `ServiceTokenIssuer`) y respetando idempotencia y reintentos:
    - `maintenance-detection` invoca `POST /maintenance-orders` con `sub = svc-maintenance-detection` e `Idempotency-Key = eventId` ([`docs/architecture/maintenance-detection.md`](../architecture/maintenance-detection.md)).
    - `reservation-expiration` (programada en EventBridge con `rate(1 minute)`) invoca `POST /reservations/expirations` con `sub = svc-reservation-expiration` (D3): es `reservations` quien transiciona las reservas vencidas a `EXPIRED`, libera sus candados y publica `ReservationExpired` por outbox ([`reservations.yaml`](../contracts/openapi/reservations.yaml)).
-   - **Excepción acotada de la capa analítica (CQRS, contexto del bloque C):** las tres Lambdas analíticas (`analytics-ingestion`, `datamarts-builder`, `relocation-engine`) operan exclusivamente sobre el Data Lake S3 y el almacenamiento analítico del bloque C sin tocar ninguna tabla operacional. En concreto, `urbanmove-analytics` (ver [`docs/datamarts/README.md`](../datamarts/README.md) §2.3) es la proyección materializada de lectura de los 7 Data Marts con **un único escritor** (`datamarts-builder` a partir de S3 `curated/`) y **dos lectores de solo lectura** (el servicio `analytics` y la Lambda `relocation-engine`, ambos dentro del bloque C). Para disparar recolocaciones, `relocation-engine` publica `DemandHotspotDetected` en el bus SNS y es el servicio `relocation` quien crea la orden en `urbanmove-relocation`.
+   - **Excepción acotada de la capa analítica (CQRS, contexto del bloque C):** las tres Lambdas analíticas (`analytics-ingestion`, `datamarts-builder`, `relocation-engine`) operan exclusivamente sobre el Data Lake S3 y el almacenamiento analítico del bloque C sin tocar ninguna tabla operacional. En concreto, `urbanmove-analytics` (ver [`docs/datamarts/README.md`](../datamarts/README.md) §2.3) es la proyección materializada de lectura de los 7 Data Marts con **un único escritor** (`datamarts-builder` a partir de S3 `trusted/`, escribiendo tanto los cierres en `curated/` como la proyección en DynamoDB) y **dos lectores de solo lectura** (el servicio `analytics` y la Lambda `relocation-engine`, ambos dentro del bloque C). Para disparar recolocaciones, `relocation-engine` publica `DemandHotspotDetected` en el bus SNS y es el servicio `relocation` quien crea la orden en `urbanmove-relocation`.
 
 ### Mapa de propiedad de persistencia
 
@@ -39,7 +39,7 @@ Si varios microservicios o Lambdas leen o escriben directamente sobre las mismas
 | **B** | `maintenance` | `urbanmove-maintenance` | Órdenes de mantenimiento (`ORDER#`), candado `VEHICLE#…#ACTIVE`, estados de taller ([ADR-004](ADR-004-propiedad-estado-vehiculo.md)), `IDEMPOTENCY#`, `OUTBOX#` |
 | **B** | `relocation` | `urbanmove-relocation` | Órdenes de recolocación (`ORDER#`), candado `ROUTE#…#ACTIVE`, `IDEMPOTENCY#` (clave `eventId` del hotspot), `OUTBOX#` |
 | **C** | `history` | `urbanmove-history` | Proyección histórica independiente de solo lectura (`EVENTS`, `VEHICLE#`, `USER#`), `PROCESSED#` |
-| **C** | `analytics` *(lectura)* / `datamarts-builder` *(escritura)* | `urbanmove-analytics` | Proyección preagregada de los 7 Data Marts (excepción CQRS del bloque C: único escritor `datamarts-builder` desde S3 `curated/`; lectores `analytics` y `relocation-engine`) |
+| **C** | `analytics` *(lectura)* / `datamarts-builder` *(escritura)* | `urbanmove-analytics` | Proyección preagregada de los 7 Data Marts (excepción CQRS del bloque C: único escritor `datamarts-builder` desde S3 `trusted/` hacia `curated/` y DynamoDB; lectores `analytics` y `relocation-engine`) |
 | **D** | `notifications` | `urbanmove-notifications` | Registro de alertas emitidas o simuladas a usuarios y operaciones, `PROCESSED#` |
 
 **Almacenamiento de la capa analítica (separado de los servicios operacionales):**
