@@ -39,8 +39,5 @@ public record RelocationOrderRecord(
         if (createdAt == null) {
             throw new IllegalArgumentException("createdAt must not be null");
         }
-        if (targetCompletionAt == null) {
-            throw new IllegalArgumentException("targetCompletionAt must not be null");
-        }
     }
 }

@@ -31,34 +31,37 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class BuildDataMartsUseCaseTest {
 
     private static final Instant FIXED_NOW = Instant.parse("2026-11-09T12:00:00Z");
 
     @Test
-    void incrementalModeDeduplicatesWithinBatchAndAcrossRuns() {
-        TrustedEvent e1 = event("evt-1", Instant.parse("2026-11-09T08:00:00Z"), "VehiclePurchased");
-        TrustedEvent e2 = event("evt-2", Instant.parse("2026-11-09T08:01:00Z"), "VehicleReserved");
-        TrustedEvent duplicateInBatch = event("evt-1", Instant.parse("2026-11-09T08:00:00Z"), "VehiclePurchased");
+    void incrementalModeDeduplicatesWithinBatchAndAcrossRunsAndMaterializesMarts() {
+        TrustedEvent e1 = purchaseEvent("evt-1", Instant.parse("2026-11-09T08:00:00Z"), "veh-001");
+        TrustedEvent e2 = reserveEvent("evt-2", Instant.parse("2026-11-09T08:01:00Z"), "veh-001", "res-001");
+        TrustedEvent duplicateInBatch = purchaseEvent("evt-1", Instant.parse("2026-11-09T08:00:00Z"), "veh-001");
 
         InMemoryProcessedEventStore processedStore = new InMemoryProcessedEventStore();
         processedStore.seen.add("evt-already");
-        TrustedEvent alreadyProcessed = event("evt-already", Instant.parse("2026-11-09T07:59:00Z"), "UserRegistered");
+        TrustedEvent alreadyProcessed = registerEvent("evt-already", Instant.parse("2026-11-09T07:59:00Z"));
 
         FakeTrustedEventSource source = new FakeTrustedEventSource(
                 List.of(e2, duplicateInBatch, alreadyProcessed, e1));
+        InMemoryStateStore stateStore = new InMemoryStateStore();
         BuildDataMartsUseCase useCase = new BuildDataMartsUseCase(
                 source,
                 new NoopCuratedMartWriter(),
                 new NoopAnalyticsMartStore(),
-                new NoopBuilderStateStore(),
+                stateStore,
                 processedStore,
                 Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
 
@@ -68,14 +71,16 @@ final class BuildDataMartsUseCaseTest {
         assertEquals(4, result.eventsRead());
         assertEquals(2, result.eventsProcessed());
         assertEquals(2, result.duplicateEventsIgnored());
+        assertTrue(result.martsWritten() > 0);
         assertEquals(List.of("evt-1", "evt-2"), processedStore.newlyClaimed);
+        assertTrue(stateStore.vehicles.containsKey(new VehicleId("veh-001")));
     }
 
     @Test
     void rebuildModeDeduplicatesWithinBatchWithoutBlockingReplay() {
-        TrustedEvent e1 = event("evt-1", Instant.parse("2026-11-09T08:00:00Z"), "VehiclePurchased");
-        TrustedEvent e1Dup = event("evt-1", Instant.parse("2026-11-09T08:00:00Z"), "VehiclePurchased");
-        TrustedEvent e2 = event("evt-2", Instant.parse("2026-11-09T08:01:00Z"), "VehicleReserved");
+        TrustedEvent e1 = purchaseEvent("evt-1", Instant.parse("2026-11-09T08:00:00Z"), "veh-001");
+        TrustedEvent e1Dup = purchaseEvent("evt-1", Instant.parse("2026-11-09T08:00:00Z"), "veh-001");
+        TrustedEvent e2 = reserveEvent("evt-2", Instant.parse("2026-11-09T08:01:00Z"), "veh-001", "res-001");
 
         InMemoryProcessedEventStore processedStore = new InMemoryProcessedEventStore();
         processedStore.seen.add("evt-1");
@@ -86,7 +91,7 @@ final class BuildDataMartsUseCaseTest {
                 source,
                 new NoopCuratedMartWriter(),
                 new NoopAnalyticsMartStore(),
-                new NoopBuilderStateStore(),
+                new InMemoryStateStore(),
                 processedStore,
                 Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
 
@@ -96,15 +101,41 @@ final class BuildDataMartsUseCaseTest {
         assertEquals(3, result.eventsRead());
         assertEquals(2, result.eventsProcessed());
         assertEquals(1, result.duplicateEventsIgnored());
+        assertTrue(result.martsWritten() > 0);
         assertEquals(List.of(), processedStore.newlyClaimed);
     }
 
-    private static TrustedEvent event(String eventId, Instant ts, String eventType) {
+    private static TrustedEvent registerEvent(String eventId, Instant ts) {
+        return event(eventId, ts, "UserRegistered", Map.of(
+                "userId", "usr-001",
+                "emailHash", "a".repeat(64),
+                "fullNameHash", "b".repeat(64),
+                "role", "user"));
+    }
+
+    private static TrustedEvent purchaseEvent(String eventId, Instant ts, String vehicleId) {
+        return event(eventId, ts, "VehiclePurchased", Map.of(
+                "vehicleId", vehicleId,
+                "vehicleType", "BIKE",
+                "initialZoneId", "zone-a"));
+    }
+
+    private static TrustedEvent reserveEvent(String eventId, Instant ts, String vehicleId, String resId) {
+        return event(eventId, ts, "VehicleReserved", Map.of(
+                "reservationId", resId,
+                "vehicleId", vehicleId,
+                "vehicleType", "BIKE",
+                "userId", "usr-001",
+                "zoneId", "zone-a",
+                "expiresAt", ts.plusSeconds(900).toString()));
+    }
+
+    private static TrustedEvent event(String eventId, Instant ts, String eventType, Map<String, Object> payload) {
         return new TrustedEvent(
                 new EventEnvelope(eventId, ts, "urbanmove.test", eventType, "1.0.0", "corr-" + eventId),
                 ts,
                 false,
-                Map.of());
+                payload);
     }
 
     private static final class FakeTrustedEventSource implements TrustedEventSource {
@@ -161,14 +192,31 @@ final class BuildDataMartsUseCaseTest {
         @Override public void saveLatestPeriod(PeriodKey periodKey) {}
     }
 
-    private static final class NoopBuilderStateStore implements BuilderStateStore {
-        @Override public Lookup<VehicleTracker> loadVehicle(VehicleId vehicleId) { return new Lookup.NotFound<>(); }
-        @Override public void saveVehicle(VehicleTracker tracker) {}
-        @Override public Lookup<ReservationRecord> loadReservation(String reservationId) { return new Lookup.NotFound<>(); }
-        @Override public void saveReservation(ReservationRecord reservation) {}
-        @Override public Lookup<RelocationOrderRecord> loadRelocationOrder(String relocationOrderId) { return new Lookup.NotFound<>(); }
-        @Override public void saveRelocationOrder(RelocationOrderRecord order) {}
-        @Override public Lookup<UserRoleState> loadUserRole(UserId userId) { return new Lookup.NotFound<>(); }
-        @Override public void saveUserRole(UserRoleState userRoleState) {}
+    private static final class InMemoryStateStore implements BuilderStateStore {
+        final Map<VehicleId, VehicleTracker> vehicles = new HashMap<>();
+        final Map<String, ReservationRecord> reservations = new HashMap<>();
+        final Map<String, RelocationOrderRecord> orders = new HashMap<>();
+        final Map<UserId, UserRoleState> userRoles = new HashMap<>();
+
+        @Override public Lookup<VehicleTracker> loadVehicle(VehicleId vehicleId) {
+            var v = vehicles.get(vehicleId);
+            return v == null ? new Lookup.NotFound<>() : new Lookup.Found<>(v);
+        }
+        @Override public void saveVehicle(VehicleTracker tracker) { vehicles.put(tracker.vehicleId(), tracker); }
+        @Override public Lookup<ReservationRecord> loadReservation(String reservationId) {
+            var r = reservations.get(reservationId);
+            return r == null ? new Lookup.NotFound<>() : new Lookup.Found<>(r);
+        }
+        @Override public void saveReservation(ReservationRecord reservation) { reservations.put(reservation.reservationId(), reservation); }
+        @Override public Lookup<RelocationOrderRecord> loadRelocationOrder(String relocationOrderId) {
+            var o = orders.get(relocationOrderId);
+            return o == null ? new Lookup.NotFound<>() : new Lookup.Found<>(o);
+        }
+        @Override public void saveRelocationOrder(RelocationOrderRecord order) { orders.put(order.relocationOrderId(), order); }
+        @Override public Lookup<UserRoleState> loadUserRole(UserId userId) {
+            var u = userRoles.get(userId);
+            return u == null ? new Lookup.NotFound<>() : new Lookup.Found<>(u);
+        }
+        @Override public void saveUserRole(UserRoleState userRoleState) { userRoles.put(userRoleState.userId(), userRoleState); }
     }
 }
