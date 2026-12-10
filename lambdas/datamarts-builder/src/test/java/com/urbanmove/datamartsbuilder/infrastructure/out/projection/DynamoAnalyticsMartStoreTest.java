@@ -103,6 +103,8 @@ final class DynamoAnalyticsMartStoreTest {
         PutItemRequest hotspotItem = requests.get(0);
         assertEquals("DM_DEMAND#HOUR#2026-11-09T08:00:00.000Z", hotspotItem.item().get("pk").s());
         assertEquals("ZONE#las-canteras#TYPE#BIKE", hotspotItem.item().get("sk").s());
+        assertEquals("2026-11-09T08:00:00.000Z", hotspotItem.item().get("timeSlotStart").s());
+        assertEquals("2026-11-09T09:00:00.000Z", hotspotItem.item().get("timeSlotEnd").s());
         assertEquals("DM_DEMAND#HOTSPOTS#2026-11-09T08:00:00.000Z", hotspotItem.item().get("gsi1pk").s());
         assertEquals("0002#las-canteras#BIKE", hotspotItem.item().get("gsi1sk").s());
 
@@ -121,6 +123,7 @@ final class DynamoAnalyticsMartStoreTest {
         assertEquals("SUMMARY#META", requests.get(7).item().get("sk").s());
         assertEquals("DM_USERS#RANKING#DAY#2026-11-09", requests.get(8).item().get("gsi1pk").s());
         assertEquals("DM_SUMMARY#DAY#2026-11-09", requests.get(9).item().get("pk").s());
+        assertEquals("SUMMARY#META", requests.get(9).item().get("sk").s());
         assertEquals("META#LATEST_PERIOD#DAY", requests.get(10).item().get("pk").s());
         assertTrue(requests.stream().allMatch(r -> "urbanmove-analytics".equals(r.tableName())));
     }

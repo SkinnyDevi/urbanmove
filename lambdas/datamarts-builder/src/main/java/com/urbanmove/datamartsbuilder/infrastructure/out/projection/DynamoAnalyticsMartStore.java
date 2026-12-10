@@ -51,8 +51,8 @@ public final class DynamoAnalyticsMartStore implements AnalyticsMartStore {
             item.put(AnalyticsTable.PK, str(AnalyticsTable.DM_DEMAND_PREFIX + "HOUR#" + hourStart));
             item.put(AnalyticsTable.SK, str(sk));
             item.put("grain", str(mart.grain().name()));
-            item.put("start", str(hourStart));
-            item.put("end", str(hourEnd));
+            item.put("timeSlotStart", str(hourStart));
+            item.put("timeSlotEnd", str(hourEnd));
             item.put("zoneId", str(slot.zoneId().value()));
             if (slot.vehicleType() != null) {
                 item.put("vehicleType", str(slot.vehicleType().name()));
@@ -307,7 +307,7 @@ public final class DynamoAnalyticsMartStore implements AnalyticsMartStore {
                 + snapshot.periodKey().periodType().name() + "#" + snapshot.periodKey().period();
         Map<String, AttributeValue> item = new LinkedHashMap<>();
         item.put(AnalyticsTable.PK, str(pk));
-        item.put(AnalyticsTable.SK, str("SUMMARY"));
+        item.put(AnalyticsTable.SK, str("SUMMARY#META"));
         item.put("periodType", str(snapshot.periodKey().periodType().name()));
         item.put("period", str(snapshot.periodKey().period()));
         item.put("generatedAt", str(UTC_ISO_MILLIS.format(snapshot.generatedAt())));

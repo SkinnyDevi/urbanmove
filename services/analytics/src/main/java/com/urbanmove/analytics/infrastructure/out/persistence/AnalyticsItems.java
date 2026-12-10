@@ -216,8 +216,8 @@ public final class AnalyticsItems {
         item.put(PK, s(AnalyticsTable.demandHourPk(slot.timeSlot().start())));
         item.put(SK, s("ZONE#" + slot.zoneId().value() + "#" + typeSuffix));
         item.put("grain", s(grain.name()));
-        item.put("timeSlotStart", s(slot.timeSlot().start().toString()));
-        item.put("timeSlotEnd", s(slot.timeSlot().end().toString()));
+        item.put("timeSlotStart", s(AnalyticsTable.formatUtcMillis(slot.timeSlot().start())));
+        item.put("timeSlotEnd", s(AnalyticsTable.formatUtcMillis(slot.timeSlot().end())));
         item.put("zoneId", s(slot.zoneId().value()));
         if (slot.vehicleType() != null) {
             item.put("vehicleType", s(slot.vehicleType().name()));
@@ -236,7 +236,7 @@ public final class AnalyticsItems {
         }
         if (slot.hotspot()) {
             int score = slot.deficitAmount() != null ? slot.deficitAmount() : 0;
-            item.put(GSI1_PK, s("DM_DEMAND#HOTSPOTS#" + slot.timeSlot().start().toString()));
+            item.put(GSI1_PK, s(AnalyticsTable.demandHotspotsPk(slot.timeSlot().start())));
             item.put(GSI1_SK, s(String.format("%04d#%s#%s", score, slot.zoneId().value(), typeSuffix)));
         }
         item.put("generatedAt", s(generatedAt.toString()));

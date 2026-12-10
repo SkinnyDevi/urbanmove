@@ -32,7 +32,6 @@ import software.amazon.awssdk.services.dynamodb.model.ScanResponse;
 public final class DynamoDemandMartReader implements DemandMartReader {
 
     private static final String PK_PREFIX = "DM_DEMAND#HOUR#";
-    private static final String HOTSPOTS_PK_PREFIX = "DM_DEMAND#HOTSPOTS#";
 
     private final DynamoDbClient dynamo;
     private final String tableName;
@@ -92,7 +91,7 @@ public final class DynamoDemandMartReader implements DemandMartReader {
                 if (onlyHotspots) {
                     collected.addAll(queryHotspotsByHour(hour));
                 } else {
-                    collected.addAll(AnalyticsItems.queryByPk(dynamo, tableName, PK_PREFIX + hour));
+                    collected.addAll(AnalyticsItems.queryByPk(dynamo, tableName, AnalyticsTable.demandHourPk(hour)));
                 }
                 hour = hour.plus(1, ChronoUnit.HOURS);
             }
@@ -110,7 +109,7 @@ public final class DynamoDemandMartReader implements DemandMartReader {
                     .indexName(GSI1_NAME)
                     .keyConditionExpression("#gpk = :gpk")
                     .expressionAttributeNames(Map.of("#gpk", GSI1_PK))
-                    .expressionAttributeValues(Map.of(":gpk", s(HOTSPOTS_PK_PREFIX + hourStart)));
+                    .expressionAttributeValues(Map.of(":gpk", s(AnalyticsTable.demandHotspotsPk(hourStart))));
             if (startKey != null) {
                 request.exclusiveStartKey(startKey);
             }

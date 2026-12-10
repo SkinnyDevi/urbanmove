@@ -67,7 +67,8 @@ final class AnalyticsItemsTest {
                 null);
         var demandItem = AnalyticsItems.toItem(hotspotSlot, NOW);
         assertEquals(DemandGrain.ZONE_HOUR, AnalyticsItems.demandGrainFromItem(demandItem));
-        assertTrue(demandItem.containsKey(AnalyticsTable.GSI1_PK));
+        assertEquals("DM_DEMAND#HOUR#2026-11-09T10:00:00.000Z", demandItem.get(AnalyticsTable.PK).s());
+        assertEquals("DM_DEMAND#HOTSPOTS#2026-11-09T10:00:00.000Z", demandItem.get(AnalyticsTable.GSI1_PK).s());
         assertEquals(hotspotSlot, AnalyticsItems.demandSlotFromItem(demandItem));
     }
 

@@ -4,6 +4,8 @@ import com.urbanmove.analytics.architecture.model.common.PeriodId;
 import com.urbanmove.analytics.architecture.model.common.PeriodType;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,6 +32,8 @@ public final class AnalyticsTable {
     public static final String FLEET_CURRENT_PK = "DM_FLEET#CURRENT";
 
     private static final Logger log = LoggerFactory.getLogger(AnalyticsTable.class);
+    private static final DateTimeFormatter UTC_ISO_MILLIS =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC);
     private static final Duration SETUP_TIMEOUT = Duration.ofSeconds(60);
 
     private AnalyticsTable() {
@@ -59,8 +63,16 @@ public final class AnalyticsTable {
         return "DM_OPERATIONS#" + periodType.name() + "#" + period.value();
     }
 
+    public static String formatUtcMillis(Instant instant) {
+        return UTC_ISO_MILLIS.format(instant);
+    }
+
     public static String demandHourPk(Instant hourStart) {
-        return "DM_DEMAND#HOUR#" + hourStart.toString();
+        return "DM_DEMAND#HOUR#" + formatUtcMillis(hourStart);
+    }
+
+    public static String demandHotspotsPk(Instant hourStart) {
+        return "DM_DEMAND#HOTSPOTS#" + formatUtcMillis(hourStart);
     }
 
     public static String latestPeriodPk(PeriodType periodType) {
