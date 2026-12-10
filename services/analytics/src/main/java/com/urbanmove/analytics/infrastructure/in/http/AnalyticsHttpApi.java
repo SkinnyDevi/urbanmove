@@ -3,6 +3,7 @@ package com.urbanmove.analytics.infrastructure.in.http;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.urbanmove.analytics.architecture.model.access.Caller;
 import com.urbanmove.analytics.infrastructure.logging.JsonLogEncoder;
+
 import io.javalin.Javalin;
 import io.javalin.http.Context;
 import io.javalin.http.Handler;
@@ -10,6 +11,7 @@ import io.javalin.http.HttpResponseException;
 import io.javalin.http.HttpStatus;
 import io.javalin.json.JavalinJackson;
 import io.javalin.security.RouteRole;
+
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -17,11 +19,12 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 
-/** Adaptador primario HTTP (Javalin 7) base para `services/analytics` (docs/contracts/openapi/analytics.yaml). */
+/** Adaptador primario HTTP (Javalin 7) conforme a `docs/contracts/openapi/analytics.yaml`. */
 public final class AnalyticsHttpApi {
 
     public static final String CORRELATION_HEADER = "X-Correlation-Id";
@@ -39,10 +42,12 @@ public final class AnalyticsHttpApi {
     public static Javalin create(
             ObjectMapper json,
             TokenVerifier tokenVerifier,
-            Handler healthHandler) {
+            Handler healthHandler,
+            AnalyticsHandlers handlers) {
         Objects.requireNonNull(json, "json");
         Objects.requireNonNull(tokenVerifier, "tokenVerifier");
         Objects.requireNonNull(healthHandler, "healthHandler");
+        Objects.requireNonNull(handlers, "handlers");
 
         return Javalin.create(config -> {
             config.jsonMapper(new JavalinJackson(json, false));
@@ -54,6 +59,23 @@ public final class AnalyticsHttpApi {
             config.routes.after(ctx -> MDC.remove(JsonLogEncoder.CORRELATION_ID));
 
             config.routes.get("/health", healthHandler);
+            config.routes.get("/analytics/summary", handlers::getSummary, HttpRole.MAINTENANCE_OR_ADMIN);
+            config.routes.get("/analytics/datamarts/users", handlers::getUsers, HttpRole.ADMIN);
+            config.routes.get(
+                    "/analytics/datamarts/reservations",
+                    handlers::getReservations,
+                    HttpRole.MAINTENANCE_OR_ADMIN);
+            config.routes.get("/analytics/datamarts/rides", handlers::getRides, HttpRole.MAINTENANCE_OR_ADMIN);
+            config.routes.get("/analytics/datamarts/fleet", handlers::getFleet, HttpRole.MAINTENANCE_OR_ADMIN);
+            config.routes.get(
+                    "/analytics/datamarts/maintenance",
+                    handlers::getMaintenance,
+                    HttpRole.MAINTENANCE_OR_ADMIN);
+            config.routes.get(
+                    "/analytics/datamarts/operations",
+                    handlers::getOperations,
+                    HttpRole.MAINTENANCE_OR_ADMIN);
+            config.routes.get("/analytics/datamarts/demand", handlers::getDemand, HttpRole.MAINTENANCE_OR_ADMIN);
 
             config.routes.exception(ApiProblem.class, (e, ctx) ->
                     problem(ctx, e.status(), e.type(), e.title(), e.getMessage(), e.extensions()));
@@ -106,6 +128,7 @@ public final class AnalyticsHttpApi {
         if (allowed.isEmpty()) {
             return;
         }
+
         Caller caller = tokenVerifier.verify(ctx.header("Authorization"));
         boolean permitted = allowed.stream()
                 .filter(HttpRole.class::isInstance)
@@ -114,6 +137,7 @@ public final class AnalyticsHttpApi {
         if (!permitted) {
             throw ApiProblem.forbidden();
         }
+
         ctx.attribute(CALLER_ATTR, caller);
     }
 
@@ -131,6 +155,7 @@ public final class AnalyticsHttpApi {
         if (detail != null && !detail.isBlank()) {
             body.put("detail", detail);
         }
+		
         body.put("instance", ctx.path());
         body.put("correlationId", correlationId(ctx));
         body.putAll(extra);
