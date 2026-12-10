@@ -161,6 +161,46 @@ final class AnalyticsOpenApiContractTest {
     }
 
     @Test
+    void allSevenDataMartEndpointsMatch400And401And403OpenApiContracts() throws Exception {
+        Javalin app = startStubApp(true);
+        try {
+            String userJwt = sign("usr-user-1", List.of("user"));
+            String maintJwt = sign("usr-maint-1", List.of("maintenance"));
+            String adminJwt = sign("usr-admin-1", List.of("admin"));
+
+            assertErrorContracts(app, "/analytics/datamarts/users", "limit=999", adminJwt, maintJwt);
+            assertErrorContracts(app, "/analytics/datamarts/users", "limit=999", adminJwt, userJwt);
+            assertErrorContracts(app, "/analytics/datamarts/reservations", "periodType=BAD", maintJwt, userJwt);
+            assertErrorContracts(app, "/analytics/datamarts/rides", "periodType=BAD", maintJwt, userJwt);
+            assertErrorContracts(app, "/analytics/datamarts/fleet", "vehicleType=BAD", maintJwt, userJwt);
+            assertErrorContracts(app, "/analytics/datamarts/maintenance", "periodType=BAD", maintJwt, userJwt);
+            assertErrorContracts(app, "/analytics/datamarts/operations", "periodType=BAD", maintJwt, userJwt);
+            assertErrorContracts(app, "/analytics/datamarts/demand", "grain=BAD", maintJwt, userJwt);
+        } finally {
+            app.stop();
+        }
+    }
+
+    private static void assertErrorContracts(
+            Javalin app,
+            String path,
+            String invalidQuery,
+            String authorizedJwt,
+            String forbiddenJwt) throws Exception {
+        HttpResponse<String> badRequest = get(app, path + "?" + invalidQuery, authorizedJwt);
+        assertEquals(400, badRequest.statusCode());
+        Contracts.assertResponseMatchesContract("GET", path, badRequest);
+
+        HttpResponse<String> unauthorized = get(app, path, null);
+        assertEquals(401, unauthorized.statusCode());
+        Contracts.assertResponseMatchesContract("GET", path, unauthorized);
+
+        HttpResponse<String> forbidden = get(app, path, forbiddenJwt);
+        assertEquals(403, forbidden.statusCode());
+        Contracts.assertResponseMatchesContract("GET", path, forbidden);
+    }
+
+    @Test
     void health503MatchesUnhealthyContractWhenDynamoIsDown() throws Exception {
         Javalin app = startStubApp(false);
         try {
