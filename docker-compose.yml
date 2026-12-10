@@ -32,6 +32,7 @@ services:
     volumes:
       - ./lambdas:/build
       - ./docs/contracts/asyncapi/schemas:/docs/contracts/asyncapi/schemas:ro
+      - ./docs/datamarts/schemas:/docs/datamarts/schemas:ro
       - maven-cache:/tmp/.m2
     depends_on:
       lambda-build-cache-init:
@@ -53,6 +54,7 @@ services:
       - ./infra/local/localstack/init-aws.sh:/etc/localstack/init/ready.d/init-aws.sh:ro
       - ./lambdas/maintenance-detection/target:/opt/lambdas/maintenance-detection:ro
       - ./lambdas/analytics-ingestion/target:/opt/lambdas/analytics-ingestion:ro
+      - ./lambdas/datamarts-builder/target:/opt/lambdas/datamarts-builder:ro
       - ./lambdas/reservation-expiration/target:/opt/lambdas/reservation-expiration:ro
     depends_on:
       lambda-build:
@@ -240,6 +242,26 @@ services:
       JWT_SECRET: ${JWT_SECRET:?Define JWT_SECRET en .env}
     ports:
       - "8088:8080"
+    depends_on:
+      localstack:
+        condition: service_healthy
+    restart: unless-stopped
+
+  analytics:
+    build:
+      context: ./services
+      dockerfile: analytics/Dockerfile
+    environment:
+      AWS_REGION: us-east-1
+      AWS_ENDPOINT_URL: http://localstack:4566
+      # Credenciales ficticias que acepta LocalStack (no son secretos). En ECS se usa el rol LabRole.
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      DYNAMODB_TABLE: urbanmove-analytics
+      DYNAMODB_CREATE_TABLE: "true"      # en AWS la tabla la crea Terraform
+      JWT_SECRET: ${JWT_SECRET:?Define JWT_SECRET en .env}
+    ports:
+      - "8089:8080"
     depends_on:
       localstack:
         condition: service_healthy

@@ -95,6 +95,18 @@ Qué hace con cada mensaje:
 | Registro idempotente y consultas (`404` solo si la entidad no tiene historial) | `application/RecordHistoryEventUseCase.java`, `application/*History*UseCase.java` |
 | Patrón Null Object para eventos sin zona única (`VehicleRetired` → `zoneId: null` en JSON y omitido de `gsi_zone`) | `domain/ZoneRef.java` |
 
+## analytics: API analítica sobre los 7 Data Marts (bloque C)
+
+`analytics` (puerto local `8089`, contrato [`docs/contracts/openapi/analytics.yaml`](../docs/contracts/openapi/analytics.yaml), arquitectura [`docs/architecture/analytics.md`](../docs/architecture/analytics.md)) expone en solo lectura el resumen consolidado (`GET /analytics/summary`) y los 7 Data Marts (`dm_users`, `dm_reservations`, `dm_rides`, `dm_fleet`, `dm_maintenance`, `dm_operations`, `dm_demand`) leyendo la tabla DynamoDB `urbanmove-analytics` materializada por `lambdas/datamarts-builder`. No publica ni consume eventos. Sigue la estructura hexagonal de referencia ([ADR-008](../docs/adr/ADR-008-estructura-hexagonal-de-referencia.md)), verificada por `ArchitectureBoundariesTest`.
+
+| Pieza | Dónde está |
+|---|---|
+| Modelos inmutables con `ParseResult` y `ZoneRef.NONE` | `architecture/model/{access,common,summary,demand,fleet,maintenance,operations,rides,reservations,users}/` |
+| Puertos `Get*` y lectores de persistencia (`SummaryReader`, `*MartReader`, `Lookup<T>`) | `architecture/ports/{in,out/persistence}/` |
+| Casos de uso de consulta y autorización por rol (`admin` para `/users`; `maintenance`/`admin` para el resto) | `architecture/usecases/*/` |
+| Tabla única `urbanmove-analytics`, cursor opaco `UserCursor` y lectura por `pk`/`sk`/`gsi1` | `infrastructure/out/persistence/` (`AnalyticsTable`, `AnalyticsItems`, `Dynamo*Reader`) |
+| API HTTP Javalin 7, validación acumulada RFC 7807, `TokenVerifier`, `HealthCheckHandler` (`<= 2 s`) y `AnalyticsApplication` | `infrastructure/{in/http,health,config}/` |
+
 ## identity: cuentas de acceso, autenticación y roles (bloque A)
 
 `identity` (puerto local `8091`, contrato [`docs/contracts/openapi/identity.yaml`](../docs/contracts/openapi/identity.yaml), arquitectura [`docs/architecture/identity.md`](../docs/architecture/identity.md)) gestiona el registro, inicio de sesión, baja lógica y administración de roles (`user`, `maintenance`, `admin`). Es el servicio de referencia de la estructura hexagonal definida en [ADR-008](../docs/adr/ADR-008-estructura-hexagonal-de-referencia.md) (`architecture/{model, ports, usecases}` + `infrastructure/{in, out, health, config}`, verificada automáticamente por `ArchitectureBoundariesTest`). No almacena datos de perfil (propiedad de `profiles`) y publica `UserRegistered` en SNS mediante outbox transaccional.
@@ -166,6 +178,7 @@ curl localhost:8082/health      # availability
 curl localhost:8083/health      # zones
 curl localhost:8084/health      # maintenance
 curl localhost:8088/health      # history
+curl localhost:8089/health      # analytics
 curl localhost:8091/health      # identity
 curl localhost:8092/health      # profiles
 curl localhost:8093/health      # reservations

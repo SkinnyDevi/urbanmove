@@ -10,6 +10,7 @@ on:
       - 'apps/maintenance-app/**'
       - 'infra/local/**'
       - 'docs/contracts/**'
+      - 'docs/datamarts/**'
       - '.github/workflows/system-smoke.yml'
   schedule:
     - cron: '0 4 * * *'
@@ -56,6 +57,7 @@ jobs:
             http://localhost:8086/health \
             http://localhost:8087/health \
             http://localhost:8088/health \
+            http://localhost:8089/health \
             http://localhost:8090/health \
             http://localhost:8091/health \
             http://localhost:8092/health \
@@ -76,8 +78,10 @@ jobs:
       - name: Verify LocalStack S3 Data Lake and Lambdas
         run: |
           docker compose exec -T localstack awslocal s3api head-bucket --bucket urbanmove-datalake
+          docker compose exec -T localstack awslocal dynamodb describe-table --table-name urbanmove-analytics > /dev/null
           docker compose exec -T localstack awslocal lambda get-function --function-name maintenance-detection > /dev/null
           docker compose exec -T localstack awslocal lambda get-function --function-name analytics-ingestion > /dev/null
+          docker compose exec -T localstack awslocal lambda get-function --function-name datamarts-builder > /dev/null
           docker compose exec -T localstack awslocal lambda get-function --function-name reservation-expiration > /dev/null
           echo "Verified LocalStack bucket and Lambdas"
 

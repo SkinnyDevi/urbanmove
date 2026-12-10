@@ -77,6 +77,23 @@ awslocal dynamodb update-time-to-live \
   --region "$REGION" > /dev/null
 echo "Tabla DynamoDB urbanmove-analytics-dedup creada (con TTL en expiresAt)"
 
+awslocal dynamodb create-table \
+  --table-name urbanmove-analytics \
+  --billing-mode PAY_PER_REQUEST \
+  --attribute-definitions \
+    AttributeName=pk,AttributeType=S \
+    AttributeName=sk,AttributeType=S \
+    AttributeName=gsi1pk,AttributeType=S \
+    AttributeName=gsi1sk,AttributeType=S \
+  --key-schema AttributeName=pk,KeyType=HASH AttributeName=sk,KeyType=RANGE \
+  --global-secondary-indexes '[{"IndexName":"gsi1","KeySchema":[{"AttributeName":"gsi1pk","KeyType":"HASH"},{"AttributeName":"gsi1sk","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]' \
+  --region "$REGION" > /dev/null
+awslocal dynamodb update-time-to-live \
+  --table-name urbanmove-analytics \
+  --time-to-live-specification "Enabled=true,AttributeName=expiresAt" \
+  --region "$REGION" > /dev/null
+echo "Tabla DynamoDB urbanmove-analytics creada (pk, sk, gsi1, TTL en expiresAt)"
+
 # --- Lambda maintenance-detection (bloque B) ----------------------------------------------------
 # VehicleBatteryLow -> maintenance-detection-queue -> Lambda -> POST /maintenance-orders.
 # ReportBatchItemFailures: solo vuelven a la cola los mensajes que fallaron; tras 3 intentos, a la DLQ.
@@ -137,6 +154,78 @@ deploy_analytics_ingestion() {
   echo "Lambda analytics-ingestion conectada a analytics-ingestion-queue"
 }
 deploy_analytics_ingestion || echo "AVISO: no se pudo desplegar la Lambda analytics-ingestion"
+
+# --- Lambda datamarts-builder (bloque C) --------------------------------------------------------
+# EventBridge rate(5 minutes) / invocación manual -> Lambda -> S3 trusted/ -> curated/ + DynamoDB urbanmove-analytics.
+DATAMARTS_BUILDER_DLQ_URL=$(awslocal sqs create-queue --queue-name datamarts-builder-dlq \
+  --region "$REGION" --query QueueUrl --output text)
+DATAMARTS_BUILDER_DLQ_ARN=$(awslocal sqs get-queue-attributes --queue-url "$DATAMARTS_BUILDER_DLQ_URL" \
+  --attribute-names QueueArn --region "$REGION" --query Attributes.QueueArn --output text)
+echo "Cola DLQ datamarts-builder-dlq creada ($DATAMARTS_BUILDER_DLQ_ARN)"
+
+deploy_datamarts_builder() {
+  local jar=/opt/lambdas/datamarts-builder/datamarts-builder.jar
+  if [ ! -f "$jar" ]; then
+    echo "AVISO: no existe $jar (compila con: cd lambdas && mvn package). Lambda no desplegada."
+    return 0
+  fi
+
+  local fn_arn
+  fn_arn=$(awslocal lambda create-function --function-name datamarts-builder --region "$REGION" \
+    --runtime java21 --memory-size 256 --timeout 60 \
+    --handler com.urbanmove.datamartsbuilder.infrastructure.config.DatamartsBuilderEntrypoint::handleRequest \
+    --role arn:aws:iam::000000000000:role/LabRole \
+    --environment '{"Variables":{"DATALAKE_BUCKET":"urbanmove-datalake","ANALYTICS_TABLE":"urbanmove-analytics","AWS_ENDPOINT_URL":"http://localstack:4566"}}' \
+    --zip-file "fileb://$jar" --query FunctionArn --output text) || return 1
+  if [ -z "$fn_arn" ] || [ "$fn_arn" = "None" ]; then
+    echo "ERROR: create-function no devolvió FunctionArn para datamarts-builder" >&2
+    return 1
+  fi
+
+  awslocal lambda wait function-active-v2 --function-name datamarts-builder --region "$REGION" || return 1
+
+  local dest_cfg
+  dest_cfg=$(python3 -c 'import json, sys; print(json.dumps({"OnFailure": {"Destination": sys.argv[1]}}))' \
+    "$DATAMARTS_BUILDER_DLQ_ARN") || return 1
+  awslocal lambda put-function-event-invoke-config --function-name datamarts-builder --region "$REGION" \
+    --maximum-retry-attempts 2 \
+    --maximum-event-age-in-seconds 240 \
+    --destination-config "$dest_cfg" > /dev/null || return 1
+
+  local rule_name=urbanmove-datamarts-builder-schedule
+  local rule_arn
+  rule_arn=$(awslocal events put-rule --name "$rule_name" --region "$REGION" \
+    --schedule-expression "rate(5 minutes)" --state ENABLED --query RuleArn --output text) || return 1
+  if [ -z "$rule_arn" ] || [ "$rule_arn" = "None" ]; then
+    echo "ERROR: put-rule no devolvió RuleArn para $rule_name" >&2
+    return 1
+  fi
+
+  awslocal lambda add-permission --function-name datamarts-builder --region "$REGION" \
+    --statement-id eventbridge-datamarts-builder \
+    --action lambda:InvokeFunction \
+    --principal events.amazonaws.com \
+    --source-arn "$rule_arn" > /dev/null || return 1
+
+  python3 -c '
+import json, sys
+targets = [{
+    "Id": "datamarts-builder-target",
+    "Arn": sys.argv[1],
+    "Input": json.dumps({"mode": "rebuild", "prefix": "trusted/"}),
+    "DeadLetterConfig": {"Arn": sys.argv[2]},
+}]
+with open(sys.argv[3], "w", encoding="utf-8") as fh:
+    json.dump(targets, fh)
+' "$fn_arn" "$DATAMARTS_BUILDER_DLQ_ARN" /tmp/datamarts-builder-targets.json || return 1
+
+  awslocal events put-targets --rule "$rule_name" --region "$REGION" \
+    --targets file:///tmp/datamarts-builder-targets.json > /dev/null || return 1
+  rm -f /tmp/datamarts-builder-targets.json
+
+  echo "Lambda datamarts-builder desplegada y conectada a EventBridge ($rule_name -> rate(5 minutes))"
+}
+deploy_datamarts_builder || echo "AVISO: no se pudo desplegar la Lambda datamarts-builder"
 
 # --- Lambda reservation-expiration (bloque A) ---------------------------------------------------
 # EventBridge rate(1 minute) -> Lambda -> POST /reservations/expirations (JWT svc-reservation-expiration).
