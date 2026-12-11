@@ -298,8 +298,8 @@ Marca `[x]` con la fecha y el *merge* en `develop` cuando la tarea cumpla la def
 - [x] A-08 · `identity` y `profiles` en `docker-compose.yml` y `system-smoke.yml` (7 dic, merge `92412b8` en `develop`)
 
 **Martes 8 · reservas**
-- [ ] A-09 · `reservations` completo, con consumidor de `RideStarted` y compensación
-- [ ] A-10 · Lambda `reservation-expiration` con EventBridge y DLQ (local) y su documento
+- [x] A-09 · `reservations` completo, con consumidor de `RideStarted` y compensación (10 dic, merge `e4d08c9` en `develop`; despliegue Terraform cubierto en A-17)
+- [x] A-10 · Lambda `reservation-expiration` con EventBridge y DLQ (local) y su documento (10 dic, merge `e4d08c9` en `develop`; despliegue Terraform cubierto en A-17)
 
 **Miércoles 9 · viajes e incidencias**
 - [ ] A-11 · `rides` completo
