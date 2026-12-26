@@ -227,6 +227,97 @@ with open(sys.argv[3], "w", encoding="utf-8") as fh:
 }
 deploy_datamarts_builder || echo "AVISO: no se pudo desplegar la Lambda datamarts-builder"
 
+# --- Lambda relocation-engine (bloque C) --------------------------------------------------------
+# EventBridge rate(5 minutes) / invocación manual -> Lambda -> DynamoDB dm_demand -> SNS DemandHotspotDetected.
+RELOCATION_ENGINE_DLQ_URL=$(awslocal sqs create-queue --queue-name relocation-engine-dlq \
+  --region "$REGION" --query QueueUrl --output text)
+RELOCATION_ENGINE_DLQ_ARN=$(awslocal sqs get-queue-attributes --queue-url "$RELOCATION_ENGINE_DLQ_URL" \
+  --attribute-names QueueArn --region "$REGION" --query Attributes.QueueArn --output text)
+echo "Cola DLQ relocation-engine-dlq creada ($RELOCATION_ENGINE_DLQ_ARN)"
+
+deploy_relocation_engine() {
+  local jar=/opt/lambdas/relocation-engine/relocation-engine.jar
+  if [ ! -f "$jar" ]; then
+    echo "AVISO: no existe $jar (compila con: cd lambdas && mvn package). Lambda no desplegada."
+    return 0
+  fi
+
+  python3 -c '
+import json, sys
+payload = {
+    "Variables": {
+        "ANALYTICS_TABLE": "urbanmove-analytics",
+        "EVENTS_TOPIC_ARN": sys.argv[1],
+        "AWS_ENDPOINT_URL": "http://localstack:4566",
+        "RELOCATION_STRATEGY": "THRESHOLD_RULE",
+        "TARGET_AVAILABLE_VEHICLES": "7",
+        "SURPLUS_RESERVE": "3",
+    }
+}
+with open(sys.argv[2], "w", encoding="utf-8") as fh:
+    json.dump(payload, fh)
+' "$TOPIC_ARN" /tmp/relocation-engine-env.json || return 1
+
+  local fn_arn
+  fn_arn=$(awslocal lambda create-function --function-name relocation-engine --region "$REGION" \
+    --runtime java21 --memory-size 256 --timeout 30 \
+    --handler com.urbanmove.relocationengine.infrastructure.config.RelocationEngineEntrypoint::handleRequest \
+    --role arn:aws:iam::000000000000:role/LabRole \
+    --environment file:///tmp/relocation-engine-env.json \
+    --zip-file "fileb://$jar" --query FunctionArn --output text) || {
+    rm -f /tmp/relocation-engine-env.json
+    return 1
+  }
+  rm -f /tmp/relocation-engine-env.json
+  if [ -z "$fn_arn" ] || [ "$fn_arn" = "None" ]; then
+    echo "ERROR: create-function no devolvió FunctionArn para relocation-engine" >&2
+    return 1
+  fi
+
+  awslocal lambda wait function-active-v2 --function-name relocation-engine --region "$REGION" || return 1
+
+  local dest_cfg
+  dest_cfg=$(python3 -c 'import json, sys; print(json.dumps({"OnFailure": {"Destination": sys.argv[1]}}))' \
+    "$RELOCATION_ENGINE_DLQ_ARN") || return 1
+  awslocal lambda put-function-event-invoke-config --function-name relocation-engine --region "$REGION" \
+    --maximum-retry-attempts 2 \
+    --maximum-event-age-in-seconds 240 \
+    --destination-config "$dest_cfg" > /dev/null || return 1
+
+  local rule_name=urbanmove-relocation-engine-schedule
+  local rule_arn
+  rule_arn=$(awslocal events put-rule --name "$rule_name" --region "$REGION" \
+    --schedule-expression "rate(5 minutes)" --state ENABLED --query RuleArn --output text) || return 1
+  if [ -z "$rule_arn" ] || [ "$rule_arn" = "None" ]; then
+    echo "ERROR: put-rule no devolvió RuleArn para $rule_name" >&2
+    return 1
+  fi
+
+  awslocal lambda add-permission --function-name relocation-engine --region "$REGION" \
+    --statement-id eventbridge-relocation-engine \
+    --action lambda:InvokeFunction \
+    --principal events.amazonaws.com \
+    --source-arn "$rule_arn" > /dev/null || return 1
+
+  python3 -c '
+import json, sys
+targets = [{
+    "Id": "relocation-engine-target",
+    "Arn": sys.argv[1],
+    "DeadLetterConfig": {"Arn": sys.argv[2]},
+}]
+with open(sys.argv[3], "w", encoding="utf-8") as fh:
+    json.dump(targets, fh)
+' "$fn_arn" "$RELOCATION_ENGINE_DLQ_ARN" /tmp/relocation-engine-targets.json || return 1
+
+  awslocal events put-targets --rule "$rule_name" --region "$REGION" \
+    --targets file:///tmp/relocation-engine-targets.json > /dev/null || return 1
+  rm -f /tmp/relocation-engine-targets.json
+
+  echo "Lambda relocation-engine desplegada y conectada a EventBridge ($rule_name -> rate(5 minutes))"
+}
+deploy_relocation_engine || echo "AVISO: no se pudo desplegar la Lambda relocation-engine"
+
 # --- Lambda reservation-expiration (bloque A) ---------------------------------------------------
 # EventBridge rate(1 minute) -> Lambda -> POST /reservations/expirations (JWT svc-reservation-expiration).
 # La regla se crea DISABLED y el bucle en segundo plano de este mismo init-aws.sh la activa en cuanto
