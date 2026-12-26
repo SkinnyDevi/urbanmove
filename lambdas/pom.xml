@@ -24,6 +24,7 @@
     <module>analytics-ingestion</module>
     <module>datamarts-builder</module>
     <module>reservation-expiration</module>
+    <module>relocation-engine</module>
   </modules>
 
   <properties>
