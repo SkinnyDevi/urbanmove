@@ -18,13 +18,11 @@ public record TimeSlot(
 
     public TimeSlot {
         requireText(eventDate, "eventDate");
-        if (hourStart == null) {
+        if (hourStart == null)
             throw new IllegalArgumentException("hourStart must not be null");
-        }
 
-        if (hourEnd == null || !hourEnd.isAfter(hourStart)) {
+        if (hourEnd == null || !hourEnd.isAfter(hourStart))
             throw new IllegalArgumentException("hourEnd must be strictly after hourStart");
-        }
 
         requireText(timeSlotLabel, "timeSlotLabel");
         requireText(periodWeek, "periodWeek");
@@ -33,9 +31,8 @@ public record TimeSlot(
     }
 
     public static TimeSlot from(Instant instant) {
-        if (instant == null) {
+        if (instant == null)
             throw new IllegalArgumentException("instant must not be null");
-        }
 		
         ZonedDateTime utc = instant.atZone(ZoneOffset.UTC);
         int year = utc.getYear();
@@ -58,27 +55,21 @@ public record TimeSlot(
     }
 
     private static String slotLabelForHour(int hour) {
-        if (hour < 6) {
+        if (hour < 6)
             return "00-06";
-        }
-        if (hour < 10) {
+        if (hour < 10)
             return "06-10";
-        }
-        if (hour < 14) {
+        if (hour < 14)
             return "10-14";
-        }
-        if (hour < 18) {
+        if (hour < 18)
             return "14-18";
-        }
-        if (hour < 22) {
+        if (hour < 22)
             return "18-22";
-        }
         return "22-24";
     }
 
     private static void requireText(String value, String field) {
-        if (value == null || value.isBlank()) {
+        if (value == null || value.isBlank())
             throw new IllegalArgumentException(field + " must not be blank");
-        }
     }
 }

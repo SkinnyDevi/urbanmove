@@ -10,9 +10,8 @@ public record ZoneId(String value) implements ZoneRef {
     private static final Pattern PATTERN = Pattern.compile("^[a-z0-9-]+$");
 
     public ZoneId {
-        if (validate(value) instanceof ParseResult.Invalid<String> invalid) {
+        if (validate(value) instanceof ParseResult.Invalid<String> invalid)
             throw new IllegalArgumentException("Invalid zoneId: " + invalid.reason());
-        }
     }
 
     @Override
@@ -33,9 +32,8 @@ public record ZoneId(String value) implements ZoneRef {
     }
 
     private static ParseResult<String> validate(String raw) {
-        if (raw == null || !PATTERN.matcher(raw).matches()) {
+        if (raw == null || !PATTERN.matcher(raw).matches())
             return new ParseResult.Invalid<>("must match ^[a-z0-9-]+$");
-        }
 		
         return new ParseResult.Valid<>(raw);
     }

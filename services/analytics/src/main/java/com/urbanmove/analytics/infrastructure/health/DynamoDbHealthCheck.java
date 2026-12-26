@@ -32,20 +32,19 @@ public final class DynamoDbHealthCheck implements HealthCheck {
     @Override
     public ProbeResult check() {
         try {
-            TableStatus status = dynamo.describeTable(r -> r.tableName(tableName)
-                            .overrideConfiguration(c -> c
+            TableStatus status = dynamo.describeTable(request -> request.tableName(tableName)
+                            .overrideConfiguration(config -> config
                                     .apiCallAttemptTimeout(PROBE_TIMEOUT)
                                     .apiCallTimeout(PROBE_TIMEOUT)))
                     .table()
                     .tableStatus();
-            if (status == TableStatus.ACTIVE) {
+            if (status == TableStatus.ACTIVE)
                 return new ProbeResult.Up();
-            }
             return new ProbeResult.Down("Unexpected table status: " + status);
-        } catch (SdkException e) {
-            String message = e.getMessage();
+        } catch (SdkException exception) {
+            String message = exception.getMessage();
             return new ProbeResult.Down(
-                    message == null || message.isBlank() ? e.getClass().getSimpleName() : message);
+                    message == null || message.isBlank() ? exception.getClass().getSimpleName() : message);
         }
     }
 }

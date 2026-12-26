@@ -15,17 +15,14 @@ public record UsersMart(
         List<UserMetrics> items) {
 
     public UsersMart {
-        if (periodKey == null) {
+        if (periodKey == null)
             throw new IllegalArgumentException("periodKey must not be null");
-        }
 
-        if (generatedAt == null) {
+        if (generatedAt == null)
             throw new IllegalArgumentException("generatedAt must not be null");
-        }
 
-        if (summary == null) {
+        if (summary == null)
             throw new IllegalArgumentException("summary must not be null");
-        }
 
         items = items == null ? List.of() : List.copyOf(items);
     }
@@ -61,13 +58,11 @@ public record UsersMart(
             Instant lastActivityAt) {
 
         public UserMetrics {
-            if (userId == null) {
+            if (userId == null)
                 throw new IllegalArgumentException("userId must not be null");
-            }
 
-            if (role == null) {
+            if (role == null)
                 throw new IllegalArgumentException("role must not be null");
-            }
 			
             if (reservationsCount < 0 || cancellationsCount < 0 || expirationsCount < 0
                     || ridesCount < 0 || totalDurationSeconds < 0

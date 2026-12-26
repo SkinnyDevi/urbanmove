@@ -23,7 +23,7 @@ public final class StartupWait {
 
     public static void untilDynamoDbAnswers(DynamoDbClient dynamo) {
         Objects.requireNonNull(dynamo, "dynamo");
-        untilAnswers(() -> dynamo.listTables(r -> r.limit(1)), MAX_WAIT, StartupWait::sleep);
+        untilAnswers(() -> dynamo.listTables(request -> request.limit(1)), MAX_WAIT, StartupWait::sleep);
     }
 
     static void untilAnswers(Runnable probe, Duration maxWait, LongConsumer sleeper) {
@@ -33,16 +33,15 @@ public final class StartupWait {
             try {
                 probe.run();
                 return;
-            } catch (SdkClientException e) {
-                if (waited >= maxWait.toMillis()) {
-                    throw e;
-                }
+            } catch (SdkClientException exception) {
+                if (waited >= maxWait.toMillis())
+                    throw exception;
                 long pause = delay / 2 + ThreadLocalRandom.current().nextLong(delay / 2 + 1);
                 log.atWarn()
                         .addKeyValue("retryInMs", pause)
                         .addKeyValue("waitedMs", waited)
-                        .addKeyValue("error", e.getClass().getSimpleName())
-                        .addKeyValue("reason", e.getMessage())
+                        .addKeyValue("error", exception.getClass().getSimpleName())
+                        .addKeyValue("reason", exception.getMessage())
                         .log("DynamoDB not reachable yet");
                 sleeper.accept(pause);
                 waited += pause;
@@ -54,9 +53,9 @@ public final class StartupWait {
     private static void sleep(long millis) {
         try {
             Thread.sleep(millis);
-        } catch (InterruptedException e) {
+        } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
-            throw new IllegalStateException("Interrupted while waiting for DynamoDB", e);
+            throw new IllegalStateException("Interrupted while waiting for DynamoDB", exception);
         }
     }
 }

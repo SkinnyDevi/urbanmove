@@ -23,240 +23,277 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 
-/** Construye dm_demand en ambos granos (ZONE_HOUR_TYPE y ZONE_HOUR) con paridad exacta frente al simulador. */
+/**
+ * Construye dm_demand en ambos granos (ZONE_HOUR_TYPE y ZONE_HOUR) con paridad
+ * exacta frente al simulador.
+ */
 final class DemandMartAggregator {
 
-    private static final DemandThresholds THRESHOLDS = DemandThresholds.DEFAULT;
+	private static final DemandThresholds THRESHOLDS = DemandThresholds.DEFAULT;
 
-    record DemandPair(DemandMart byType, DemandMart zoneHourRollup) {
-    }
+	record DemandPair(DemandMart byType, DemandMart zoneHourRollup) {
+	}
 
-    private record ZoneTypeKey(ZoneId zoneId, VehicleType vehicleType) implements Comparable<ZoneTypeKey> {
-        @Override
-        public int compareTo(ZoneTypeKey other) {
-            int cmp = zoneId.value().compareTo(other.zoneId.value());
-            return cmp != 0 ? cmp : vehicleType.name().compareTo(other.vehicleType.name());
-        }
-    }
+	private record ZoneTypeKey(ZoneId zoneId, VehicleType vehicleType) implements Comparable<ZoneTypeKey> {
+		@Override
+		public int compareTo(ZoneTypeKey other) {
+			int cmp = zoneId.value().compareTo(other.zoneId.value());
+			return cmp != 0 ? cmp : vehicleType.name().compareTo(other.vehicleType.name());
+		}
+	}
 
-    private record HourZoneTypeKey(Instant hourStart, ZoneId zoneId, VehicleType vehicleType) {
-    }
+	private record HourZoneTypeKey(Instant hourStart, ZoneId zoneId, VehicleType vehicleType) {
+	}
 
-    private static final class SignalCounts {
-        int reservations;
-        int directRides;
+	private static final class SignalCounts {
+		int reservations;
+		int directRides;
 
-        int totalSignals() {
-            return reservations + directRides;
-        }
-    }
+		int totalSignals() {
+			return reservations + directRides;
+		}
+	}
 
-    DemandPair aggregate(
-            List<TrustedEvent> sortedEvents,
-            Map<VehicleId, VehicleTracker> initialVehicles,
-            Instant generatedAt) {
-        if (sortedEvents.isEmpty()) {
-            return new DemandPair(
-                    new DemandMart(DemandGrain.ZONE_HOUR_TYPE, generatedAt, THRESHOLDS, List.of()),
-                    new DemandMart(DemandGrain.ZONE_HOUR, generatedAt, THRESHOLDS, List.of()));
-        }
+	private record ScanState(
+			Instant startHour,
+			Instant endHour,
+			Set<ZoneId> knownZones,
+			Set<ZoneTypeKey> knownZoneTypes,
+			Map<HourZoneTypeKey, SignalCounts> signals) {
+	}
 
-        Instant firstOperationalHour = null;
-        Instant lastOperationalHour = null;
-        Instant firstAnyHour = sortedEvents.getFirst().timestamp().truncatedTo(ChronoUnit.HOURS);
-        Instant lastAnyHour = sortedEvents.getLast().timestamp().truncatedTo(ChronoUnit.HOURS);
+	DemandPair aggregate(
+			List<TrustedEvent> sortedEvents,
+			Map<VehicleId, VehicleTracker> initialVehicles,
+			Instant generatedAt) {
+		if (sortedEvents.isEmpty())
+			return new DemandPair(
+					new DemandMart(DemandGrain.ZONE_HOUR_TYPE, generatedAt, THRESHOLDS, List.of()),
+					new DemandMart(DemandGrain.ZONE_HOUR, generatedAt, THRESHOLDS, List.of()));
 
-        Set<ZoneId> knownZones = new TreeSet<>(Comparator.comparing(ZoneId::value));
-        Set<ZoneTypeKey> knownZoneTypes = new TreeSet<>();
-        Map<HourZoneTypeKey, SignalCounts> signals = new HashMap<>();
+		ScanState scanState = scanEventsAndZones(sortedEvents, initialVehicles);
+		Map<VehicleId, VehicleTracker> fleet = new LinkedHashMap<>(initialVehicles);
+		int cursor = advanceFleetBefore(sortedEvents, fleet, 0, scanState.startHour());
 
-        for (VehicleTracker tracker : initialVehicles.values()) {
-            if (tracker.lastKnownZone() instanceof ZoneId zoneId) {
-                knownZones.add(zoneId);
-                knownZoneTypes.add(new ZoneTypeKey(zoneId, tracker.vehicleType()));
-            }
-        }
+		List<DemandSlot> byTypeSlots = new ArrayList<>();
+		List<DemandSlot> rollupSlots = new ArrayList<>();
+		buildHourSlices(sortedEvents, scanState, fleet, cursor, byTypeSlots, rollupSlots);
 
-        for (TrustedEvent event : sortedEvents) {
-            Instant hour = event.timestamp().truncatedTo(ChronoUnit.HOURS);
-            if (!isSetupEvent(event.eventType())) {
-                if (firstOperationalHour == null || hour.isBefore(firstOperationalHour)) {
-                    firstOperationalHour = hour;
-                }
-                if (lastOperationalHour == null || hour.isAfter(lastOperationalHour)) {
-                    lastOperationalHour = hour;
-                }
-            }
-			
-            collectZonesAndSignals(event, hour, knownZones, knownZoneTypes, signals);
-        }
+		return new DemandPair(
+				new DemandMart(DemandGrain.ZONE_HOUR_TYPE, generatedAt, THRESHOLDS, byTypeSlots),
+				new DemandMart(DemandGrain.ZONE_HOUR, generatedAt, THRESHOLDS, rollupSlots));
+	}
 
-        Instant startHour = firstOperationalHour != null ? firstOperationalHour : firstAnyHour;
-        Instant endHour = lastOperationalHour != null ? lastOperationalHour : lastAnyHour;
+	private static ScanState scanEventsAndZones(
+			List<TrustedEvent> sortedEvents,
+			Map<VehicleId, VehicleTracker> initialVehicles) {
+		Instant firstOperationalHour = null;
+		Instant lastOperationalHour = null;
+		Instant firstAnyHour = sortedEvents.getFirst().timestamp().truncatedTo(ChronoUnit.HOURS);
+		Instant lastAnyHour = sortedEvents.getLast().timestamp().truncatedTo(ChronoUnit.HOURS);
 
-        Map<VehicleId, VehicleTracker> fleet = new LinkedHashMap<>(initialVehicles);
-        int cursor = 0;
-        while (cursor < sortedEvents.size() && sortedEvents.get(cursor).timestamp().isBefore(startHour)) {
-            FleetStateReplayer.apply(fleet, sortedEvents.get(cursor));
-            cursor++;
-        }
+		Set<ZoneId> knownZones = new TreeSet<>(Comparator.comparing(ZoneId::value));
+		Set<ZoneTypeKey> knownZoneTypes = new TreeSet<>();
+		Map<HourZoneTypeKey, SignalCounts> signals = new HashMap<>();
 
-        List<DemandSlot> byTypeSlots = new ArrayList<>();
-        List<DemandSlot> rollupSlots = new ArrayList<>();
+		for (VehicleTracker tracker : initialVehicles.values())
+			if (tracker.lastKnownZone() instanceof ZoneId zoneId)
+				registerZoneType(knownZones, knownZoneTypes, zoneId, tracker.vehicleType());
 
-        for (Instant hourStart = startHour; !hourStart.isAfter(endHour); hourStart = hourStart.plus(1, ChronoUnit.HOURS)) {
-            Instant hourEnd = hourStart.plus(1, ChronoUnit.HOURS);
-            while (cursor < sortedEvents.size() && sortedEvents.get(cursor).timestamp().isBefore(hourEnd)) {
-                FleetStateReplayer.apply(fleet, sortedEvents.get(cursor));
-                cursor++;
-            }
+		for (TrustedEvent event : sortedEvents) {
+			Instant hour = event.timestamp().truncatedTo(ChronoUnit.HOURS);
+			if (!isSetupEvent(event.eventType())) {
+				if (firstOperationalHour == null || hour.isBefore(firstOperationalHour))
+					firstOperationalHour = hour;
+				if (lastOperationalHour == null || hour.isAfter(lastOperationalHour))
+					lastOperationalHour = hour;
+			}
+			collectZonesAndSignals(event, hour, knownZones, knownZoneTypes, signals);
+		}
 
-            Map<ZoneTypeKey, Integer> availableByType = countAvailableByZoneType(fleet);
-            Map<ZoneId, Integer> availableByZone = new HashMap<>();
-            Map<ZoneId, Integer> resByZone = new HashMap<>();
-            Map<ZoneId, Integer> directByZone = new HashMap<>();
+		return new ScanState(
+				firstOperationalHour != null ? firstOperationalHour : firstAnyHour,
+				lastOperationalHour != null ? lastOperationalHour : lastAnyHour,
+				knownZones,
+				knownZoneTypes,
+				signals);
+	}
 
-            for (ZoneTypeKey zt : knownZoneTypes) {
-                int available = availableByType.getOrDefault(zt, 0);
-                SignalCounts counts = signals.get(new HourZoneTypeKey(hourStart, zt.zoneId(), zt.vehicleType()));
-                int resCount = counts == null ? 0 : counts.reservations;
-                int directCount = counts == null ? 0 : counts.directRides;
+	private static int advanceFleetBefore(
+			List<TrustedEvent> sortedEvents,
+			Map<VehicleId, VehicleTracker> fleet,
+			int cursor,
+			Instant boundary) {
+		while (cursor < sortedEvents.size() && sortedEvents.get(cursor).timestamp().isBefore(boundary)) {
+			FleetStateReplayer.apply(fleet, sortedEvents.get(cursor));
+			cursor++;
+		}
 
-                byTypeSlots.add(buildSlot(
-                        hourStart, hourEnd, zt.zoneId(), zt.vehicleType(), available, resCount, directCount));
+		return cursor;
+	}
 
-                availableByZone.merge(zt.zoneId(), available, Integer::sum);
-                resByZone.merge(zt.zoneId(), resCount, Integer::sum);
-                directByZone.merge(zt.zoneId(), directCount, Integer::sum);
-            }
+	private static void buildHourSlices(
+			List<TrustedEvent> sortedEvents,
+			ScanState scanState,
+			Map<VehicleId, VehicleTracker> fleet,
+			int cursor,
+			List<DemandSlot> byTypeSlots,
+			List<DemandSlot> rollupSlots) {
+		for (Instant hourStart = scanState.startHour(); !hourStart.isAfter(scanState.endHour()); hourStart = hourStart
+				.plus(1, ChronoUnit.HOURS)) {
+			Instant hourEnd = hourStart.plus(1, ChronoUnit.HOURS);
+			cursor = advanceFleetBefore(sortedEvents, fleet, cursor, hourEnd);
+			appendHourSlice(hourStart, hourEnd, fleet, scanState, byTypeSlots, rollupSlots);
+		}
+	}
 
-            for (ZoneId zoneId : knownZones) {
-                int available = availableByZone.getOrDefault(zoneId, 0);
-                int resCount = resByZone.getOrDefault(zoneId, 0);
-                int directCount = directByZone.getOrDefault(zoneId, 0);
-                rollupSlots.add(buildSlot(
-                        hourStart, hourEnd, zoneId, null, available, resCount, directCount));
-            }
-        }
+	private static void appendHourSlice(
+			Instant hourStart,
+			Instant hourEnd,
+			Map<VehicleId, VehicleTracker> fleet,
+			ScanState scanState,
+			List<DemandSlot> byTypeSlots,
+			List<DemandSlot> rollupSlots) {
+		Map<ZoneTypeKey, Integer> availableByType = countAvailableByZoneType(fleet);
+		Map<ZoneId, Integer> availableByZone = new HashMap<>();
+		Map<ZoneId, Integer> reservationsByZone = new HashMap<>();
+		Map<ZoneId, Integer> directRidesByZone = new HashMap<>();
 
-        return new DemandPair(
-                new DemandMart(DemandGrain.ZONE_HOUR_TYPE, generatedAt, THRESHOLDS, byTypeSlots),
-                new DemandMart(DemandGrain.ZONE_HOUR, generatedAt, THRESHOLDS, rollupSlots));
-    }
+		for (ZoneTypeKey zoneTypeKey : scanState.knownZoneTypes()) {
+			int available = availableByType.getOrDefault(zoneTypeKey, 0);
+			SignalCounts counts = scanState.signals().get(
+					new HourZoneTypeKey(hourStart, zoneTypeKey.zoneId(), zoneTypeKey.vehicleType()));
+			int reservationsCount = counts == null ? 0 : counts.reservations;
+			int directCount = counts == null ? 0 : counts.directRides;
 
-    private static boolean isSetupEvent(String eventType) {
-        return "VehiclePurchased".equals(eventType) || "UserRegistered".equals(eventType);
-    }
+			byTypeSlots.add(buildSlot(
+					hourStart, hourEnd, zoneTypeKey.zoneId(), zoneTypeKey.vehicleType(),
+					available, reservationsCount, directCount));
 
-    private static void collectZonesAndSignals(
-            TrustedEvent event,
-            Instant hour,
-            Set<ZoneId> knownZones,
-            Set<ZoneTypeKey> knownZoneTypes,
-            Map<HourZoneTypeKey, SignalCounts> signals) {
-        Map<String, Object> payload = event.payload();
-        switch (event.eventType()) {
-            case "VehiclePurchased" -> {
-                ZoneId zoneId = PayloadReader.zoneId(payload, "initialZoneId");
-                VehicleType type = PayloadReader.vehicleType(payload, "vehicleType");
-                knownZones.add(zoneId);
-                knownZoneTypes.add(new ZoneTypeKey(zoneId, type));
-            }
-            case "VehicleReserved" -> {
-                ZoneId zoneId = PayloadReader.zoneId(payload, "zoneId");
-                VehicleType type = PayloadReader.vehicleType(payload, "vehicleType");
-                knownZones.add(zoneId);
-                knownZoneTypes.add(new ZoneTypeKey(zoneId, type));
-                signals.computeIfAbsent(new HourZoneTypeKey(hour, zoneId, type), ignored -> new SignalCounts())
-                        .reservations++;
-            }
-            case "RideStarted" -> {
-                ZoneId zoneId = PayloadReader.zoneId(payload, "originZoneId");
-                VehicleType type = PayloadReader.vehicleType(payload, "vehicleType");
-                knownZones.add(zoneId);
-                knownZoneTypes.add(new ZoneTypeKey(zoneId, type));
-                if (PayloadReader.optionalString(payload, "reservationId") == null) {
-                    signals.computeIfAbsent(new HourZoneTypeKey(hour, zoneId, type), ignored -> new SignalCounts())
-                            .directRides++;
-                }
-            }
-            case "RideFinished" -> {
-                VehicleType type = PayloadReader.vehicleType(payload, "vehicleType");
-                ZoneId origin = PayloadReader.zoneId(payload, "originZoneId");
-                ZoneId destination = PayloadReader.zoneId(payload, "destinationZoneId");
-                knownZones.add(origin);
-                knownZones.add(destination);
-                knownZoneTypes.add(new ZoneTypeKey(origin, type));
-                knownZoneTypes.add(new ZoneTypeKey(destination, type));
-            }
-            case "ReservationCancelled", "ReservationExpired", "VehicleBatteryLow",
-                    "VehicleWithdrawnForMaintenance", "VehicleReturnedToService" -> {
-                ZoneId zoneId = PayloadReader.zoneId(payload, "zoneId");
-                VehicleType type = PayloadReader.vehicleType(payload, "vehicleType");
-                knownZones.add(zoneId);
-                knownZoneTypes.add(new ZoneTypeKey(zoneId, type));
-            }
-            case "RelocationOrderCompleted" -> {
-                VehicleType type = PayloadReader.vehicleType(payload, "vehicleType");
-                ZoneId src = PayloadReader.zoneId(payload, "sourceZoneId");
-                ZoneId dst = PayloadReader.zoneId(payload, "targetZoneId");
-                knownZones.add(src);
-                knownZones.add(dst);
-                knownZoneTypes.add(new ZoneTypeKey(src, type));
-                knownZoneTypes.add(new ZoneTypeKey(dst, type));
-            }
-            default -> {
-            }
-        }
-    }
+			availableByZone.merge(zoneTypeKey.zoneId(), available, Integer::sum);
+			reservationsByZone.merge(zoneTypeKey.zoneId(), reservationsCount, Integer::sum);
+			directRidesByZone.merge(zoneTypeKey.zoneId(), directCount, Integer::sum);
+		}
 
-    private static Map<ZoneTypeKey, Integer> countAvailableByZoneType(Map<VehicleId, VehicleTracker> fleet) {
-        Map<ZoneTypeKey, Integer> counts = new HashMap<>();
-        for (VehicleTracker tracker : fleet.values()) {
-            if (tracker.state() == VehicleState.AVAILABLE && tracker.lastKnownZone() instanceof ZoneId zoneId) {
-                counts.merge(new ZoneTypeKey(zoneId, tracker.vehicleType()), 1, Integer::sum);
-            }
-        }
-        return counts;
-    }
+		for (ZoneId zoneId : scanState.knownZones()) {
+			rollupSlots.add(buildSlot(
+					hourStart, hourEnd, zoneId, null,
+					availableByZone.getOrDefault(zoneId, 0),
+					reservationsByZone.getOrDefault(zoneId, 0),
+					directRidesByZone.getOrDefault(zoneId, 0)));
+		}
+	}
 
-    private static DemandSlot buildSlot(
-            Instant start,
-            Instant end,
-            ZoneId zoneId,
-            VehicleType vehicleType,
-            int availableAtEnd,
-            int reservationsCount,
-            int directRidesCount) {
-        int demandSignals = reservationsCount + directRidesCount;
-        boolean hotspot = availableAtEnd < THRESHOLDS.hotspotMaxAvailable()
-                && demandSignals > THRESHOLDS.hotspotMinSignals();
+	private static void registerZoneType(
+			Set<ZoneId> knownZones,
+			Set<ZoneTypeKey> knownZoneTypes,
+			ZoneId zoneId,
+			VehicleType vehicleType) {
+		knownZones.add(zoneId);
+		knownZoneTypes.add(new ZoneTypeKey(zoneId, vehicleType));
+	}
 
-        BalanceStatus status;
-        int deficitAmount = 0;
-        int surplusAmount = 0;
-        if (hotspot) {
-            status = BalanceStatus.DEFICIT;
-            deficitAmount = THRESHOLDS.hotspotMaxAvailable() - availableAtEnd;
-        } else if (availableAtEnd >= THRESHOLDS.surplusMinAvailable()) {
-            status = BalanceStatus.SURPLUS;
-            surplusAmount = availableAtEnd - THRESHOLDS.surplusMinAvailable();
-        } else {
-            status = BalanceStatus.BALANCED;
-        }
+	private static boolean isSetupEvent(String eventType) {
+		return "VehiclePurchased".equals(eventType) || "UserRegistered".equals(eventType);
+	}
 
-        return new DemandSlot(
-                start,
-                end,
-                zoneId,
-                vehicleType,
-                availableAtEnd,
-                demandSignals,
-                reservationsCount,
-                directRidesCount,
-                hotspot,
-                status,
-                deficitAmount,
-                surplusAmount);
-    }
+	private static void collectZonesAndSignals(
+			TrustedEvent event,
+			Instant hour,
+			Set<ZoneId> knownZones,
+			Set<ZoneTypeKey> knownZoneTypes,
+			Map<HourZoneTypeKey, SignalCounts> signals) {
+		Map<String, Object> payload = event.payload();
+		switch (event.eventType()) {
+			case "VehiclePurchased" -> registerZoneType(
+					knownZones, knownZoneTypes,
+					PayloadReader.zoneId(payload, "initialZoneId"),
+					PayloadReader.vehicleType(payload, "vehicleType"));
+			case "VehicleReserved" -> {
+				ZoneId zoneId = PayloadReader.zoneId(payload, "zoneId");
+				VehicleType vehicleType = PayloadReader.vehicleType(payload, "vehicleType");
+				registerZoneType(knownZones, knownZoneTypes, zoneId, vehicleType);
+				signals.computeIfAbsent(new HourZoneTypeKey(hour, zoneId, vehicleType),
+						ignored -> new SignalCounts()).reservations++;
+			}
+			case "RideStarted" -> {
+				ZoneId zoneId = PayloadReader.zoneId(payload, "originZoneId");
+				VehicleType vehicleType = PayloadReader.vehicleType(payload, "vehicleType");
+				registerZoneType(knownZones, knownZoneTypes, zoneId, vehicleType);
+				if (PayloadReader.optionalString(payload, "reservationId") == null)
+					signals.computeIfAbsent(new HourZoneTypeKey(hour, zoneId, vehicleType),
+							ignored -> new SignalCounts()).directRides++;
+			}
+			case "RideFinished" -> {
+				VehicleType vehicleType = PayloadReader.vehicleType(payload, "vehicleType");
+				registerZoneType(knownZones, knownZoneTypes, PayloadReader.zoneId(payload, "originZoneId"),
+						vehicleType);
+				registerZoneType(
+						knownZones, knownZoneTypes, PayloadReader.zoneId(payload, "destinationZoneId"), vehicleType);
+			}
+			case "ReservationCancelled", "ReservationExpired", "VehicleBatteryLow",
+					"VehicleWithdrawnForMaintenance", "VehicleReturnedToService" ->
+				registerZoneType(
+						knownZones, knownZoneTypes,
+						PayloadReader.zoneId(payload, "zoneId"),
+						PayloadReader.vehicleType(payload, "vehicleType"));
+			case "RelocationOrderCompleted" -> {
+				VehicleType vehicleType = PayloadReader.vehicleType(payload, "vehicleType");
+				registerZoneType(knownZones, knownZoneTypes, PayloadReader.zoneId(payload, "sourceZoneId"),
+						vehicleType);
+				registerZoneType(knownZones, knownZoneTypes, PayloadReader.zoneId(payload, "targetZoneId"),
+						vehicleType);
+			}
+			default -> {
+			}
+		}
+	}
+
+	private static Map<ZoneTypeKey, Integer> countAvailableByZoneType(Map<VehicleId, VehicleTracker> fleet) {
+		Map<ZoneTypeKey, Integer> counts = new HashMap<>();
+		for (VehicleTracker tracker : fleet.values())
+			if (tracker.state() == VehicleState.AVAILABLE && tracker.lastKnownZone() instanceof ZoneId zoneId)
+				counts.merge(new ZoneTypeKey(zoneId, tracker.vehicleType()), 1, Integer::sum);
+		return counts;
+	}
+
+	private static DemandSlot buildSlot(
+			Instant start,
+			Instant end,
+			ZoneId zoneId,
+			VehicleType vehicleType,
+			int availableAtEnd,
+			int reservationsCount,
+			int directRidesCount) {
+		int demandSignals = reservationsCount + directRidesCount;
+		boolean hotspot = availableAtEnd < THRESHOLDS.hotspotMaxAvailable()
+				&& demandSignals > THRESHOLDS.hotspotMinSignals();
+
+		BalanceStatus status;
+		int deficitAmount = 0;
+		int surplusAmount = 0;
+		if (hotspot) {
+			status = BalanceStatus.DEFICIT;
+			deficitAmount = THRESHOLDS.hotspotMaxAvailable() - availableAtEnd;
+		} else if (availableAtEnd >= THRESHOLDS.surplusMinAvailable()) {
+			status = BalanceStatus.SURPLUS;
+			surplusAmount = availableAtEnd - THRESHOLDS.surplusMinAvailable();
+		} else {
+			status = BalanceStatus.BALANCED;
+		}
+
+		return new DemandSlot(
+				start,
+				end,
+				zoneId,
+				vehicleType,
+				availableAtEnd,
+				demandSignals,
+				reservationsCount,
+				directRidesCount,
+				hotspot,
+				status,
+				deficitAmount,
+				surplusAmount);
+	}
 }

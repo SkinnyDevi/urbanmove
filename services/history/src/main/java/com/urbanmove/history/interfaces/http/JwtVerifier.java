@@ -50,7 +50,7 @@ public final class JwtVerifier {
                 claimed.forEach(value -> Role.fromClaim(value).ifPresent(roles::add));
             
             return new AuthenticatedUser(claims.getSubject(), roles);
-        } catch (Exception e) {
+        } catch (Exception exception) {
             throw ApiProblem.unauthorized();
         }
     }

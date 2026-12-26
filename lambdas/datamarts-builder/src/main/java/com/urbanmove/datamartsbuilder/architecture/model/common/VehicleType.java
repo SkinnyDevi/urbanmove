@@ -10,9 +10,8 @@ public enum VehicleType {
     SCOOTER;
 
     public static ParseResult<VehicleType> parse(String raw) {
-        if (raw == null || raw.isBlank()) {
+        if (raw == null || raw.isBlank())
             return new ParseResult.Invalid<>("vehicleType must not be blank");
-        }
 		
         return switch (raw.trim().toUpperCase(Locale.ROOT)) {
             case "BIKE" -> new ParseResult.Valid<>(BIKE);

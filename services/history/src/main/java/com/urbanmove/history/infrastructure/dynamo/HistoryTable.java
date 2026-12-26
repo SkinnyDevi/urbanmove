@@ -80,13 +80,14 @@ public final class HistoryTable {
 
     public static void createIfMissing(DynamoDbClient dynamo, String tableName) {
         try {
-            dynamo.describeTable(r -> r.tableName(tableName).overrideConfiguration(c -> c.apiCallTimeout(SETUP_TIMEOUT)));
+            dynamo.describeTable(request -> request.tableName(tableName)
+                    .overrideConfiguration(config -> config.apiCallTimeout(SETUP_TIMEOUT)));
             return;
         } catch (ResourceNotFoundException notFound) {
         }
 
         try {
-            dynamo.createTable(r -> r
+            dynamo.createTable(request -> request
                     .tableName(tableName)
                     .billingMode(BillingMode.PAY_PER_REQUEST)
                     .attributeDefinitions(
@@ -102,11 +103,11 @@ public final class HistoryTable {
                             gsi(GSI_ZONE, GSI_ZONE_PK),
                             gsi(GSI_CORRELATION, GSI_CORRELATION_PK),
                             gsi(GSI_EVENT_TYPE, GSI_EVENT_TYPE_PK))
-                    .overrideConfiguration(c -> c.apiCallTimeout(SETUP_TIMEOUT)));
+                    .overrideConfiguration(config -> config.apiCallTimeout(SETUP_TIMEOUT)));
         } catch (ResourceInUseException alreadyCreated) {
         }
-		
-        dynamo.waiter().waitUntilTableExists(r -> r.tableName(tableName));
+
+        dynamo.waiter().waitUntilTableExists(request -> request.tableName(tableName));
         log.atInfo().addKeyValue("table", tableName).log("DynamoDB table created");
     }
 

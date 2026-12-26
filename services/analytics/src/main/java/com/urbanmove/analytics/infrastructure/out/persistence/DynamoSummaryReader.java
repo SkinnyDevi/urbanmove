@@ -1,7 +1,7 @@
 package com.urbanmove.analytics.infrastructure.out.persistence;
 
 import static com.urbanmove.analytics.infrastructure.out.persistence.AnalyticsItems.SUMMARY_META_SK;
-import static com.urbanmove.analytics.infrastructure.out.persistence.AnalyticsItems.s;
+import static com.urbanmove.analytics.infrastructure.out.persistence.AnalyticsItems.stringAttr;
 import static com.urbanmove.analytics.infrastructure.out.persistence.AnalyticsTable.PK;
 import static com.urbanmove.analytics.infrastructure.out.persistence.AnalyticsTable.SK;
 
@@ -31,18 +31,18 @@ public final class DynamoSummaryReader implements SummaryReader {
         PeriodId resolvedPeriod = period != null
                 ? period
                 : AnalyticsItems.resolveLatestPeriod(dynamo, tableName, periodType).orElse(null);
-        if (resolvedPeriod == null) {
+        if (resolvedPeriod == null)
             return new Lookup.NotFound<>();
-        }
-        Map<String, AttributeValue> item = dynamo.getItem(r -> r
+
+        Map<String, AttributeValue> item = dynamo.getItem(request -> request
                         .tableName(tableName)
                         .key(Map.of(
-                                PK, s(AnalyticsTable.summaryPk(periodType, resolvedPeriod)),
-                                SK, s(SUMMARY_META_SK))))
+                                PK, stringAttr(AnalyticsTable.summaryPk(periodType, resolvedPeriod)),
+                                SK, stringAttr(SUMMARY_META_SK))))
                 .item();
-        if (item == null || item.isEmpty()) {
+        if (item == null || item.isEmpty())
             return new Lookup.NotFound<>();
-        }
+
         return new Lookup.Found<>(AnalyticsItems.summaryFromItem(item));
     }
 }

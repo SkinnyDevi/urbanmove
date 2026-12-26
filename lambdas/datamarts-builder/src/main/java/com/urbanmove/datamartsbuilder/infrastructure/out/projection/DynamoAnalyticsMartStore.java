@@ -40,49 +40,52 @@ public final class DynamoAnalyticsMartStore implements AnalyticsMartStore {
     public void saveDemand(DemandMart mart) {
         Objects.requireNonNull(mart, "mart");
         String generatedAt = UTC_ISO_MILLIS.format(mart.generatedAt());
-        for (DemandMart.DemandSlot slot : mart.items()) {
-            String hourStart = UTC_ISO_MILLIS.format(slot.start());
-            String hourEnd = UTC_ISO_MILLIS.format(slot.end());
-            String sk = slot.vehicleType() != null
-                    ? "ZONE#" + slot.zoneId().value() + "#TYPE#" + slot.vehicleType().name()
-                    : "ZONE#" + slot.zoneId().value() + "#ALL";
+        for (DemandMart.DemandSlot slot : mart.items())
+            putItem(toDemandItem(mart, slot, generatedAt));
+    }
 
-            Map<String, AttributeValue> item = new LinkedHashMap<>();
-            item.put(AnalyticsTable.PK, str(AnalyticsTable.DM_DEMAND_PREFIX + "HOUR#" + hourStart));
-            item.put(AnalyticsTable.SK, str(sk));
-            item.put("grain", str(mart.grain().name()));
-            item.put("timeSlotStart", str(hourStart));
-            item.put("timeSlotEnd", str(hourEnd));
-            item.put("zoneId", str(slot.zoneId().value()));
-            if (slot.vehicleType() != null) {
-                item.put("vehicleType", str(slot.vehicleType().name()));
-            }
-            item.put("availableAtEnd", num(slot.availableAtEnd()));
-            item.put("demandSignals", num(slot.demandSignals()));
-            item.put("reservationsCount", num(slot.reservationsCount()));
-            item.put("directRidesCount", num(slot.directRidesCount()));
-            item.put("hotspot", bool(slot.hotspot()));
-            item.put("balanceStatus", str(slot.balanceStatus().name()));
-            if (slot.deficitAmount() != null) {
-                item.put("deficitAmount", num(slot.deficitAmount()));
-            }
-            if (slot.surplusAmount() != null) {
-                item.put("surplusAmount", num(slot.surplusAmount()));
-            }
-            item.put("hotspotMaxAvailable", num(mart.thresholds().hotspotMaxAvailable()));
-            item.put("hotspotMinSignals", num(mart.thresholds().hotspotMinSignals()));
-            item.put("surplusMinAvailable", num(mart.thresholds().surplusMinAvailable()));
-            item.put("generatedAt", str(generatedAt));
+    private static Map<String, AttributeValue> toDemandItem(
+            DemandMart mart,
+            DemandMart.DemandSlot slot,
+            String generatedAt) {
+        String hourStart = UTC_ISO_MILLIS.format(slot.start());
+        String hourEnd = UTC_ISO_MILLIS.format(slot.end());
+        String sk = slot.vehicleType() != null
+                ? "ZONE#" + slot.zoneId().value() + "#TYPE#" + slot.vehicleType().name()
+                : "ZONE#" + slot.zoneId().value() + "#ALL";
 
-            if (slot.hotspot()) {
-                int deficit = slot.deficitAmount() != null ? slot.deficitAmount() : 0;
-                String gsi1Sk = String.format("%04d#%s", deficit, slot.zoneId().value())
-                        + (slot.vehicleType() != null ? "#" + slot.vehicleType().name() : "");
-                item.put(AnalyticsTable.GSI1_PK, str(AnalyticsTable.DM_DEMAND_HOTSPOTS_PREFIX + hourStart));
-                item.put(AnalyticsTable.GSI1_SK, str(gsi1Sk));
-            }
-            putItem(item);
+        Map<String, AttributeValue> item = new LinkedHashMap<>();
+        item.put(AnalyticsTable.PK, str(AnalyticsTable.DM_DEMAND_PREFIX + "HOUR#" + hourStart));
+        item.put(AnalyticsTable.SK, str(sk));
+        item.put("grain", str(mart.grain().name()));
+        item.put("timeSlotStart", str(hourStart));
+        item.put("timeSlotEnd", str(hourEnd));
+        item.put("zoneId", str(slot.zoneId().value()));
+        if (slot.vehicleType() != null)
+            item.put("vehicleType", str(slot.vehicleType().name()));
+        item.put("availableAtEnd", num(slot.availableAtEnd()));
+        item.put("demandSignals", num(slot.demandSignals()));
+        item.put("reservationsCount", num(slot.reservationsCount()));
+        item.put("directRidesCount", num(slot.directRidesCount()));
+        item.put("hotspot", bool(slot.hotspot()));
+        item.put("balanceStatus", str(slot.balanceStatus().name()));
+        if (slot.deficitAmount() != null)
+            item.put("deficitAmount", num(slot.deficitAmount()));
+        if (slot.surplusAmount() != null)
+            item.put("surplusAmount", num(slot.surplusAmount()));
+        item.put("hotspotMaxAvailable", num(mart.thresholds().hotspotMaxAvailable()));
+        item.put("hotspotMinSignals", num(mart.thresholds().hotspotMinSignals()));
+        item.put("surplusMinAvailable", num(mart.thresholds().surplusMinAvailable()));
+        item.put("generatedAt", str(generatedAt));
+
+        if (slot.hotspot()) {
+            int deficit = slot.deficitAmount() != null ? slot.deficitAmount() : 0;
+            String gsi1Sk = String.format("%04d#%s", deficit, slot.zoneId().value())
+                    + (slot.vehicleType() != null ? "#" + slot.vehicleType().name() : "");
+            item.put(AnalyticsTable.GSI1_PK, str(AnalyticsTable.DM_DEMAND_HOTSPOTS_PREFIX + hourStart));
+            item.put(AnalyticsTable.GSI1_SK, str(gsi1Sk));
         }
+        return item;
     }
 
     @Override
@@ -90,30 +93,35 @@ public final class DynamoAnalyticsMartStore implements AnalyticsMartStore {
         Objects.requireNonNull(mart, "mart");
         String snapshotAt = UTC_ISO_MILLIS.format(mart.snapshotAt());
         String generatedAt = UTC_ISO_MILLIS.format(mart.generatedAt());
-        for (FleetMart.FleetStateBreakdown b : mart.items()) {
-            String zoneSegment = b.zoneId().isPresent() ? b.zoneId().asNullableValue() : "NONE";
-            Map<String, AttributeValue> item = new LinkedHashMap<>();
-            item.put(AnalyticsTable.PK, str(AnalyticsTable.DM_FLEET_CURRENT));
-            item.put(AnalyticsTable.SK, str("ZONE#" + zoneSegment + "#TYPE#" + b.vehicleType().name()));
-            if (b.zoneId().isPresent()) {
-                item.put("zoneId", str(b.zoneId().asNullableValue()));
-            }
-            item.put("vehicleType", str(b.vehicleType().name()));
-            item.put("availableCount", num(b.availableCount()));
-            item.put("reservedCount", num(b.reservedCount()));
-            item.put("inUseCount", num(b.inUseCount()));
-            item.put("lowBatteryCount", num(b.lowBatteryCount()));
-            item.put("withdrawnCount", num(b.withdrawnCount()));
-            item.put("chargingCount", num(b.chargingCount()));
-            item.put("repairingCount", num(b.repairingCount()));
-            item.put("readyForServiceCount", num(b.readyForServiceCount()));
-            item.put("retiredCount", num(b.retiredCount()));
-            item.put("totalCount", num(b.totalCount()));
-            item.put("activeFleetCount", num(b.activeFleetCount()));
-            item.put("snapshotAt", str(snapshotAt));
-            item.put("generatedAt", str(generatedAt));
-            putItem(item);
-        }
+        for (FleetMart.FleetStateBreakdown breakdown : mart.items())
+            putItem(toFleetItem(breakdown, snapshotAt, generatedAt));
+    }
+
+    private static Map<String, AttributeValue> toFleetItem(
+            FleetMart.FleetStateBreakdown breakdown,
+            String snapshotAt,
+            String generatedAt) {
+        String zoneSegment = breakdown.zoneId().isPresent() ? breakdown.zoneId().asNullableValue() : "NONE";
+        Map<String, AttributeValue> item = new LinkedHashMap<>();
+        item.put(AnalyticsTable.PK, str(AnalyticsTable.DM_FLEET_CURRENT));
+        item.put(AnalyticsTable.SK, str("ZONE#" + zoneSegment + "#TYPE#" + breakdown.vehicleType().name()));
+        if (breakdown.zoneId().isPresent())
+            item.put("zoneId", str(breakdown.zoneId().asNullableValue()));
+        item.put("vehicleType", str(breakdown.vehicleType().name()));
+        item.put("availableCount", num(breakdown.availableCount()));
+        item.put("reservedCount", num(breakdown.reservedCount()));
+        item.put("inUseCount", num(breakdown.inUseCount()));
+        item.put("lowBatteryCount", num(breakdown.lowBatteryCount()));
+        item.put("withdrawnCount", num(breakdown.withdrawnCount()));
+        item.put("chargingCount", num(breakdown.chargingCount()));
+        item.put("repairingCount", num(breakdown.repairingCount()));
+        item.put("readyForServiceCount", num(breakdown.readyForServiceCount()));
+        item.put("retiredCount", num(breakdown.retiredCount()));
+        item.put("totalCount", num(breakdown.totalCount()));
+        item.put("activeFleetCount", num(breakdown.activeFleetCount()));
+        item.put("snapshotAt", str(snapshotAt));
+        item.put("generatedAt", str(generatedAt));
+        return item;
     }
 
     @Override
@@ -122,34 +130,41 @@ public final class DynamoAnalyticsMartStore implements AnalyticsMartStore {
         String pk = AnalyticsTable.DM_MAINTENANCE_PREFIX
                 + mart.periodKey().periodType().name() + "#" + mart.periodKey().period();
         String generatedAt = UTC_ISO_MILLIS.format(mart.generatedAt());
-        for (MaintenanceMart.MaintenanceMetrics m : mart.items()) {
-            Map<String, AttributeValue> item = new LinkedHashMap<>();
-            item.put(AnalyticsTable.PK, str(pk));
-            item.put(AnalyticsTable.SK, str("ZONE#" + m.zoneId().value() + "#TYPE#" + m.vehicleType().name()));
-            item.put("periodType", str(mart.periodKey().periodType().name()));
-            item.put("period", str(mart.periodKey().period()));
-            item.put("zoneId", str(m.zoneId().value()));
-            item.put("vehicleType", str(m.vehicleType().name()));
-            item.put("lowBatteryAlertsCount", num(m.lowBatteryAlertsCount()));
-            item.put("lowBatteryPendingCount", num(m.lowBatteryPendingCount()));
-            item.put("withdrawnPendingCount", num(m.withdrawnPendingCount()));
-            item.put("withdrawalsByReason", AttributeValue.fromM(Map.of(
-                    "LOW_BATTERY", num(m.withdrawalsByReason().lowBattery()),
-                    "BREAKDOWN", num(m.withdrawalsByReason().breakdown()),
-                    "EXCESS_USAGE", num(m.withdrawalsByReason().excessUsage()),
-                    "INSPECTION", num(m.withdrawalsByReason().inspection()),
-                    "VANDALISM", num(m.withdrawalsByReason().vandalism()))));
-            item.put("completedOrdersCount", num(m.completedOrdersCount()));
-            item.put("completedByWork", AttributeValue.fromM(Map.of(
-                    "RECHARGE", num(m.completedByWork().recharge()),
-                    "REPAIR", num(m.completedByWork().repair()),
-                    "INSPECTION", num(m.completedByWork().inspection()))));
-            item.put("totalOutOfServiceSeconds", num(m.totalOutOfServiceSeconds()));
-            item.put("mttrSeconds", num(m.mttrSeconds()));
-            item.put("mttrHours", num(m.mttrHours()));
-            item.put("generatedAt", str(generatedAt));
-            putItem(item);
-        }
+        for (MaintenanceMart.MaintenanceMetrics metrics : mart.items())
+            putItem(toMaintenanceItem(pk, mart.periodKey(), metrics, generatedAt));
+    }
+
+    private static Map<String, AttributeValue> toMaintenanceItem(
+            String pk,
+            PeriodKey periodKey,
+            MaintenanceMart.MaintenanceMetrics metrics,
+            String generatedAt) {
+        Map<String, AttributeValue> item = new LinkedHashMap<>();
+        item.put(AnalyticsTable.PK, str(pk));
+        item.put(AnalyticsTable.SK, str("ZONE#" + metrics.zoneId().value() + "#TYPE#" + metrics.vehicleType().name()));
+        item.put("periodType", str(periodKey.periodType().name()));
+        item.put("period", str(periodKey.period()));
+        item.put("zoneId", str(metrics.zoneId().value()));
+        item.put("vehicleType", str(metrics.vehicleType().name()));
+        item.put("lowBatteryAlertsCount", num(metrics.lowBatteryAlertsCount()));
+        item.put("lowBatteryPendingCount", num(metrics.lowBatteryPendingCount()));
+        item.put("withdrawnPendingCount", num(metrics.withdrawnPendingCount()));
+        item.put("withdrawalsByReason", AttributeValue.fromM(Map.of(
+                "LOW_BATTERY", num(metrics.withdrawalsByReason().lowBattery()),
+                "BREAKDOWN", num(metrics.withdrawalsByReason().breakdown()),
+                "EXCESS_USAGE", num(metrics.withdrawalsByReason().excessUsage()),
+                "INSPECTION", num(metrics.withdrawalsByReason().inspection()),
+                "VANDALISM", num(metrics.withdrawalsByReason().vandalism()))));
+        item.put("completedOrdersCount", num(metrics.completedOrdersCount()));
+        item.put("completedByWork", AttributeValue.fromM(Map.of(
+                "RECHARGE", num(metrics.completedByWork().recharge()),
+                "REPAIR", num(metrics.completedByWork().repair()),
+                "INSPECTION", num(metrics.completedByWork().inspection()))));
+        item.put("totalOutOfServiceSeconds", num(metrics.totalOutOfServiceSeconds()));
+        item.put("mttrSeconds", num(metrics.mttrSeconds()));
+        item.put("mttrHours", num(metrics.mttrHours()));
+        item.put("generatedAt", str(generatedAt));
+        return item;
     }
 
     @Override
@@ -158,33 +173,40 @@ public final class DynamoAnalyticsMartStore implements AnalyticsMartStore {
         String pk = AnalyticsTable.DM_OPERATIONS_PREFIX
                 + mart.periodKey().periodType().name() + "#" + mart.periodKey().period();
         String generatedAt = UTC_ISO_MILLIS.format(mart.generatedAt());
-        for (OperationsMart.OperationsMetrics m : mart.items()) {
-            String sk = "ROUTE#" + m.sourceZoneId().value() + "#" + m.targetZoneId().value()
-                    + "#TYPE#" + m.vehicleType().name() + "#" + m.strategy().name();
-            Map<String, AttributeValue> item = new LinkedHashMap<>();
-            item.put(AnalyticsTable.PK, str(pk));
-            item.put(AnalyticsTable.SK, str(sk));
-            item.put("periodType", str(mart.periodKey().periodType().name()));
-            item.put("period", str(mart.periodKey().period()));
-            item.put("sourceZoneId", str(m.sourceZoneId().value()));
-            item.put("targetZoneId", str(m.targetZoneId().value()));
-            item.put("vehicleType", str(m.vehicleType().name()));
-            item.put("strategy", str(m.strategy().name()));
-            item.put("ordersCreatedCount", num(m.ordersCreatedCount()));
-            item.put("ordersCompletedCount", num(m.ordersCompletedCount()));
-            item.put("ordersPendingCount", num(m.ordersPendingCount()));
-            item.put("completionRate", num(m.completionRate()));
-            item.put("plannedVehiclesCount", num(m.plannedVehiclesCount()));
-            item.put("movedVehiclesCount", num(m.movedVehiclesCount()));
-            item.put("totalExecutionSeconds", num(m.totalExecutionSeconds()));
-            item.put("avgExecutionSeconds", num(m.avgExecutionSeconds()));
-            item.put("totalDelaySeconds", num(m.totalDelaySeconds()));
-            item.put("avgDelaySeconds", num(m.avgDelaySeconds()));
-            item.put("onTimeOrdersCount", num(m.onTimeOrdersCount()));
-            item.put("onTimeRate", num(m.onTimeRate()));
-            item.put("generatedAt", str(generatedAt));
-            putItem(item);
-        }
+        for (OperationsMart.OperationsMetrics metrics : mart.items())
+            putItem(toOperationsItem(pk, mart.periodKey(), metrics, generatedAt));
+    }
+
+    private static Map<String, AttributeValue> toOperationsItem(
+            String pk,
+            PeriodKey periodKey,
+            OperationsMart.OperationsMetrics metrics,
+            String generatedAt) {
+        String sk = "ROUTE#" + metrics.sourceZoneId().value() + "#" + metrics.targetZoneId().value()
+                + "#TYPE#" + metrics.vehicleType().name() + "#" + metrics.strategy().name();
+        Map<String, AttributeValue> item = new LinkedHashMap<>();
+        item.put(AnalyticsTable.PK, str(pk));
+        item.put(AnalyticsTable.SK, str(sk));
+        item.put("periodType", str(periodKey.periodType().name()));
+        item.put("period", str(periodKey.period()));
+        item.put("sourceZoneId", str(metrics.sourceZoneId().value()));
+        item.put("targetZoneId", str(metrics.targetZoneId().value()));
+        item.put("vehicleType", str(metrics.vehicleType().name()));
+        item.put("strategy", str(metrics.strategy().name()));
+        item.put("ordersCreatedCount", num(metrics.ordersCreatedCount()));
+        item.put("ordersCompletedCount", num(metrics.ordersCompletedCount()));
+        item.put("ordersPendingCount", num(metrics.ordersPendingCount()));
+        item.put("completionRate", num(metrics.completionRate()));
+        item.put("plannedVehiclesCount", num(metrics.plannedVehiclesCount()));
+        item.put("movedVehiclesCount", num(metrics.movedVehiclesCount()));
+        item.put("totalExecutionSeconds", num(metrics.totalExecutionSeconds()));
+        item.put("avgExecutionSeconds", num(metrics.avgExecutionSeconds()));
+        item.put("totalDelaySeconds", num(metrics.totalDelaySeconds()));
+        item.put("avgDelaySeconds", num(metrics.avgDelaySeconds()));
+        item.put("onTimeOrdersCount", num(metrics.onTimeOrdersCount()));
+        item.put("onTimeRate", num(metrics.onTimeRate()));
+        item.put("generatedAt", str(generatedAt));
+        return item;
     }
 
     @Override
@@ -193,33 +215,38 @@ public final class DynamoAnalyticsMartStore implements AnalyticsMartStore {
         String pk = AnalyticsTable.DM_RIDES_PREFIX
                 + mart.periodKey().periodType().name() + "#" + mart.periodKey().period();
         String generatedAt = UTC_ISO_MILLIS.format(mart.generatedAt());
-        for (RidesMart.RideMetrics m : mart.items()) {
-            String sk = "OD#" + m.originZoneId().value() + "#" + m.destinationZoneId().value()
-                    + "#SLOT#" + m.timeSlotLabel() + "#TYPE#" + m.vehicleType().name();
-            Map<String, AttributeValue> item = new LinkedHashMap<>();
-            item.put(AnalyticsTable.PK, str(pk));
-            item.put(AnalyticsTable.SK, str(sk));
-            item.put("periodType", str(mart.periodKey().periodType().name()));
-            item.put("period", str(mart.periodKey().period()));
-            item.put("originZoneId", str(m.originZoneId().value()));
-            item.put("destinationZoneId", str(m.destinationZoneId().value()));
-            item.put("vehicleType", str(m.vehicleType().name()));
-            item.put("timeSlotLabel", str(m.timeSlotLabel()));
-            item.put("ridesCount", num(m.ridesCount()));
-            item.put("totalDurationSeconds", num(m.totalDurationSeconds()));
-            item.put("avgDurationSeconds", num(m.avgDurationSeconds()));
-            item.put("avgDurationMinutes", num(m.avgDurationMinutes()));
-            if (m.totalDistanceKm() != null) {
-                item.put("totalDistanceKm", num(m.totalDistanceKm()));
-            }
-            if (m.avgDistanceKm() != null) {
-                item.put("avgDistanceKm", num(m.avgDistanceKm()));
-            }
-            item.put("totalRevenueEur", num(m.totalRevenueEur()));
-            item.put("avgCostEur", num(m.avgCostEur()));
-            item.put("generatedAt", str(generatedAt));
-            putItem(item);
-        }
+        for (RidesMart.RideMetrics metrics : mart.items())
+            putItem(toRideItem(pk, mart.periodKey(), metrics, generatedAt));
+    }
+
+    private static Map<String, AttributeValue> toRideItem(
+            String pk,
+            PeriodKey periodKey,
+            RidesMart.RideMetrics metrics,
+            String generatedAt) {
+        String sk = "OD#" + metrics.originZoneId().value() + "#" + metrics.destinationZoneId().value()
+                + "#SLOT#" + metrics.timeSlotLabel() + "#TYPE#" + metrics.vehicleType().name();
+        Map<String, AttributeValue> item = new LinkedHashMap<>();
+        item.put(AnalyticsTable.PK, str(pk));
+        item.put(AnalyticsTable.SK, str(sk));
+        item.put("periodType", str(periodKey.periodType().name()));
+        item.put("period", str(periodKey.period()));
+        item.put("originZoneId", str(metrics.originZoneId().value()));
+        item.put("destinationZoneId", str(metrics.destinationZoneId().value()));
+        item.put("vehicleType", str(metrics.vehicleType().name()));
+        item.put("timeSlotLabel", str(metrics.timeSlotLabel()));
+        item.put("ridesCount", num(metrics.ridesCount()));
+        item.put("totalDurationSeconds", num(metrics.totalDurationSeconds()));
+        item.put("avgDurationSeconds", num(metrics.avgDurationSeconds()));
+        item.put("avgDurationMinutes", num(metrics.avgDurationMinutes()));
+        if (metrics.totalDistanceKm() != null)
+            item.put("totalDistanceKm", num(metrics.totalDistanceKm()));
+        if (metrics.avgDistanceKm() != null)
+            item.put("avgDistanceKm", num(metrics.avgDistanceKm()));
+        item.put("totalRevenueEur", num(metrics.totalRevenueEur()));
+        item.put("avgCostEur", num(metrics.avgCostEur()));
+        item.put("generatedAt", str(generatedAt));
+        return item;
     }
 
     @Override
@@ -228,29 +255,35 @@ public final class DynamoAnalyticsMartStore implements AnalyticsMartStore {
         String pk = AnalyticsTable.DM_RESERVATIONS_PREFIX
                 + mart.periodKey().periodType().name() + "#" + mart.periodKey().period();
         String generatedAt = UTC_ISO_MILLIS.format(mart.generatedAt());
-        for (ReservationsMart.ReservationMetrics m : mart.items()) {
-            Map<String, AttributeValue> item = new LinkedHashMap<>();
-            item.put(AnalyticsTable.PK, str(pk));
-            item.put(AnalyticsTable.SK, str("ZONE#" + m.zoneId().value() + "#TYPE#" + m.vehicleType().name()));
-            item.put("periodType", str(mart.periodKey().periodType().name()));
-            item.put("period", str(mart.periodKey().period()));
-            item.put("zoneId", str(m.zoneId().value()));
-            item.put("vehicleType", str(m.vehicleType().name()));
-            item.put("createdCount", num(m.createdCount()));
-            item.put("convertedCount", num(m.convertedCount()));
-            item.put("cancelledCount", num(m.cancelledCount()));
-            item.put("expiredCount", num(m.expiredCount()));
-            item.put("unusedCount", num(m.unusedCount()));
-            item.put("expirationRate", num(m.expirationRate()));
-            item.put("cancellationRate", num(m.cancellationRate()));
-            item.put("unusedRate", num(m.unusedRate()));
-            item.put("conversionRate", num(m.conversionRate()));
-            if (m.avgReservationLeadSeconds() != null) {
-                item.put("avgReservationLeadSeconds", num(m.avgReservationLeadSeconds()));
-            }
-            item.put("generatedAt", str(generatedAt));
-            putItem(item);
-        }
+        for (ReservationsMart.ReservationMetrics metrics : mart.items())
+            putItem(toReservationItem(pk, mart.periodKey(), metrics, generatedAt));
+    }
+
+    private static Map<String, AttributeValue> toReservationItem(
+            String pk,
+            PeriodKey periodKey,
+            ReservationsMart.ReservationMetrics metrics,
+            String generatedAt) {
+        Map<String, AttributeValue> item = new LinkedHashMap<>();
+        item.put(AnalyticsTable.PK, str(pk));
+        item.put(AnalyticsTable.SK, str("ZONE#" + metrics.zoneId().value() + "#TYPE#" + metrics.vehicleType().name()));
+        item.put("periodType", str(periodKey.periodType().name()));
+        item.put("period", str(periodKey.period()));
+        item.put("zoneId", str(metrics.zoneId().value()));
+        item.put("vehicleType", str(metrics.vehicleType().name()));
+        item.put("createdCount", num(metrics.createdCount()));
+        item.put("convertedCount", num(metrics.convertedCount()));
+        item.put("cancelledCount", num(metrics.cancelledCount()));
+        item.put("expiredCount", num(metrics.expiredCount()));
+        item.put("unusedCount", num(metrics.unusedCount()));
+        item.put("expirationRate", num(metrics.expirationRate()));
+        item.put("cancellationRate", num(metrics.cancellationRate()));
+        item.put("unusedRate", num(metrics.unusedRate()));
+        item.put("conversionRate", num(metrics.conversionRate()));
+        if (metrics.avgReservationLeadSeconds() != null)
+            item.put("avgReservationLeadSeconds", num(metrics.avgReservationLeadSeconds()));
+        item.put("generatedAt", str(generatedAt));
+        return item;
     }
 
     @Override
@@ -260,6 +293,17 @@ public final class DynamoAnalyticsMartStore implements AnalyticsMartStore {
         String pk = AnalyticsTable.DM_USERS_PREFIX + periodSuffix;
         String generatedAt = UTC_ISO_MILLIS.format(mart.generatedAt());
 
+        putItem(toUsersSummaryItem(pk, mart, generatedAt));
+
+        String rankingPk = AnalyticsTable.DM_USERS_RANKING_PREFIX + periodSuffix;
+        for (UsersMart.UserMetrics metrics : mart.items())
+            putItem(toUserMetricsItem(pk, rankingPk, mart.periodKey(), metrics, generatedAt));
+    }
+
+    private static Map<String, AttributeValue> toUsersSummaryItem(
+            String pk,
+            UsersMart mart,
+            String generatedAt) {
         Map<String, AttributeValue> summaryItem = new LinkedHashMap<>();
         summaryItem.put(AnalyticsTable.PK, str(pk));
         summaryItem.put(AnalyticsTable.SK, str("SUMMARY#META"));
@@ -271,33 +315,36 @@ public final class DynamoAnalyticsMartStore implements AnalyticsMartStore {
         summaryItem.put("totalCancellationsCount", num(mart.summary().totalCancellationsCount()));
         summaryItem.put("totalExpirationsCount", num(mart.summary().totalExpirationsCount()));
         summaryItem.put("generatedAt", str(generatedAt));
-        putItem(summaryItem);
+        return summaryItem;
+    }
 
-        String rankingPk = AnalyticsTable.DM_USERS_RANKING_PREFIX + periodSuffix;
-        for (UsersMart.UserMetrics m : mart.items()) {
-            Map<String, AttributeValue> item = new LinkedHashMap<>();
-            item.put(AnalyticsTable.PK, str(pk));
-            item.put(AnalyticsTable.SK, str("USER#" + m.userId().value()));
-            item.put(AnalyticsTable.GSI1_PK, str(rankingPk));
-            item.put(AnalyticsTable.GSI1_SK, str(String.format("%010d#%s", m.ridesCount(), m.userId().value())));
-            item.put("periodType", str(mart.periodKey().periodType().name()));
-            item.put("period", str(mart.periodKey().period()));
-            item.put("userId", str(m.userId().value()));
-            item.put("role", str(m.role().wireValue()));
-            item.put("reservationsCount", num(m.reservationsCount()));
-            item.put("cancellationsCount", num(m.cancellationsCount()));
-            item.put("expirationsCount", num(m.expirationsCount()));
-            item.put("ridesCount", num(m.ridesCount()));
-            item.put("totalDurationSeconds", num(m.totalDurationSeconds()));
-            item.put("totalDistanceKm", num(m.totalDistanceKm()));
-            item.put("totalSpendEur", num(m.totalSpendEur()));
-            item.put("isActive", bool(m.isActive()));
-            if (m.lastActivityAt() != null) {
-                item.put("lastActivityAt", str(UTC_ISO_MILLIS.format(m.lastActivityAt())));
-            }
-            item.put("generatedAt", str(generatedAt));
-            putItem(item);
-        }
+    private static Map<String, AttributeValue> toUserMetricsItem(
+            String pk,
+            String rankingPk,
+            PeriodKey periodKey,
+            UsersMart.UserMetrics metrics,
+            String generatedAt) {
+        Map<String, AttributeValue> item = new LinkedHashMap<>();
+        item.put(AnalyticsTable.PK, str(pk));
+        item.put(AnalyticsTable.SK, str("USER#" + metrics.userId().value()));
+        item.put(AnalyticsTable.GSI1_PK, str(rankingPk));
+        item.put(AnalyticsTable.GSI1_SK, str(String.format("%010d#%s", metrics.ridesCount(), metrics.userId().value())));
+        item.put("periodType", str(periodKey.periodType().name()));
+        item.put("period", str(periodKey.period()));
+        item.put("userId", str(metrics.userId().value()));
+        item.put("role", str(metrics.role().wireValue()));
+        item.put("reservationsCount", num(metrics.reservationsCount()));
+        item.put("cancellationsCount", num(metrics.cancellationsCount()));
+        item.put("expirationsCount", num(metrics.expirationsCount()));
+        item.put("ridesCount", num(metrics.ridesCount()));
+        item.put("totalDurationSeconds", num(metrics.totalDurationSeconds()));
+        item.put("totalDistanceKm", num(metrics.totalDistanceKm()));
+        item.put("totalSpendEur", num(metrics.totalSpendEur()));
+        item.put("isActive", bool(metrics.isActive()));
+        if (metrics.lastActivityAt() != null)
+            item.put("lastActivityAt", str(UTC_ISO_MILLIS.format(metrics.lastActivityAt())));
+        item.put("generatedAt", str(generatedAt));
+        return item;
     }
 
     @Override
@@ -363,8 +410,8 @@ public final class DynamoAnalyticsMartStore implements AnalyticsMartStore {
     private void putItem(Map<String, AttributeValue> item) {
         try {
             dynamoDb.putItem(PutItemRequest.builder().tableName(tableName).item(item).build());
-        } catch (SdkException e) {
-            throw new StorageUnavailableException("DynamoDB putItem failed on table " + tableName, e);
+        } catch (SdkException exception) {
+            throw new StorageUnavailableException("DynamoDB putItem failed on table " + tableName, exception);
         }
     }
 

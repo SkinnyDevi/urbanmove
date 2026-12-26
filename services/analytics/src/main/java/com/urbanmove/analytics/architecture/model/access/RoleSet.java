@@ -52,27 +52,23 @@ public record RoleSet(Set<Role> values) {
                 case ParseResult.Invalid<Role> invalid ->
                         errors.add(new ItemError(index, invalid.reason()));
                 case ParseResult.Valid<Role> valid -> {
-                    if (!parsedRoles.add(valid.value())) {
+                    if (!parsedRoles.add(valid.value()))
                         errors.add(new ItemError(index, "duplicate role: " + valid.value().value()));
-                    }
                 }
             }
         }
-        if (!errors.isEmpty()) {
+        if (!errors.isEmpty())
             return new ParseRolesResult.Invalid(errors);
-        }
         return new ParseRolesResult.Valid(new RoleSet(parsedRoles));
     }
 
     private static ParseResult<Set<Role>> validateSet(Set<Role> raw) {
-        if (raw == null || raw.isEmpty()) {
+        if (raw == null || raw.isEmpty())
             return new ParseResult.Invalid<>("must contain at least one role");
-        }
         EnumSet<Role> normalized = EnumSet.noneOf(Role.class);
         for (Role role : raw) {
-            if (role == null) {
+            if (role == null)
                 return new ParseResult.Invalid<>("must not contain null roles");
-            }
             normalized.add(role);
         }
         return new ParseResult.Valid<>(Collections.unmodifiableSet(normalized));

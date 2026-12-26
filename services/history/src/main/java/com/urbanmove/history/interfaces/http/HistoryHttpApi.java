@@ -28,83 +28,85 @@ import com.urbanmove.history.infrastructure.logging.JsonLogEncoder;
 
 /** Servidor HTTP del servicio history (adaptador primario). */
 public final class HistoryHttpApi {
-    public static final String CORRELATION_HEADER = "X-Correlation-Id";
-    public static final String PROBLEM_JSON = "application/problem+json";
+	public static final String CORRELATION_HEADER = "X-Correlation-Id";
+	public static final String PROBLEM_JSON = "application/problem+json";
 
-    private static final Logger log = LoggerFactory.getLogger(HistoryHttpApi.class);
-    private static final String USER_ATTRIBUTE = "user";
-    private static final String CORRELATION = "correlationId";
+	private static final Logger log = LoggerFactory.getLogger(HistoryHttpApi.class);
+	private static final String USER_ATTRIBUTE = "user";
+	private static final String CORRELATION = "correlationId";
 
-    private HistoryHttpApi() {
-    }
+	private HistoryHttpApi() {
+	}
 
-    public static Javalin create(ObjectMapper json, JwtVerifier jwt, HealthCheckHandler health, HistoryHandlers handlers) {
-        return Javalin.create(config -> {
-            config.jsonMapper(new JavalinJackson(json, false));
-            config.http.prefer405over404 = true;
-            config.startup.showJavalinBanner = false;
+	public static Javalin create(ObjectMapper json, JwtVerifier jwt, HealthCheckHandler health,
+			HistoryHandlers handlers) {
+		return Javalin.create(config -> {
+			config.jsonMapper(new JavalinJackson(json, false));
+			config.http.prefer405over404 = true;
+			config.startup.showJavalinBanner = false;
 
-            config.routes.before(HistoryHttpApi::assignCorrelationId);
-            config.routes.beforeMatched(ctx -> authorize(ctx, jwt));
-            config.routes.after(ctx -> MDC.remove(JsonLogEncoder.CORRELATION_ID));
+			config.routes.before(HistoryHttpApi::assignCorrelationId);
+			config.routes.beforeMatched(ctx -> authorize(ctx, jwt));
+			config.routes.after(ctx -> MDC.remove(JsonLogEncoder.CORRELATION_ID));
 
-            config.routes.get("/health", health);
-            config.routes.get("/history/events", handlers::listEvents, MAINTENANCE, ADMIN);
-            config.routes.get("/history/vehicles/{vehicleId}", handlers::getVehicleHistory, MAINTENANCE, ADMIN);
-            config.routes.get("/history/users/{userId}", handlers::getUserHistory, USER, ADMIN);
+			config.routes.get("/health", health);
+			config.routes.get("/history/events", handlers::listEvents, MAINTENANCE, ADMIN);
+			config.routes.get("/history/vehicles/{vehicleId}", handlers::getVehicleHistory, MAINTENANCE, ADMIN);
+			config.routes.get("/history/users/{userId}", handlers::getUserHistory, USER, ADMIN);
 
-            config.routes.exception(ApiProblem.class, (e, ctx) ->
-                    problem(ctx, e.status(), e.type(), e.getMessage(), e.extensions()));
-            config.routes.exception(HistoryNotFoundException.class, (e, ctx) ->
-                    problem(ctx, HttpStatus.NOT_FOUND, "/problems/not-found", e.getMessage(), Map.of()));
-            config.routes.exception(IllegalArgumentException.class, (e, ctx) ->
-                    problem(ctx, HttpStatus.BAD_REQUEST, "/problems/validation", e.getMessage(), Map.of()));
-            config.routes.exception(HttpResponseException.class, (e, ctx) -> {
-                HttpStatus status = HttpStatus.forStatus(e.getStatus());
-                problem(ctx, status, "/problems/" + status.name().toLowerCase().replace('_', '-'), e.getMessage(), Map.of());
-            });
-            config.routes.exception(Exception.class, (e, ctx) -> {
-                log.error("Unexpected error", e);
-                problem(ctx, HttpStatus.INTERNAL_SERVER_ERROR, "/problems/internal", "Unexpected error", Map.of());
-            });
-        });
-    }
+			config.routes.exception(ApiProblem.class, (problem, ctx) -> problem(ctx, problem.status(), problem.type(),
+					problem.getMessage(), problem.extensions()));
+			config.routes.exception(HistoryNotFoundException.class, (exception, ctx) -> problem(ctx,
+					HttpStatus.NOT_FOUND, "/problems/not-found", exception.getMessage(), Map.of()));
+			config.routes.exception(IllegalArgumentException.class, (exception, ctx) -> problem(ctx,
+					HttpStatus.BAD_REQUEST, "/problems/validation", exception.getMessage(), Map.of()));
+			config.routes.exception(HttpResponseException.class, (exception, ctx) -> {
+				HttpStatus status = HttpStatus.forStatus(exception.getStatus());
+				problem(ctx, status, "/problems/" + status.name().toLowerCase().replace('_', '-'),
+						exception.getMessage(), Map.of());
+			});
+			config.routes.exception(Exception.class, (exception, ctx) -> {
+				log.error("Unexpected error", exception);
+				problem(ctx, HttpStatus.INTERNAL_SERVER_ERROR, "/problems/internal", "Unexpected error", Map.of());
+			});
+		});
+	}
 
-    static JwtVerifier.AuthenticatedUser user(Context ctx) {
-        return ctx.attribute(USER_ATTRIBUTE);
-    }
+	static JwtVerifier.AuthenticatedUser user(Context ctx) {
+		return ctx.attribute(USER_ATTRIBUTE);
+	}
 
-    private static void assignCorrelationId(Context ctx) {
-        String correlationId = validOrNew(ctx.header(CORRELATION_HEADER));
-        MDC.put(JsonLogEncoder.CORRELATION_ID, correlationId);
-        ctx.attribute(CORRELATION, correlationId);
-        ctx.header(CORRELATION_HEADER, correlationId);
-    }
+	private static void assignCorrelationId(Context ctx) {
+		String correlationId = validOrNew(ctx.header(CORRELATION_HEADER));
+		MDC.put(JsonLogEncoder.CORRELATION_ID, correlationId);
+		ctx.attribute(CORRELATION, correlationId);
+		ctx.header(CORRELATION_HEADER, correlationId);
+	}
 
-    private static String validOrNew(String header) {
-        if (header != null) {
-            try {
-                return UUID.fromString(header.trim()).toString();
-            } catch (IllegalArgumentException ignored) {
-            }
-        }
+	private static String validOrNew(String header) {
+		if (header != null) {
+			try {
+				return UUID.fromString(header.trim()).toString();
+			} catch (IllegalArgumentException ignored) {
+			}
+		}
 
-        return UUID.randomUUID().toString();
-    }
+		return UUID.randomUUID().toString();
+	}
 
-    private static void authorize(Context ctx, JwtVerifier jwt) {
-        Set<RouteRole> allowed = ctx.routeRoles();
-        if (allowed.isEmpty())
-            return;
-        
-        JwtVerifier.AuthenticatedUser user = jwt.verify(ctx.header("Authorization"));
-        if (Collections.disjoint(allowed, user.roles()))
-            throw ApiProblem.forbidden();
-        
-        ctx.attribute(USER_ATTRIBUTE, user);
-    }
+	private static void authorize(Context ctx, JwtVerifier jwt) {
+		Set<RouteRole> allowed = ctx.routeRoles();
+		if (allowed.isEmpty())
+			return;
 
-    private static void problem(Context ctx, HttpStatus status, String type, String detail, Map<String, Object> extra) {
+		JwtVerifier.AuthenticatedUser user = jwt.verify(ctx.header("Authorization"));
+		if (Collections.disjoint(allowed, user.roles()))
+			throw ApiProblem.forbidden();
+
+		ctx.attribute(USER_ATTRIBUTE, user);
+	}
+
+	private static void problem(Context ctx, HttpStatus status, String type, String detail, Map<String, Object> extra) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("type", type);
         body.put("title", status.getMessage());

@@ -48,13 +48,13 @@ public final class SqsEventConsumer implements Runnable {
         while (running) {
             try {
                 pollOnce();
-            } catch (SdkException e) {
+            } catch (SdkException exception) {
                 if (running) {
-                    log.warn("Cannot read from SQS, retrying in 2 s: {}", e.getMessage());
+                    log.warn("Cannot read from SQS, retrying in 2 s: {}", exception.getMessage());
                     sleep(Duration.ofSeconds(2));
                 }
-            } catch (RuntimeException e) {
-                log.error("Unexpected error in the event consumer", e);
+            } catch (RuntimeException exception) {
+                log.error("Unexpected error in the event consumer", exception);
                 sleep(Duration.ofSeconds(2));
             }
         }
@@ -63,11 +63,11 @@ public final class SqsEventConsumer implements Runnable {
     }
 
     public int pollOnce() {
-        List<Message> messages = sqs.receiveMessage(r -> r.queueUrl(queueUrl)
+        List<Message> messages = sqs.receiveMessage(request -> request.queueUrl(queueUrl)
                 .maxNumberOfMessages(10)
                 .waitTimeSeconds(waitSeconds)
                 .messageSystemAttributeNames(MessageSystemAttributeName.APPROXIMATE_RECEIVE_COUNT)
-                .overrideConfiguration(c -> c.apiCallTimeout(Duration.ofSeconds(waitSeconds + 5L))
+                .overrideConfiguration(config -> config.apiCallTimeout(Duration.ofSeconds(waitSeconds + 5L))
                         .apiCallAttemptTimeout(Duration.ofSeconds(waitSeconds + 5L))))
                 .messages();
 
@@ -90,13 +90,13 @@ public final class SqsEventConsumer implements Runnable {
                 log.atDebug().addKeyValue("outcome", outcome.name()).log("Event processed");
             }
 			
-            sqs.deleteMessage(r -> r.queueUrl(queueUrl).receiptHandle(message.receiptHandle()));
-        } catch (RuntimeException e) {
+            sqs.deleteMessage(request -> request.queueUrl(queueUrl).receiptHandle(message.receiptHandle()));
+        } catch (RuntimeException exception) {
             log.atWarn()
                     .addKeyValue("messageId", message.messageId())
                     .addKeyValue("attempt", attempt)
-                    .addKeyValue("error", e.getClass().getSimpleName())
-                    .log("Event not processed, it will be retried or sent to the DLQ: " + e.getMessage());
+                    .addKeyValue("error", exception.getClass().getSimpleName())
+                    .log("Event not processed, it will be retried or sent to the DLQ: " + exception.getMessage());
         } finally {
             MDC.remove(JsonLogEncoder.CORRELATION_ID);
         }
@@ -114,7 +114,7 @@ public final class SqsEventConsumer implements Runnable {
     private static void sleep(Duration duration) {
         try {
             Thread.sleep(duration);
-        } catch (InterruptedException e) {
+        } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
         }
     }

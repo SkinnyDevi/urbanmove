@@ -8,9 +8,8 @@ public record PeriodId(String value) {
     public static final PeriodId ALL = new PeriodId("ALL");
 
     public PeriodId {
-        if (validate(value) instanceof ParseResult.Invalid<String> invalid) {
+        if (validate(value) instanceof ParseResult.Invalid<String> invalid)
             throw new IllegalArgumentException("Invalid period: " + invalid.reason());
-        }
     }
 
     public static ParseResult<PeriodId> parse(String raw) {
@@ -21,9 +20,8 @@ public record PeriodId(String value) {
     }
 
     private static ParseResult<String> validate(String raw) {
-        if (raw == null || raw.isBlank() || raw.length() < 3) {
+        if (raw == null || raw.isBlank() || raw.length() < 3)
             return new ParseResult.Invalid<>("must be a non-blank string with length >= 3");
-        }
         return new ParseResult.Valid<>(raw);
     }
 }

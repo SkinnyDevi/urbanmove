@@ -7,9 +7,8 @@ public record ZoneId(String value) implements ZoneRef {
     private static final Pattern PATTERN = Pattern.compile("^[a-z0-9-]+$");
 
     public ZoneId {
-        if (value == null || !PATTERN.matcher(value).matches()) {
+        if (value == null || !PATTERN.matcher(value).matches())
             throw new IllegalArgumentException("Invalid zoneId: " + value);
-        }
     }
 
     @Override

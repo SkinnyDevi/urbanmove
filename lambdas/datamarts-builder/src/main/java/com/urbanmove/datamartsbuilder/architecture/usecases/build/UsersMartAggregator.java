@@ -39,10 +39,9 @@ final class UsersMartAggregator {
         BigDecimal totalSpendEur = BigDecimal.ZERO;
         Instant lastActivityAt;
 
-        void recordActivity(Instant at) {
-            if (lastActivityAt == null || at.isAfter(lastActivityAt)) {
-                lastActivityAt = at;
-            }
+        void recordActivity(Instant timestamp) {
+            if (lastActivityAt == null || timestamp.isAfter(lastActivityAt))
+                lastActivityAt = timestamp;
         }
 
         boolean isActive() {
@@ -54,127 +53,153 @@ final class UsersMartAggregator {
             List<TrustedEvent> sortedEvents,
             Map<UserId, UserRoleState> userRoles,
             Instant generatedAt) {
+        Map<PeriodKey, PeriodBucket> byPeriod = accumulateEvents(sortedEvents, userRoles);
+        Map<UserId, UserRole> resolvedRoles = resolveRoles(userRoles);
+        return buildUserMarts(byPeriod, resolvedRoles, generatedAt);
+    }
 
+    private static Map<PeriodKey, PeriodBucket> accumulateEvents(
+            List<TrustedEvent> sortedEvents,
+            Map<UserId, UserRoleState> userRoles) {
         Map<PeriodKey, PeriodBucket> byPeriod = new TreeMap<>(
-                Comparator.comparing((PeriodKey pk) -> pk.periodType().name()).thenComparing(PeriodKey::period));
+                Comparator.comparing((PeriodKey periodKey) -> periodKey.periodType().name())
+                        .thenComparing(PeriodKey::period));
 
-        for (TrustedEvent event : sortedEvents) {
-            Map<String, Object> payload = event.payload();
-            switch (event.eventType()) {
-                case "UserRegistered" -> {
-                    UserId userId = PayloadReader.userId(payload, "userId");
-                    UserRole role = PayloadReader.userRole(payload, "role");
-                    userRoles.put(userId, new UserRoleState(userId, role, event.timestamp()));
-                    for (PeriodType pt : PeriodType.values()) {
-                        PeriodBucket bucket = bucket(byPeriod, PeriodKey.forInstant(pt, event.timestamp()));
-                        bucket.registeredUsers++;
-                        bucket.users.computeIfAbsent(userId, ignored -> new UserAccumulator());
-                    }
-                }
-                case "VehicleReserved" -> {
-                    UserId userId = PayloadReader.userId(payload, "userId");
-                    for (PeriodType pt : PeriodType.values()) {
-                        UserAccumulator acc = userAcc(byPeriod, PeriodKey.forInstant(pt, event.timestamp()), userId);
-                        acc.reservations++;
-                        acc.recordActivity(event.timestamp());
-                    }
-                }
-                case "ReservationCancelled" -> {
-                    UserId userId = PayloadReader.userId(payload, "userId");
-                    for (PeriodType pt : PeriodType.values()) {
-                        UserAccumulator acc = userAcc(byPeriod, PeriodKey.forInstant(pt, event.timestamp()), userId);
-                        acc.cancellations++;
-                        acc.recordActivity(event.timestamp());
-                    }
-                }
-                case "ReservationExpired" -> {
-                    UserId userId = PayloadReader.userId(payload, "userId");
-                    for (PeriodType pt : PeriodType.values()) {
-                        UserAccumulator acc = userAcc(byPeriod, PeriodKey.forInstant(pt, event.timestamp()), userId);
-                        acc.expirations++;
-                        acc.recordActivity(event.timestamp());
-                    }
-                }
-                case "RideStarted" -> {
-                    UserId userId = PayloadReader.userId(payload, "userId");
-                    Instant startedAt = PayloadReader.requiredInstant(payload, "startedAt");
-                    for (PeriodType pt : PeriodType.values()) {
-                        UserAccumulator acc = userAcc(byPeriod, PeriodKey.forInstant(pt, startedAt), userId);
-                        acc.sawRideStart = true;
-                        acc.recordActivity(startedAt);
-                    }
-                }
-                case "RideFinished" -> {
-                    UserId userId = PayloadReader.userId(payload, "userId");
-                    Instant finishedAt = PayloadReader.requiredInstant(payload, "finishedAt");
-                    long durationSeconds = Math.max(0L, PayloadReader.requiredLong(payload, "durationSeconds"));
-                    Double distanceKm = PayloadReader.optionalDouble(payload, "distanceKm");
-                    MoneyEur cost = PayloadReader.moneyEur(payload, "preliminaryCost");
-                    for (PeriodType pt : PeriodType.values()) {
-                        UserAccumulator acc = userAcc(byPeriod, PeriodKey.forInstant(pt, finishedAt), userId);
-                        acc.rides++;
-                        acc.totalDurationSeconds += durationSeconds;
-                        if (distanceKm != null) {
-                            acc.totalDistanceKm += distanceKm;
-                        }
-                        acc.totalSpendEur = acc.totalSpendEur.add(cost.amount());
-                        acc.recordActivity(finishedAt);
-                    }
-                }
-                default -> {
-                }
+        for (TrustedEvent event : sortedEvents)
+            accumulateEvent(event, byPeriod, userRoles);
+
+        return byPeriod;
+    }
+
+    private static void accumulateEvent(
+            TrustedEvent event,
+            Map<PeriodKey, PeriodBucket> byPeriod,
+            Map<UserId, UserRoleState> userRoles) {
+        Map<String, Object> payload = event.payload();
+        switch (event.eventType()) {
+            case "UserRegistered" -> recordUserRegistered(event, payload, byPeriod, userRoles);
+            case "VehicleReserved" -> recordUserCounter(event, payload, byPeriod, acc -> acc.reservations++);
+            case "ReservationCancelled" -> recordUserCounter(event, payload, byPeriod, acc -> acc.cancellations++);
+            case "ReservationExpired" -> recordUserCounter(event, payload, byPeriod, acc -> acc.expirations++);
+            case "RideStarted" -> recordRideStarted(payload, byPeriod);
+            case "RideFinished" -> recordRideFinished(payload, byPeriod);
+            default -> {
             }
         }
+    }
 
+    private static void recordUserRegistered(
+            TrustedEvent event,
+            Map<String, Object> payload,
+            Map<PeriodKey, PeriodBucket> byPeriod,
+            Map<UserId, UserRoleState> userRoles) {
+        UserId userId = PayloadReader.userId(payload, "userId");
+        UserRole role = PayloadReader.userRole(payload, "role");
+        userRoles.put(userId, new UserRoleState(userId, role, event.timestamp()));
+        for (PeriodType periodType : PeriodType.values()) {
+            PeriodBucket periodBucket = bucket(byPeriod, PeriodKey.forInstant(periodType, event.timestamp()));
+            periodBucket.registeredUsers++;
+            periodBucket.users.computeIfAbsent(userId, ignored -> new UserAccumulator());
+        }
+    }
+
+    private static void recordUserCounter(
+            TrustedEvent event,
+            Map<String, Object> payload,
+            Map<PeriodKey, PeriodBucket> byPeriod,
+            java.util.function.Consumer<UserAccumulator> updater) {
+        UserId userId = PayloadReader.userId(payload, "userId");
+        for (PeriodType periodType : PeriodType.values()) {
+            UserAccumulator accumulator = userAcc(
+                    byPeriod, PeriodKey.forInstant(periodType, event.timestamp()), userId);
+            updater.accept(accumulator);
+            accumulator.recordActivity(event.timestamp());
+        }
+    }
+
+    private static void recordRideStarted(Map<String, Object> payload, Map<PeriodKey, PeriodBucket> byPeriod) {
+        UserId userId = PayloadReader.userId(payload, "userId");
+        Instant startedAt = PayloadReader.requiredInstant(payload, "startedAt");
+        for (PeriodType periodType : PeriodType.values()) {
+            UserAccumulator accumulator = userAcc(byPeriod, PeriodKey.forInstant(periodType, startedAt), userId);
+            accumulator.sawRideStart = true;
+            accumulator.recordActivity(startedAt);
+        }
+    }
+
+    private static void recordRideFinished(Map<String, Object> payload, Map<PeriodKey, PeriodBucket> byPeriod) {
+        UserId userId = PayloadReader.userId(payload, "userId");
+        Instant finishedAt = PayloadReader.requiredInstant(payload, "finishedAt");
+        long durationSeconds = Math.max(0L, PayloadReader.requiredLong(payload, "durationSeconds"));
+        Double distanceKm = PayloadReader.optionalDouble(payload, "distanceKm");
+        MoneyEur cost = PayloadReader.moneyEur(payload, "preliminaryCost");
+        for (PeriodType periodType : PeriodType.values()) {
+            UserAccumulator accumulator = userAcc(byPeriod, PeriodKey.forInstant(periodType, finishedAt), userId);
+            accumulator.rides++;
+            accumulator.totalDurationSeconds += durationSeconds;
+            if (distanceKm != null)
+                accumulator.totalDistanceKm += distanceKm;
+            accumulator.totalSpendEur = accumulator.totalSpendEur.add(cost.amount());
+            accumulator.recordActivity(finishedAt);
+        }
+    }
+
+    private static Map<UserId, UserRole> resolveRoles(Map<UserId, UserRoleState> userRoles) {
         Map<UserId, UserRole> resolvedRoles = new HashMap<>();
-        for (Map.Entry<UserId, UserRoleState> e : userRoles.entrySet()) {
-            resolvedRoles.put(e.getKey(), e.getValue().role());
-        }
+        for (Map.Entry<UserId, UserRoleState> entry : userRoles.entrySet())
+            resolvedRoles.put(entry.getKey(), entry.getValue().role());
+        return resolvedRoles;
+    }
 
+    private static List<UsersMart> buildUserMarts(
+            Map<PeriodKey, PeriodBucket> byPeriod,
+            Map<UserId, UserRole> resolvedRoles,
+            Instant generatedAt) {
         List<UsersMart> marts = new ArrayList<>(byPeriod.size());
-        for (Map.Entry<PeriodKey, PeriodBucket> entry : byPeriod.entrySet()) {
-            PeriodBucket bucket = entry.getValue();
-            int activeCount = 0;
-            int totalRides = 0;
-            int totalCancellations = 0;
-            int totalExpirations = 0;
-            List<UserMetrics> items = new ArrayList<>(bucket.users.size());
-
-            for (Map.Entry<UserId, UserAccumulator> userEntry : bucket.users.entrySet()) {
-                UserId userId = userEntry.getKey();
-                UserAccumulator acc = userEntry.getValue();
-                boolean isActive = acc.isActive();
-                if (isActive) {
-                    activeCount++;
-                }
-                totalRides += acc.rides;
-                totalCancellations += acc.cancellations;
-                totalExpirations += acc.expirations;
-
-                UserRole role = resolvedRoles.getOrDefault(userId, UserRole.USER);
-                items.add(new UserMetrics(
-                        userId,
-                        role,
-                        acc.reservations,
-                        acc.cancellations,
-                        acc.expirations,
-                        acc.rides,
-                        acc.totalDurationSeconds,
-                        acc.totalDistanceKm,
-                        acc.totalSpendEur.doubleValue(),
-                        isActive,
-                        acc.lastActivityAt));
-            }
-
-            UsersSummary summary = new UsersSummary(
-                    bucket.registeredUsers,
-                    activeCount,
-                    totalRides,
-                    totalCancellations,
-                    totalExpirations);
-            marts.add(new UsersMart(entry.getKey(), generatedAt, summary, items));
-        }
+        for (Map.Entry<PeriodKey, PeriodBucket> entry : byPeriod.entrySet())
+            marts.add(buildPeriodMart(entry.getKey(), entry.getValue(), resolvedRoles, generatedAt));
         return marts;
+    }
+
+    private static UsersMart buildPeriodMart(
+            PeriodKey periodKey,
+            PeriodBucket bucket,
+            Map<UserId, UserRole> resolvedRoles,
+            Instant generatedAt) {
+        int activeCount = 0;
+        int totalRides = 0;
+        int totalCancellations = 0;
+        int totalExpirations = 0;
+        List<UserMetrics> items = new ArrayList<>(bucket.users.size());
+
+        for (Map.Entry<UserId, UserAccumulator> userEntry : bucket.users.entrySet()) {
+            UserId userId = userEntry.getKey();
+            UserAccumulator accumulator = userEntry.getValue();
+            boolean isActive = accumulator.isActive();
+            if (isActive)
+                activeCount++;
+            totalRides += accumulator.rides;
+            totalCancellations += accumulator.cancellations;
+            totalExpirations += accumulator.expirations;
+
+            UserRole role = resolvedRoles.getOrDefault(userId, UserRole.USER);
+            items.add(new UserMetrics(
+                    userId,
+                    role,
+                    accumulator.reservations,
+                    accumulator.cancellations,
+                    accumulator.expirations,
+                    accumulator.rides,
+                    accumulator.totalDurationSeconds,
+                    accumulator.totalDistanceKm,
+                    accumulator.totalSpendEur.doubleValue(),
+                    isActive,
+                    accumulator.lastActivityAt));
+        }
+
+        UsersSummary summary = new UsersSummary(
+                bucket.registeredUsers, activeCount, totalRides, totalCancellations, totalExpirations);
+        return new UsersMart(periodKey, generatedAt, summary, items);
     }
 
     private static PeriodBucket bucket(Map<PeriodKey, PeriodBucket> byPeriod, PeriodKey key) {

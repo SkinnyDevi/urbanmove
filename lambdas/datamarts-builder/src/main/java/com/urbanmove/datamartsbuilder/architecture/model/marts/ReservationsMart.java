@@ -14,13 +14,11 @@ public record ReservationsMart(
         List<ReservationMetrics> items) {
 
     public ReservationsMart {
-        if (periodKey == null) {
+        if (periodKey == null)
             throw new IllegalArgumentException("periodKey must not be null");
-        }
 
-        if (generatedAt == null) {
+        if (generatedAt == null)
             throw new IllegalArgumentException("generatedAt must not be null");
-        }
 
         items = items == null ? List.of() : List.copyOf(items);
     }
@@ -40,13 +38,11 @@ public record ReservationsMart(
             Double avgReservationLeadSeconds) {
 
         public ReservationMetrics {
-            if (zoneId == null) {
+            if (zoneId == null)
                 throw new IllegalArgumentException("zoneId must not be null");
-            }
 
-            if (vehicleType == null) {
+            if (vehicleType == null)
                 throw new IllegalArgumentException("vehicleType must not be null");
-            }
 
             if (createdCount < 0 || convertedCount < 0 || cancelledCount < 0
                     || expiredCount < 0 || unusedCount < 0) {
@@ -60,9 +56,8 @@ public record ReservationsMart(
                 throw new IllegalArgumentException("reservation rates must be in [0, 1]");
             }
 			
-            if (avgReservationLeadSeconds != null && avgReservationLeadSeconds < 0) {
+            if (avgReservationLeadSeconds != null && avgReservationLeadSeconds < 0)
                 throw new IllegalArgumentException("avgReservationLeadSeconds must be >= 0");
-            }
         }
     }
 }

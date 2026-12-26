@@ -18,26 +18,19 @@ public record RelocationOrderRecord(
         Instant targetCompletionAt) {
 
     public RelocationOrderRecord {
-        if (relocationOrderId == null || relocationOrderId.isBlank()) {
+        if (relocationOrderId == null || relocationOrderId.isBlank())
             throw new IllegalArgumentException("relocationOrderId must not be blank");
-        }
-        if (sourceZoneId == null) {
+        if (sourceZoneId == null)
             throw new IllegalArgumentException("sourceZoneId must not be null");
-        }
-        if (targetZoneId == null) {
+        if (targetZoneId == null)
             throw new IllegalArgumentException("targetZoneId must not be null");
-        }
-        if (vehicleType == null) {
+        if (vehicleType == null)
             throw new IllegalArgumentException("vehicleType must not be null");
-        }
-        if (strategy == null) {
+        if (strategy == null)
             throw new IllegalArgumentException("strategy must not be null");
-        }
-        if (quantity < 1) {
+        if (quantity < 1)
             throw new IllegalArgumentException("quantity must be >= 1");
-        }
-        if (createdAt == null) {
+        if (createdAt == null)
             throw new IllegalArgumentException("createdAt must not be null");
-        }
     }
 }

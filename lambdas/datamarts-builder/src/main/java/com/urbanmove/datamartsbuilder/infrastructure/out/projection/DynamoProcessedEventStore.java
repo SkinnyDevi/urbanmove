@@ -27,9 +27,8 @@ public final class DynamoProcessedEventStore implements ProcessedEventStore {
     public DynamoProcessedEventStore(DynamoDbClient dynamoDb, String tableName, int ttlDays) {
         this.dynamoDb = Objects.requireNonNull(dynamoDb, "dynamoDb");
         this.tableName = Objects.requireNonNull(tableName, "tableName");
-        if (ttlDays < 1) {
+        if (ttlDays < 1)
             throw new IllegalArgumentException("ttlDays must be >= 1");
-        }
 		
         this.ttlDays = ttlDays;
     }
@@ -66,8 +65,8 @@ public final class DynamoProcessedEventStore implements ProcessedEventStore {
                     .addKeyValue("correlationId", correlationId)
                     .log("Duplicate event ignored");
             return false;
-        } catch (SdkException e) {
-            throw new StorageUnavailableException("DynamoDB putItem failed for event " + eventId, e);
+        } catch (SdkException exception) {
+            throw new StorageUnavailableException("DynamoDB putItem failed for event " + eventId, exception);
         }
     }
 }

@@ -10,9 +10,8 @@ public enum PeriodType {
     ALL;
 
     public static ParseResult<PeriodType> parse(String raw) {
-        if (raw == null || raw.isBlank()) {
+        if (raw == null || raw.isBlank())
             return new ParseResult.Invalid<>("must be one of: DAY, WEEK, MONTH, ALL");
-        }
         return switch (raw) {
             case "DAY" -> new ParseResult.Valid<>(DAY);
             case "WEEK" -> new ParseResult.Valid<>(WEEK);

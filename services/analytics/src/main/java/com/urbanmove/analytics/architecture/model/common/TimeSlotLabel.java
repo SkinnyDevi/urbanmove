@@ -10,9 +10,8 @@ public record TimeSlotLabel(String value) {
     private static final Pattern PATTERN = Pattern.compile("^\\d{2}-\\d{2}$|^\\d{2}:00-\\d{2}:00$");
 
     public TimeSlotLabel {
-        if (validate(value) instanceof ParseResult.Invalid<String> invalid) {
+        if (validate(value) instanceof ParseResult.Invalid<String> invalid)
             throw new IllegalArgumentException("Invalid timeSlot: " + invalid.reason());
-        }
     }
 
     public static ParseResult<TimeSlotLabel> parse(String raw) {
@@ -23,9 +22,8 @@ public record TimeSlotLabel(String value) {
     }
 
     private static ParseResult<String> validate(String raw) {
-        if (raw == null || !PATTERN.matcher(raw).matches()) {
+        if (raw == null || !PATTERN.matcher(raw).matches())
             return new ParseResult.Invalid<>("must match ^\\d{2}-\\d{2}$|^\\d{2}:00-\\d{2}:00$");
-        }
         return new ParseResult.Valid<>(raw);
     }
 }

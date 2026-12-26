@@ -33,9 +33,7 @@ public final class DynamoMaintenanceMartReader implements MaintenanceMartReader 
     @Override
     public MaintenanceView findMaintenance(
             PeriodType periodType, PeriodId period, ZoneId zoneId, VehicleType vehicleType) {
-        PeriodId targetPeriod = period != null
-                ? period
-                : AnalyticsItems.resolveLatestPeriod(dynamo, tableName, periodType).orElse(PeriodId.ALL);
+        PeriodId targetPeriod = AnalyticsItems.resolveTargetPeriod(dynamo, tableName, periodType, period);
         List<Map<String, AttributeValue>> rawItems = AnalyticsItems.queryByPk(
                 dynamo, tableName, AnalyticsTable.maintenancePk(periodType, targetPeriod));
         Instant generatedAt = AnalyticsItems.latestGeneratedAt(rawItems, clock.instant()).orElse(clock.instant());
@@ -43,18 +41,16 @@ public final class DynamoMaintenanceMartReader implements MaintenanceMartReader 
         List<MaintenanceMetrics> items = new ArrayList<>();
         for (Map<String, AttributeValue> item : rawItems) {
             MaintenanceMetrics metrics = AnalyticsItems.maintenanceFromItem(item);
-            if (zoneId != null && !zoneId.equals(metrics.zoneId())) {
+            if (zoneId != null && !zoneId.equals(metrics.zoneId()))
                 continue;
-            }
-            if (vehicleType != null && !vehicleType.equals(metrics.vehicleType())) {
+            if (vehicleType != null && !vehicleType.equals(metrics.vehicleType()))
                 continue;
-            }
             items.add(metrics);
         }
 
         items.sort(Comparator
-                .comparing((MaintenanceMetrics m) -> m.zoneId().value())
-                .thenComparing(m -> m.vehicleType().name()));
+                .comparing((MaintenanceMetrics metrics) -> metrics.zoneId().value())
+                .thenComparing(metrics -> metrics.vehicleType().name()));
 
         return new MaintenanceView(periodType, targetPeriod, generatedAt, items);
     }

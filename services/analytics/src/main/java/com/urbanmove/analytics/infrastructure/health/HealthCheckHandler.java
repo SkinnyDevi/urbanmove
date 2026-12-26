@@ -38,9 +38,8 @@ public final class HealthCheckHandler implements Handler {
         this.service = Objects.requireNonNull(service, "service");
         this.checks = List.copyOf(Objects.requireNonNull(checks, "checks"));
         this.totalTimeout = Objects.requireNonNull(totalTimeout, "totalTimeout");
-        if (totalTimeout.isZero() || totalTimeout.isNegative()) {
+        if (totalTimeout.isZero() || totalTimeout.isNegative())
             throw new IllegalArgumentException("totalTimeout must be positive");
-        }
     }
 
     @Override
@@ -52,9 +51,8 @@ public final class HealthCheckHandler implements Handler {
         ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
         try {
             List<SubmittedCheck> submitted = new ArrayList<>(checks.size());
-            for (HealthCheck check : checks) {
+            for (HealthCheck check : checks)
                 submitted.add(new SubmittedCheck(check, executor.submit(check::check)));
-            }
 
             for (SubmittedCheck entry : submitted) {
                 ProbeResult outcome = awaitOutcome(entry.future(), deadlineNanos);
@@ -66,9 +64,8 @@ public final class HealthCheckHandler implements Handler {
                                 .addKeyValue("dependency", entry.check().name())
                                 .addKeyValue("reason", reason)
                                 .log("Health check reported DOWN");
-                        if (entry.check().critical()) {
+                        if (entry.check().critical())
                             allCriticalUp = false;
-                        }
                     }
                 }
             }
@@ -85,17 +82,17 @@ public final class HealthCheckHandler implements Handler {
         try {
             ProbeResult result = future.get(remainingNanos, TimeUnit.NANOSECONDS);
             return result != null ? result : new ProbeResult.Down("Health check returned null");
-        } catch (TimeoutException e) {
+        } catch (TimeoutException exception) {
             future.cancel(true);
             return new ProbeResult.Down("Timed out after " + totalTimeout.toMillis() + " ms");
-        } catch (CancellationException e) {
+        } catch (CancellationException exception) {
             return new ProbeResult.Down("Cancelled");
-        } catch (ExecutionException e) {
-            Throwable cause = e.getCause() != null ? e.getCause() : e;
+        } catch (ExecutionException exception) {
+            Throwable cause = exception.getCause() != null ? exception.getCause() : exception;
             String message = cause.getMessage();
             return new ProbeResult.Down(
                     message == null || message.isBlank() ? cause.getClass().getSimpleName() : message);
-        } catch (InterruptedException e) {
+        } catch (InterruptedException exception) {
             future.cancel(true);
             Thread.currentThread().interrupt();
             return new ProbeResult.Down("Interrupted while waiting for health check");

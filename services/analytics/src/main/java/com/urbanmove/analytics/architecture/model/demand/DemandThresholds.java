@@ -9,8 +9,7 @@ public record DemandThresholds(
     public static final DemandThresholds DEFAULT = new DemandThresholds(3, 10, 6);
 
     public DemandThresholds {
-        if (hotspotMaxAvailable < 0 || hotspotMinSignals < 0 || surplusMinAvailable < 4) {
+        if (hotspotMaxAvailable < 0 || hotspotMinSignals < 0 || surplusMinAvailable < 4)
             throw new IllegalArgumentException("Invalid demand thresholds");
-        }
     }
 }

@@ -14,12 +14,10 @@ public record MaintenanceMart(
         List<MaintenanceMetrics> items) {
 
     public MaintenanceMart {
-        if (periodKey == null) {
+        if (periodKey == null)
             throw new IllegalArgumentException("periodKey must not be null");
-        }
-        if (generatedAt == null) {
+        if (generatedAt == null)
             throw new IllegalArgumentException("generatedAt must not be null");
-        }
         items = items == null ? List.of() : List.copyOf(items);
     }
 
@@ -33,9 +31,8 @@ public record MaintenanceMart(
         public static final WithdrawalsByReason ZERO = new WithdrawalsByReason(0, 0, 0, 0, 0);
 
         public WithdrawalsByReason {
-            if (lowBattery < 0 || breakdown < 0 || excessUsage < 0 || inspection < 0 || vandalism < 0) {
+            if (lowBattery < 0 || breakdown < 0 || excessUsage < 0 || inspection < 0 || vandalism < 0)
                 throw new IllegalArgumentException("withdrawal counts must be >= 0");
-            }
         }
     }
 
@@ -47,9 +44,8 @@ public record MaintenanceMart(
         public static final CompletedByWork ZERO = new CompletedByWork(0, 0, 0);
 
         public CompletedByWork {
-            if (recharge < 0 || repair < 0 || inspection < 0) {
+            if (recharge < 0 || repair < 0 || inspection < 0)
                 throw new IllegalArgumentException("completed work counts must be >= 0");
-            }
         }
     }
 
@@ -67,13 +63,11 @@ public record MaintenanceMart(
             double mttrHours) {
 
         public MaintenanceMetrics {
-            if (zoneId == null) {
+            if (zoneId == null)
                 throw new IllegalArgumentException("zoneId must not be null");
-            }
 
-            if (vehicleType == null) {
+            if (vehicleType == null)
                 throw new IllegalArgumentException("vehicleType must not be null");
-            }
 
             if (lowBatteryAlertsCount < 0 || lowBatteryPendingCount < 0 || withdrawnPendingCount < 0
                     || completedOrdersCount < 0 || totalOutOfServiceSeconds < 0
@@ -81,13 +75,11 @@ public record MaintenanceMart(
                 throw new IllegalArgumentException("maintenance metrics must be >= 0");
             }
 
-            if (withdrawalsByReason == null) {
+            if (withdrawalsByReason == null)
                 throw new IllegalArgumentException("withdrawalsByReason must not be null");
-            }
 			
-            if (completedByWork == null) {
+            if (completedByWork == null)
                 throw new IllegalArgumentException("completedByWork must not be null");
-            }
         }
     }
 }

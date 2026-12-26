@@ -90,45 +90,13 @@ public final class AnalyticsApplication implements AutoCloseable {
             awsHttp = AwsClients.httpClient();
             dynamo = AwsClients.dynamoDb(config.awsRegion(), config.endpoint(), awsHttp);
             StartupWait.untilDynamoDbAnswers(dynamo);
-            if (config.createTable()) {
+            if (config.createTable())
                 AnalyticsTable.createIfMissing(dynamo, config.dynamoTable());
-            }
 
-            SummaryReader summaryReader = new DynamoSummaryReader(dynamo, config.dynamoTable());
-            DemandMartReader demandReader = new DynamoDemandMartReader(dynamo, config.dynamoTable(), clock);
-            FleetMartReader fleetReader = new DynamoFleetMartReader(dynamo, config.dynamoTable(), clock);
-            MaintenanceMartReader maintenanceReader =
-                    new DynamoMaintenanceMartReader(dynamo, config.dynamoTable(), clock);
-            OperationsMartReader operationsReader =
-                    new DynamoOperationsMartReader(dynamo, config.dynamoTable(), clock);
-            RidesMartReader ridesReader = new DynamoRidesMartReader(dynamo, config.dynamoTable(), clock);
-            ReservationsMartReader reservationsReader =
-                    new DynamoReservationsMartReader(dynamo, config.dynamoTable(), clock);
-            UsersMartReader usersReader = new DynamoUsersMartReader(dynamo, config.dynamoTable(), clock);
-
-            GetAnalyticsSummary getSummary = new GetAnalyticsSummaryUseCase(summaryReader, clock);
-            GetDemandDataMart getDemand = new GetDemandDataMartUseCase(demandReader);
-            GetFleetDataMart getFleet = new GetFleetDataMartUseCase(fleetReader);
-            GetMaintenanceDataMart getMaintenance = new GetMaintenanceDataMartUseCase(maintenanceReader);
-            GetOperationsDataMart getOperations = new GetOperationsDataMartUseCase(operationsReader);
-            GetRidesDataMart getRides = new GetRidesDataMartUseCase(ridesReader);
-            GetReservationsDataMart getReservations = new GetReservationsDataMartUseCase(reservationsReader);
-            GetUsersDataMart getUsers = new GetUsersDataMartUseCase(usersReader);
-
+            AnalyticsHandlers handlers = buildHandlers(dynamo, config.dynamoTable(), clock);
             HealthCheckHandler healthHandler = new HealthCheckHandler(
                     config.serviceName(),
                     List.of(new DynamoDbHealthCheck(dynamo, config.dynamoTable())));
-
-            AnalyticsHandlers handlers = new AnalyticsHandlers(
-                    getSummary,
-                    getUsers,
-                    getReservations,
-                    getRides,
-                    getFleet,
-                    getMaintenance,
-                    getOperations,
-                    getDemand,
-                    new RequestParser());
 
             http = AnalyticsHttpApi.create(
                     json,
@@ -145,6 +113,28 @@ public final class AnalyticsApplication implements AutoCloseable {
             closeQuietly(awsHttp);
             throw failure;
         }
+    }
+
+    private static AnalyticsHandlers buildHandlers(DynamoDbClient dynamo, String dynamoTable, Clock clock) {
+        SummaryReader summaryReader = new DynamoSummaryReader(dynamo, dynamoTable);
+        DemandMartReader demandReader = new DynamoDemandMartReader(dynamo, dynamoTable, clock);
+        FleetMartReader fleetReader = new DynamoFleetMartReader(dynamo, dynamoTable, clock);
+        MaintenanceMartReader maintenanceReader = new DynamoMaintenanceMartReader(dynamo, dynamoTable, clock);
+        OperationsMartReader operationsReader = new DynamoOperationsMartReader(dynamo, dynamoTable, clock);
+        RidesMartReader ridesReader = new DynamoRidesMartReader(dynamo, dynamoTable, clock);
+        ReservationsMartReader reservationsReader = new DynamoReservationsMartReader(dynamo, dynamoTable, clock);
+        UsersMartReader usersReader = new DynamoUsersMartReader(dynamo, dynamoTable, clock);
+
+        return new AnalyticsHandlers(
+                new GetAnalyticsSummaryUseCase(summaryReader, clock),
+                new GetUsersDataMartUseCase(usersReader),
+                new GetReservationsDataMartUseCase(reservationsReader),
+                new GetRidesDataMartUseCase(ridesReader),
+                new GetFleetDataMartUseCase(fleetReader),
+                new GetMaintenanceDataMartUseCase(maintenanceReader),
+                new GetOperationsDataMartUseCase(operationsReader),
+                new GetDemandDataMartUseCase(demandReader),
+                new RequestParser());
     }
 
     public int port() {
@@ -164,7 +154,6 @@ public final class AnalyticsApplication implements AutoCloseable {
             try {
                 server.stop();
             } catch (RuntimeException ignored) {
-                // Cierre seguro durante apagado o fallo de arranque.
             }
         }
     }
@@ -174,7 +163,6 @@ public final class AnalyticsApplication implements AutoCloseable {
             try {
                 closeable.close();
             } catch (Exception ignored) {
-                // Cierre seguro durante apagado o fallo de arranque.
             }
         }
     }

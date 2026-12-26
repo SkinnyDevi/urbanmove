@@ -13,9 +13,8 @@ public enum MaintenanceReason {
     VANDALISM;
 
     public static ParseResult<MaintenanceReason> parse(String raw) {
-        if (raw == null || raw.isBlank()) {
+        if (raw == null || raw.isBlank())
             return new ParseResult.Invalid<>("maintenanceReason must not be blank");
-        }
 
         return switch (raw.trim().toUpperCase(Locale.ROOT)) {
             case "LOW_BATTERY" -> new ParseResult.Valid<>(LOW_BATTERY);

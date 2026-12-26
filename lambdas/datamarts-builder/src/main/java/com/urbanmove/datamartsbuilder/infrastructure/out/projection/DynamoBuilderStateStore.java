@@ -46,9 +46,8 @@ public final class DynamoBuilderStateStore implements BuilderStateStore {
     public Lookup<VehicleTracker> loadVehicle(VehicleId vehicleId) {
         Objects.requireNonNull(vehicleId, "vehicleId");
         Map<String, AttributeValue> item = getItem(AnalyticsTable.VEHICLE_STATE_PREFIX + vehicleId.value());
-        if (item == null) {
+        if (item == null)
             return new Lookup.NotFound<>();
-        }
         VehicleType vehicleType = VehicleType.valueOf(item.get("vehicleType").s());
         VehicleState state = VehicleState.valueOf(item.get("state").s());
         ZoneRef zoneRef = item.containsKey("zoneId") && item.get("zoneId").s() != null
@@ -71,13 +70,11 @@ public final class DynamoBuilderStateStore implements BuilderStateStore {
         item.put("vehicleId", AttributeValue.fromS(tracker.vehicleId().value()));
         item.put("vehicleType", AttributeValue.fromS(tracker.vehicleType().name()));
         item.put("state", AttributeValue.fromS(tracker.state().name()));
-        if (tracker.lastKnownZone().isPresent()) {
+        if (tracker.lastKnownZone().isPresent())
             item.put("zoneId", AttributeValue.fromS(tracker.lastKnownZone().asNullableValue()));
-        }
         item.put("batteryLowPending", AttributeValue.fromBool(tracker.batteryLowPending()));
-        if (tracker.withdrawnAt() != null) {
+        if (tracker.withdrawnAt() != null)
             item.put("withdrawnAt", AttributeValue.fromS(tracker.withdrawnAt().toString()));
-        }
         item.put("updatedAt", AttributeValue.fromS(tracker.updatedAt().toString()));
         putItem(item);
     }
@@ -86,9 +83,8 @@ public final class DynamoBuilderStateStore implements BuilderStateStore {
     public Lookup<ReservationRecord> loadReservation(String reservationId) {
         Objects.requireNonNull(reservationId, "reservationId");
         Map<String, AttributeValue> item = getItem(AnalyticsTable.RES_STATE_PREFIX + reservationId);
-        if (item == null) {
+        if (item == null)
             return new Lookup.NotFound<>();
-        }
         return new Lookup.Found<>(new ReservationRecord(
                 reservationId,
                 new UserId(item.get("userId").s()),
@@ -118,9 +114,8 @@ public final class DynamoBuilderStateStore implements BuilderStateStore {
     public Lookup<RelocationOrderRecord> loadRelocationOrder(String relocationOrderId) {
         Objects.requireNonNull(relocationOrderId, "relocationOrderId");
         Map<String, AttributeValue> item = getItem(AnalyticsTable.REL_ORDER_PREFIX + relocationOrderId);
-        if (item == null) {
+        if (item == null)
             return new Lookup.NotFound<>();
-        }
         Instant targetAt = item.containsKey("targetCompletionAt")
                 ? Instant.parse(item.get("targetCompletionAt").s())
                 : null;
@@ -149,9 +144,8 @@ public final class DynamoBuilderStateStore implements BuilderStateStore {
         item.put("strategy", AttributeValue.fromS(order.strategy().name()));
         item.put("quantity", AttributeValue.fromN(Integer.toString(order.quantity())));
         item.put("createdAt", AttributeValue.fromS(order.createdAt().toString()));
-        if (order.targetCompletionAt() != null) {
+        if (order.targetCompletionAt() != null)
             item.put("targetCompletionAt", AttributeValue.fromS(order.targetCompletionAt().toString()));
-        }
         putItem(item);
     }
 
@@ -159,12 +153,11 @@ public final class DynamoBuilderStateStore implements BuilderStateStore {
     public Lookup<UserRoleState> loadUserRole(UserId userId) {
         Objects.requireNonNull(userId, "userId");
         Map<String, AttributeValue> item = getItem(AnalyticsTable.USER_ROLE_PREFIX + userId.value());
-        if (item == null) {
+        if (item == null)
             return new Lookup.NotFound<>();
-        }
         UserRole role = switch (UserRole.parse(item.get("role").s())) {
-            case ParseResult.Valid<UserRole> v -> v.value();
-            case ParseResult.Invalid<UserRole> inv -> UserRole.USER;
+            case ParseResult.Valid<UserRole> valid -> valid.value();
+            case ParseResult.Invalid<UserRole> invalid -> UserRole.USER;
         };
         return new Lookup.Found<>(new UserRoleState(
                 userId, role, Instant.parse(item.get("registeredAt").s())));
@@ -192,16 +185,16 @@ public final class DynamoBuilderStateStore implements BuilderStateStore {
                             AnalyticsTable.SK, AttributeValue.fromS(STATE_SK)))
                     .build());
             return response.hasItem() && !response.item().isEmpty() ? response.item() : null;
-        } catch (SdkException e) {
-            throw new StorageUnavailableException("DynamoDB getItem failed for pk " + pk, e);
+        } catch (SdkException exception) {
+            throw new StorageUnavailableException("DynamoDB getItem failed for pk " + pk, exception);
         }
     }
 
     private void putItem(Map<String, AttributeValue> item) {
         try {
             dynamoDb.putItem(PutItemRequest.builder().tableName(tableName).item(item).build());
-        } catch (SdkException e) {
-            throw new StorageUnavailableException("DynamoDB putItem failed on table " + tableName, e);
+        } catch (SdkException exception) {
+            throw new StorageUnavailableException("DynamoDB putItem failed on table " + tableName, exception);
         }
     }
 }

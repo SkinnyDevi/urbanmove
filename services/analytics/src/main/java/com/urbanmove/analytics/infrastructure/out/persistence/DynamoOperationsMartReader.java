@@ -39,9 +39,7 @@ public final class DynamoOperationsMartReader implements OperationsMartReader {
             ZoneId targetZoneId,
             VehicleType vehicleType,
             RelocationStrategy strategy) {
-        PeriodId targetPeriod = period != null
-                ? period
-                : AnalyticsItems.resolveLatestPeriod(dynamo, tableName, periodType).orElse(PeriodId.ALL);
+        PeriodId targetPeriod = AnalyticsItems.resolveTargetPeriod(dynamo, tableName, periodType, period);
         List<Map<String, AttributeValue>> rawItems = AnalyticsItems.queryByPk(
                 dynamo, tableName, AnalyticsTable.operationsPk(periodType, targetPeriod));
         Instant generatedAt = AnalyticsItems.latestGeneratedAt(rawItems, clock.instant()).orElse(clock.instant());
@@ -49,26 +47,22 @@ public final class DynamoOperationsMartReader implements OperationsMartReader {
         List<OperationsMetrics> items = new ArrayList<>();
         for (Map<String, AttributeValue> item : rawItems) {
             OperationsMetrics metrics = AnalyticsItems.operationsFromItem(item);
-            if (sourceZoneId != null && !sourceZoneId.equals(metrics.sourceZoneId())) {
+            if (sourceZoneId != null && !sourceZoneId.equals(metrics.sourceZoneId()))
                 continue;
-            }
-            if (targetZoneId != null && !targetZoneId.equals(metrics.targetZoneId())) {
+            if (targetZoneId != null && !targetZoneId.equals(metrics.targetZoneId()))
                 continue;
-            }
-            if (vehicleType != null && !vehicleType.equals(metrics.vehicleType())) {
+            if (vehicleType != null && !vehicleType.equals(metrics.vehicleType()))
                 continue;
-            }
-            if (strategy != null && !strategy.equals(metrics.strategy())) {
+            if (strategy != null && !strategy.equals(metrics.strategy()))
                 continue;
-            }
             items.add(metrics);
         }
 
         items.sort(Comparator
-                .comparing((OperationsMetrics m) -> m.sourceZoneId().value())
-                .thenComparing(m -> m.targetZoneId().value())
-                .thenComparing(m -> m.vehicleType().name())
-                .thenComparing(m -> m.strategy().name()));
+                .comparing((OperationsMetrics metrics) -> metrics.sourceZoneId().value())
+                .thenComparing(metrics -> metrics.targetZoneId().value())
+                .thenComparing(metrics -> metrics.vehicleType().name())
+                .thenComparing(metrics -> metrics.strategy().name()));
 
         return new OperationsView(periodType, targetPeriod, generatedAt, items);
     }

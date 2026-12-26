@@ -10,9 +10,8 @@ public record VehicleId(String value) {
     private static final Pattern PATTERN = Pattern.compile("^veh-[a-z0-9-]+$");
 
     public VehicleId {
-        if (validate(value) instanceof ParseResult.Invalid<String> invalid) {
+        if (validate(value) instanceof ParseResult.Invalid<String> invalid)
             throw new IllegalArgumentException("Invalid vehicleId: " + invalid.reason());
-        }
     }
 
     public static ParseResult<VehicleId> parse(String raw) {
@@ -23,9 +22,8 @@ public record VehicleId(String value) {
     }
 
     private static ParseResult<String> validate(String raw) {
-        if (raw == null || !PATTERN.matcher(raw).matches()) {
+        if (raw == null || !PATTERN.matcher(raw).matches())
             return new ParseResult.Invalid<>("must match ^veh-[a-z0-9-]+$");
-        }
 		
         return new ParseResult.Valid<>(raw);
     }

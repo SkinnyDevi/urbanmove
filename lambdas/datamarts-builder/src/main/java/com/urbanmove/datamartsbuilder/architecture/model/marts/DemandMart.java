@@ -14,17 +14,14 @@ public record DemandMart(
         List<DemandSlot> items) {
 
     public DemandMart {
-        if (grain == null) {
+        if (grain == null)
             throw new IllegalArgumentException("grain must not be null");
-        }
 
-        if (generatedAt == null) {
+        if (generatedAt == null)
             throw new IllegalArgumentException("generatedAt must not be null");
-        }
 
-        if (thresholds == null) {
+        if (thresholds == null)
             throw new IllegalArgumentException("thresholds must not be null");
-        }
 
         items = items == null ? List.of() : List.copyOf(items);
     }
@@ -48,15 +45,12 @@ public record DemandMart(
         public static final DemandThresholds DEFAULT = new DemandThresholds(3, 10, 6);
 
         public DemandThresholds {
-            if (hotspotMaxAvailable != 3) {
+            if (hotspotMaxAvailable != 3)
                 throw new IllegalArgumentException("hotspotMaxAvailable must be 3");
-            }
-            if (hotspotMinSignals != 10) {
+            if (hotspotMinSignals != 10)
                 throw new IllegalArgumentException("hotspotMinSignals must be 10");
-            }
-            if (surplusMinAvailable < 4) {
+            if (surplusMinAvailable < 4)
                 throw new IllegalArgumentException("surplusMinAvailable must be >= 4");
-            }
         }
     }
 
@@ -75,24 +69,18 @@ public record DemandMart(
             Integer surplusAmount) {
 
         public DemandSlot {
-            if (start == null || end == null || !end.isAfter(start)) {
+            if (start == null || end == null || !end.isAfter(start))
                 throw new IllegalArgumentException("timeSlot start/end invalid");
-            }
-            if (zoneId == null) {
+            if (zoneId == null)
                 throw new IllegalArgumentException("zoneId must not be null");
-            }
-            if (availableAtEnd < 0 || demandSignals < 0 || reservationsCount < 0 || directRidesCount < 0) {
+            if (availableAtEnd < 0 || demandSignals < 0 || reservationsCount < 0 || directRidesCount < 0)
                 throw new IllegalArgumentException("demand counts must be >= 0");
-            }
-            if (balanceStatus == null) {
+            if (balanceStatus == null)
                 throw new IllegalArgumentException("balanceStatus must not be null");
-            }
-            if (deficitAmount != null && deficitAmount < 0) {
+            if (deficitAmount != null && deficitAmount < 0)
                 throw new IllegalArgumentException("deficitAmount must be >= 0");
-            }
-            if (surplusAmount != null && surplusAmount < 0) {
+            if (surplusAmount != null && surplusAmount < 0)
                 throw new IllegalArgumentException("surplusAmount must be >= 0");
-            }
         }
     }
 }

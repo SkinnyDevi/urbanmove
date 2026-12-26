@@ -15,13 +15,11 @@ public record OperationsMart(
         List<OperationsMetrics> items) {
 
     public OperationsMart {
-        if (periodKey == null) {
+        if (periodKey == null)
             throw new IllegalArgumentException("periodKey must not be null");
-        }
 
-        if (generatedAt == null) {
+        if (generatedAt == null)
             throw new IllegalArgumentException("generatedAt must not be null");
-        }
 
         items = items == null ? List.of() : List.copyOf(items);
     }
@@ -45,17 +43,14 @@ public record OperationsMart(
             double onTimeRate) {
 
         public OperationsMetrics {
-            if (sourceZoneId == null || targetZoneId == null) {
+            if (sourceZoneId == null || targetZoneId == null)
                 throw new IllegalArgumentException("sourceZoneId and targetZoneId must not be null");
-            }
 
-            if (vehicleType == null) {
+            if (vehicleType == null)
                 throw new IllegalArgumentException("vehicleType must not be null");
-            }
 
-            if (strategy == null) {
+            if (strategy == null)
                 throw new IllegalArgumentException("strategy must not be null");
-            }
 
             if (ordersCreatedCount < 0 || ordersCompletedCount < 0 || ordersPendingCount < 0
                     || plannedVehiclesCount < 0 || movedVehiclesCount < 0
@@ -64,9 +59,8 @@ public record OperationsMart(
                 throw new IllegalArgumentException("operation counts and durations must be >= 0");
             }
 			
-            if (completionRate < 0 || completionRate > 1 || onTimeRate < 0 || onTimeRate > 1) {
+            if (completionRate < 0 || completionRate > 1 || onTimeRate < 0 || onTimeRate > 1)
                 throw new IllegalArgumentException("rates must be in [0, 1]");
-            }
         }
     }
 }

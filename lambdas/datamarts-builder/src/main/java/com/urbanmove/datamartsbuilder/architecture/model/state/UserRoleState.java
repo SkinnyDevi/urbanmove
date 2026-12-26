@@ -12,14 +12,11 @@ public record UserRoleState(
         Instant registeredAt) {
 
     public UserRoleState {
-        if (userId == null) {
+        if (userId == null)
             throw new IllegalArgumentException("userId must not be null");
-        }
-        if (role == null) {
+        if (role == null)
             throw new IllegalArgumentException("role must not be null");
-        }
-        if (registeredAt == null) {
+        if (registeredAt == null)
             throw new IllegalArgumentException("registeredAt must not be null");
-        }
     }
 }

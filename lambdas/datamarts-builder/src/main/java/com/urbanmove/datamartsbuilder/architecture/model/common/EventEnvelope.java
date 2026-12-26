@@ -13,9 +13,8 @@ public record EventEnvelope(
 
     public EventEnvelope {
         requireText(eventId, "eventId");
-        if (timestamp == null) {
+        if (timestamp == null)
             throw new IllegalArgumentException("timestamp must not be null");
-        }
 		
         requireText(source, "source");
         requireText(eventType, "eventType");
@@ -24,8 +23,7 @@ public record EventEnvelope(
     }
 
     private static void requireText(String value, String field) {
-        if (value == null || value.isBlank()) {
+        if (value == null || value.isBlank())
             throw new IllegalArgumentException(field + " must not be blank");
-        }
     }
 }

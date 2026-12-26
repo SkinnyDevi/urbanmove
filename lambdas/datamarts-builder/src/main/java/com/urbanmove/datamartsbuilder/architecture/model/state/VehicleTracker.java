@@ -32,21 +32,16 @@ public record VehicleTracker(
     }
 
     public VehicleTracker {
-        if (vehicleId == null) {
+        if (vehicleId == null)
             throw new IllegalArgumentException("vehicleId must not be null");
-        }
-        if (vehicleType == null) {
+        if (vehicleType == null)
             throw new IllegalArgumentException("vehicleType must not be null");
-        }
-        if (state == null) {
+        if (state == null)
             throw new IllegalArgumentException("state must not be null");
-        }
-        if (lastKnownZone == null) {
+        if (lastKnownZone == null)
             throw new IllegalArgumentException("lastKnownZone must not be null");
-        }
-        if (updatedAt == null) {
+        if (updatedAt == null)
             throw new IllegalArgumentException("updatedAt must not be null");
-        }
     }
 
     public static VehicleTracker purchased(
@@ -62,9 +57,8 @@ public record VehicleTracker(
     }
 
     public TransitionResult<VehicleTracker, Action> reserve(Instant at) {
-        if (state != VehicleState.AVAILABLE) {
+        if (state != VehicleState.AVAILABLE)
             return rejected(Action.RESERVE, "Cannot reserve vehicle from state " + state);
-        }
         return transitioned(new VehicleTracker(
                 vehicleId, vehicleType, VehicleState.RESERVED, lastKnownZone, batteryLowPending, withdrawnAt, at));
     }
@@ -78,17 +72,15 @@ public record VehicleTracker(
     }
 
     public TransitionResult<VehicleTracker, Action> startRide(Instant at) {
-        if (state != VehicleState.AVAILABLE && state != VehicleState.RESERVED) {
+        if (state != VehicleState.AVAILABLE && state != VehicleState.RESERVED)
             return rejected(Action.START_RIDE, "Cannot start ride from state " + state);
-        }
         return transitioned(new VehicleTracker(
                 vehicleId, vehicleType, VehicleState.IN_USE, lastKnownZone, batteryLowPending, withdrawnAt, at));
     }
 
     public TransitionResult<VehicleTracker, Action> finishRide(ZoneId destinationZone, Instant at) {
-        if (state != VehicleState.IN_USE) {
+        if (state != VehicleState.IN_USE)
             return rejected(Action.FINISH_RIDE, "Cannot finish ride from state " + state);
-        }
         VehicleState nextState = batteryLowPending ? VehicleState.LOW_BATTERY : VehicleState.AVAILABLE;
         return transitioned(new VehicleTracker(
                 vehicleId, vehicleType, nextState, destinationZone, false, null, at));
@@ -107,47 +99,43 @@ public record VehicleTracker(
     }
 
     public TransitionResult<VehicleTracker, Action> withdrawForMaintenance(ZoneId zoneId, Instant at) {
-        if (state != VehicleState.AVAILABLE && state != VehicleState.LOW_BATTERY) {
+        if (state != VehicleState.AVAILABLE && state != VehicleState.LOW_BATTERY)
             return rejected(Action.WITHDRAW_FOR_MAINTENANCE, "Cannot withdraw vehicle from state " + state);
-        }
         return transitioned(new VehicleTracker(
                 vehicleId, vehicleType, VehicleState.WITHDRAWN, zoneId, false, at, at));
     }
 
     public TransitionResult<VehicleTracker, Action> returnToService(ZoneId returnZone, Instant at) {
-        if (state != VehicleState.WITHDRAWN
-                && state != VehicleState.CHARGING
-                && state != VehicleState.REPAIRING
-                && state != VehicleState.READY_FOR_SERVICE) {
+        if (!isWithdrawnWorkflowState())
             return rejected(Action.RETURN_TO_SERVICE, "Cannot return vehicle to service from state " + state);
-        }
         return transitioned(new VehicleTracker(
                 vehicleId, vehicleType, VehicleState.AVAILABLE, returnZone, false, null, at));
     }
 
     public TransitionResult<VehicleTracker, Action> relocate(ZoneId targetZone, Instant at) {
-        if (state != VehicleState.AVAILABLE && state != VehicleState.LOW_BATTERY) {
+        if (state != VehicleState.AVAILABLE && state != VehicleState.LOW_BATTERY)
             return rejected(Action.RELOCATE, "Cannot relocate vehicle from state " + state);
-        }
         return transitioned(new VehicleTracker(
                 vehicleId, vehicleType, state, targetZone, batteryLowPending, withdrawnAt, at));
     }
 
     public TransitionResult<VehicleTracker, Action> retire(Instant at) {
-        if (state != VehicleState.WITHDRAWN
-                && state != VehicleState.CHARGING
-                && state != VehicleState.REPAIRING
-                && state != VehicleState.READY_FOR_SERVICE) {
+        if (!isWithdrawnWorkflowState())
             return rejected(Action.RETIRE, "Cannot retire vehicle from state " + state);
-        }
         return transitioned(new VehicleTracker(
                 vehicleId, vehicleType, VehicleState.RETIRED, lastKnownZone, false, null, at));
     }
 
+    private boolean isWithdrawnWorkflowState() {
+        return state == VehicleState.WITHDRAWN
+                || state == VehicleState.CHARGING
+                || state == VehicleState.REPAIRING
+                || state == VehicleState.READY_FOR_SERVICE;
+    }
+
     private TransitionResult<VehicleTracker, Action> releaseReservation(Action action, Instant at) {
-        if (state != VehicleState.RESERVED) {
+        if (state != VehicleState.RESERVED)
             return rejected(action, "Cannot release reservation from state " + state);
-        }
         VehicleState nextState = batteryLowPending ? VehicleState.LOW_BATTERY : VehicleState.AVAILABLE;
         return transitioned(new VehicleTracker(
                 vehicleId, vehicleType, nextState, lastKnownZone, false, withdrawnAt, at));

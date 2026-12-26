@@ -17,23 +17,17 @@ public record ReservationRecord(
         Instant reservedAt) {
 
     public ReservationRecord {
-        if (reservationId == null || reservationId.isBlank()) {
+        if (reservationId == null || reservationId.isBlank())
             throw new IllegalArgumentException("reservationId must not be blank");
-        }
-        if (userId == null) {
+        if (userId == null)
             throw new IllegalArgumentException("userId must not be null");
-        }
-        if (vehicleId == null) {
+        if (vehicleId == null)
             throw new IllegalArgumentException("vehicleId must not be null");
-        }
-        if (vehicleType == null) {
+        if (vehicleType == null)
             throw new IllegalArgumentException("vehicleType must not be null");
-        }
-        if (zoneId == null) {
+        if (zoneId == null)
             throw new IllegalArgumentException("zoneId must not be null");
-        }
-        if (reservedAt == null) {
+        if (reservedAt == null)
             throw new IllegalArgumentException("reservedAt must not be null");
-        }
     }
 }

@@ -8,9 +8,8 @@ public enum VehicleType {
     SCOOTER;
 
     public static ParseResult<VehicleType> parse(String raw) {
-        if (raw == null || raw.isBlank()) {
+        if (raw == null || raw.isBlank())
             return new ParseResult.Invalid<>("must be one of: BIKE, SCOOTER");
-        }
         return switch (raw) {
             case "BIKE" -> new ParseResult.Valid<>(BIKE);
             case "SCOOTER" -> new ParseResult.Valid<>(SCOOTER);

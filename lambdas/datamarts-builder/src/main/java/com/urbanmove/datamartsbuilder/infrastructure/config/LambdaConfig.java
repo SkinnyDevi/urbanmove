@@ -24,25 +24,20 @@ public record LambdaConfig(
         requireText(analyticsTable, "ANALYTICS_TABLE");
         requireText(awsRegion, "AWS_REGION");
         Objects.requireNonNull(awsEndpoint, "awsEndpoint");
-        if (dedupTtlDays < 1) {
+        if (dedupTtlDays < 1)
             throw new IllegalArgumentException("DEDUP_TTL_DAYS must be at least 1");
-        }
 
         Objects.requireNonNull(attemptTimeout, "attemptTimeout");
         Objects.requireNonNull(callTimeout, "callTimeout");
         Objects.requireNonNull(safetyMargin, "safetyMargin");
-        if (attemptTimeout.isZero() || attemptTimeout.isNegative() || attemptTimeout.compareTo(MAX_TIMEOUT) > 0) {
+        if (attemptTimeout.isZero() || attemptTimeout.isNegative() || attemptTimeout.compareTo(MAX_TIMEOUT) > 0)
             throw new IllegalArgumentException("ATTEMPT_TIMEOUT_MS must be between 1 and 3000 (AGENTS.md §6.4)");
-        }
-        if (callTimeout.isZero() || callTimeout.isNegative() || callTimeout.compareTo(MAX_TIMEOUT) > 0) {
+        if (callTimeout.isZero() || callTimeout.isNegative() || callTimeout.compareTo(MAX_TIMEOUT) > 0)
             throw new IllegalArgumentException("CALL_TIMEOUT_MS must be between 1 and 3000 (AGENTS.md §6.4)");
-        }
-        if (callTimeout.compareTo(attemptTimeout) < 0) {
+        if (callTimeout.compareTo(attemptTimeout) < 0)
             throw new IllegalArgumentException("CALL_TIMEOUT_MS must be >= ATTEMPT_TIMEOUT_MS");
-        }
-        if (safetyMargin.isNegative()) {
+        if (safetyMargin.isNegative())
             throw new IllegalArgumentException("SAFETY_MARGIN_MS must be non-negative");
-        }
     }
 
     public static LambdaConfig fromEnvironment(Map<String, String> env) {
@@ -65,16 +60,14 @@ public record LambdaConfig(
 
     private static String required(Map<String, String> env, String name) {
         String value = env.get(name);
-        if (value == null || value.isBlank()) {
+        if (value == null || value.isBlank())
             throw new IllegalStateException("Missing required environment variable " + name);
-        }
 		
         return value.trim();
     }
 
     private static void requireText(String value, String name) {
-        if (value == null || value.isBlank()) {
+        if (value == null || value.isBlank())
             throw new IllegalArgumentException(name + " must not be blank");
-        }
     }
 }

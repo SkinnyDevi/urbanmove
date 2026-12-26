@@ -20,9 +20,8 @@ public final class GetUsersDataMartUseCase implements GetUsersDataMart {
 
     @Override
     public Result execute(Query query) {
-        if (query.caller() == null || !query.caller().hasRole(Role.ADMIN)) {
+        if (query.caller() == null || !query.caller().hasRole(Role.ADMIN))
             return new Result.Forbidden();
-        }
         PeriodType periodType = query.periodType() != null ? query.periodType() : PeriodType.DAY;
         UserSortField sortBy = query.sortBy() != null ? query.sortBy() : UserSortField.RIDES_COUNT;
         int limit = query.limit() > 0 ? query.limit() : DEFAULT_LIMIT;

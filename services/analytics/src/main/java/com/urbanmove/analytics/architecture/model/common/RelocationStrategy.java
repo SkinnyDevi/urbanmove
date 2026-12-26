@@ -8,9 +8,8 @@ public enum RelocationStrategy {
     PREDICTIVE_MODEL;
 
     public static ParseResult<RelocationStrategy> parse(String raw) {
-        if (raw == null || raw.isBlank()) {
+        if (raw == null || raw.isBlank())
             return new ParseResult.Invalid<>("must be one of: THRESHOLD_RULE, PREDICTIVE_MODEL");
-        }
         return switch (raw) {
             case "THRESHOLD_RULE" -> new ParseResult.Valid<>(THRESHOLD_RULE);
             case "PREDICTIVE_MODEL" -> new ParseResult.Valid<>(PREDICTIVE_MODEL);

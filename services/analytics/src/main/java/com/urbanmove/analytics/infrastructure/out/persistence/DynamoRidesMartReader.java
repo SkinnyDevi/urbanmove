@@ -39,9 +39,7 @@ public final class DynamoRidesMartReader implements RidesMartReader {
             ZoneId destinationZoneId,
             VehicleType vehicleType,
             TimeSlotLabel timeSlot) {
-        PeriodId targetPeriod = period != null
-                ? period
-                : AnalyticsItems.resolveLatestPeriod(dynamo, tableName, periodType).orElse(PeriodId.ALL);
+        PeriodId targetPeriod = AnalyticsItems.resolveTargetPeriod(dynamo, tableName, periodType, period);
         List<Map<String, AttributeValue>> rawItems = AnalyticsItems.queryByPk(
                 dynamo, tableName, AnalyticsTable.ridesPk(periodType, targetPeriod));
         Instant generatedAt = AnalyticsItems.latestGeneratedAt(rawItems, clock.instant()).orElse(clock.instant());
@@ -49,27 +47,23 @@ public final class DynamoRidesMartReader implements RidesMartReader {
         List<RideMetrics> items = new ArrayList<>();
         for (Map<String, AttributeValue> item : rawItems) {
             RideMetrics metrics = AnalyticsItems.ridesFromItem(item);
-            if (originZoneId != null && !originZoneId.equals(metrics.originZoneId())) {
+            if (originZoneId != null && !originZoneId.equals(metrics.originZoneId()))
                 continue;
-            }
-            if (destinationZoneId != null && !destinationZoneId.equals(metrics.destinationZoneId())) {
+            if (destinationZoneId != null && !destinationZoneId.equals(metrics.destinationZoneId()))
                 continue;
-            }
-            if (vehicleType != null && !vehicleType.equals(metrics.vehicleType())) {
+            if (vehicleType != null && !vehicleType.equals(metrics.vehicleType()))
                 continue;
-            }
-            if (timeSlot != null && !timeSlot.equals(metrics.timeSlotLabel())) {
+            if (timeSlot != null && !timeSlot.equals(metrics.timeSlotLabel()))
                 continue;
-            }
             items.add(metrics);
         }
 
         items.sort(Comparator
                 .comparingInt(RideMetrics::ridesCount).reversed()
-                .thenComparing(m -> m.originZoneId().value())
-                .thenComparing(m -> m.destinationZoneId().value())
-                .thenComparing(m -> m.timeSlotLabel().value())
-                .thenComparing(m -> m.vehicleType().name()));
+                .thenComparing(metrics -> metrics.originZoneId().value())
+                .thenComparing(metrics -> metrics.destinationZoneId().value())
+                .thenComparing(metrics -> metrics.timeSlotLabel().value())
+                .thenComparing(metrics -> metrics.vehicleType().name()));
 
         return new RidesView(periodType, targetPeriod, generatedAt, items);
     }

@@ -13,13 +13,11 @@ public record FleetMart(
         List<FleetStateBreakdown> items) {
 
     public FleetMart {
-        if (snapshotAt == null) {
+        if (snapshotAt == null)
             throw new IllegalArgumentException("snapshotAt must not be null");
-        }
 
-        if (generatedAt == null) {
+        if (generatedAt == null)
             throw new IllegalArgumentException("generatedAt must not be null");
-        }
 
         items = items == null ? List.of() : List.copyOf(items);
     }
@@ -40,13 +38,11 @@ public record FleetMart(
             int activeFleetCount) {
 
         public FleetStateBreakdown {
-            if (zoneId == null) {
+            if (zoneId == null)
                 throw new IllegalArgumentException("zoneId must not be null (use ZoneRef.NONE)");
-            }
 			
-            if (vehicleType == null) {
+            if (vehicleType == null)
                 throw new IllegalArgumentException("vehicleType must not be null");
-            }
 			
             if (availableCount < 0 || reservedCount < 0 || inUseCount < 0 || lowBatteryCount < 0
                     || withdrawnCount < 0 || chargingCount < 0 || repairingCount < 0

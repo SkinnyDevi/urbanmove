@@ -20,18 +20,14 @@ public record ServiceConfig(
         Objects.requireNonNull(awsRegion, "awsRegion");
         Objects.requireNonNull(dynamoTable, "dynamoTable");
         Objects.requireNonNull(jwtSecret, "jwtSecret");
-        if (serviceName.isBlank()) {
+        if (serviceName.isBlank())
             throw new IllegalArgumentException("serviceName must not be blank");
-        }
-        if (port < 0 || port > 65535) {
+        if (port < 0 || port > 65535)
             throw new IllegalArgumentException("Invalid port: " + port);
-        }
-        if (awsRegion.isBlank()) {
+        if (awsRegion.isBlank())
             throw new IllegalArgumentException("awsRegion must not be blank");
-        }
-        if (dynamoTable.isBlank()) {
+        if (dynamoTable.isBlank())
             throw new IllegalArgumentException("dynamoTable must not be blank");
-        }
         JwtSecretPolicy.validate(jwtSecret);
     }
 
@@ -53,9 +49,8 @@ public record ServiceConfig(
 
     private static String required(Map<String, String> env, String name) {
         String value = env.get(name);
-        if (value == null || value.isBlank()) {
+        if (value == null || value.isBlank())
             throw new IllegalStateException("Missing required environment variable " + name);
-        }
         return value;
     }
 

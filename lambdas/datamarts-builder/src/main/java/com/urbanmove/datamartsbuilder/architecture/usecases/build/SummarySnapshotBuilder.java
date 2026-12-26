@@ -41,7 +41,8 @@ final class SummarySnapshotBuilder {
         Map<PeriodKey, OperationsMart> opsByPeriod = mapByPeriod(operationsMarts, OperationsMart::periodKey);
 
         Set<PeriodKey> allPeriods = new TreeSet<>(
-                Comparator.comparing((PeriodKey pk) -> pk.periodType().name()).thenComparing(PeriodKey::period));
+                Comparator.comparing((PeriodKey periodKey) -> periodKey.periodType().name())
+                        .thenComparing(PeriodKey::period));
         allPeriods.addAll(usersByPeriod.keySet());
         allPeriods.addAll(resByPeriod.keySet());
         allPeriods.addAll(ridesByPeriod.keySet());
@@ -68,9 +69,8 @@ final class SummarySnapshotBuilder {
     private static <T> Map<PeriodKey, T> mapByPeriod(
             List<T> marts, java.util.function.Function<T, PeriodKey> keyFn) {
         Map<PeriodKey, T> map = new HashMap<>();
-        for (T mart : marts) {
+        for (T mart : marts)
             map.put(keyFn.apply(mart), mart);
-        }
 
         return map;
     }
@@ -97,9 +97,8 @@ final class SummarySnapshotBuilder {
     }
 
     private static SummarySnapshot.UsersSummary summarizeUsers(UsersMart mart) {
-        if (mart == null) {
+        if (mart == null)
             return SummarySnapshot.UsersSummary.ZERO;
-        }
 
         return new SummarySnapshot.UsersSummary(
                 mart.summary().registeredUsersCount(),
@@ -107,17 +106,16 @@ final class SummarySnapshotBuilder {
     }
 
     private static SummarySnapshot.ReservationsSummary summarizeReservations(ReservationsMart mart) {
-        if (mart == null) {
+        if (mart == null)
             return SummarySnapshot.ReservationsSummary.ZERO;
-        }
 
         int created = 0;
         int expired = 0;
         int cancelled = 0;
-        for (ReservationsMart.ReservationMetrics m : mart.items()) {
-            created += m.createdCount();
-            expired += m.expiredCount();
-            cancelled += m.cancelledCount();
+        for (ReservationsMart.ReservationMetrics metrics : mart.items()) {
+            created += metrics.createdCount();
+            expired += metrics.expiredCount();
+            cancelled += metrics.cancelledCount();
         }
 
         double expirationRate = created == 0 ? 0.0 : Math.min(1.0, (double) expired / created);
@@ -126,17 +124,16 @@ final class SummarySnapshotBuilder {
     }
 
     private static SummarySnapshot.RidesSummary summarizeRides(RidesMart mart) {
-        if (mart == null) {
+        if (mart == null)
             return SummarySnapshot.RidesSummary.ZERO;
-        }
 
         int rides = 0;
         long totalDurationSeconds = 0;
         double totalRevenue = 0.0;
-        for (RidesMart.RideMetrics m : mart.items()) {
-            rides += m.ridesCount();
-            totalDurationSeconds += m.totalDurationSeconds();
-            totalRevenue += m.totalRevenueEur();
+        for (RidesMart.RideMetrics metrics : mart.items()) {
+            rides += metrics.ridesCount();
+            totalDurationSeconds += metrics.totalDurationSeconds();
+            totalRevenue += metrics.totalRevenueEur();
         }
 
         double avgDurationMinutes = rides == 0 ? 0.0 : (totalDurationSeconds / 60.0) / rides;
@@ -145,19 +142,18 @@ final class SummarySnapshotBuilder {
     }
 
     private static SummarySnapshot.MaintenanceSummary summarizeMaintenance(MaintenanceMart mart) {
-        if (mart == null) {
+        if (mart == null)
             return SummarySnapshot.MaintenanceSummary.ZERO;
-        }
 
         int lowBatteryPending = 0;
         int withdrawnPending = 0;
         int completedOrders = 0;
         long totalOutSeconds = 0;
-        for (MaintenanceMart.MaintenanceMetrics m : mart.items()) {
-            lowBatteryPending += m.lowBatteryPendingCount();
-            withdrawnPending += m.withdrawnPendingCount();
-            completedOrders += m.completedOrdersCount();
-            totalOutSeconds += m.totalOutOfServiceSeconds();
+        for (MaintenanceMart.MaintenanceMetrics metrics : mart.items()) {
+            lowBatteryPending += metrics.lowBatteryPendingCount();
+            withdrawnPending += metrics.withdrawnPendingCount();
+            completedOrders += metrics.completedOrdersCount();
+            totalOutSeconds += metrics.totalOutOfServiceSeconds();
         }
 
         double mttrHours = completedOrders == 0 ? 0.0 : (totalOutSeconds / 3600.0) / completedOrders;
@@ -166,19 +162,18 @@ final class SummarySnapshotBuilder {
     }
 
     private static SummarySnapshot.OperationsSummary summarizeOperations(OperationsMart mart) {
-        if (mart == null) {
+        if (mart == null)
             return SummarySnapshot.OperationsSummary.ZERO;
-        }
 
         int created = 0;
         int completed = 0;
         int pending = 0;
         long totalDelay = 0;
-        for (OperationsMart.OperationsMetrics m : mart.items()) {
-            created += m.ordersCreatedCount();
-            completed += m.ordersCompletedCount();
-            pending += m.ordersPendingCount();
-            totalDelay += m.totalDelaySeconds();
+        for (OperationsMart.OperationsMetrics metrics : mart.items()) {
+            created += metrics.ordersCreatedCount();
+            completed += metrics.ordersCompletedCount();
+            pending += metrics.ordersPendingCount();
+            totalDelay += metrics.totalDelaySeconds();
         }
 
         double avgDelay = completed == 0 ? 0.0 : (double) totalDelay / completed;
@@ -191,13 +186,12 @@ final class SummarySnapshotBuilder {
         for (DemandMart.DemandSlot slot : demandByType.items()) {
             if (periodKey.periodType() == PeriodType.ALL
                     || PeriodKey.forInstant(periodKey.periodType(), slot.start()).equals(periodKey)) {
-                if (slot.hotspot()) {
+                if (slot.hotspot())
                     hotspots++;
-                }
                 totalSignals += slot.demandSignals();
             }
         }
-		
+
         return new SummarySnapshot.DemandSummary(hotspots, totalSignals);
     }
 }

@@ -11,9 +11,8 @@ public enum MaintenanceWork {
     INSPECTION;
 
     public static ParseResult<MaintenanceWork> parse(String raw) {
-        if (raw == null || raw.isBlank()) {
+        if (raw == null || raw.isBlank())
             return new ParseResult.Invalid<>("maintenanceWork must not be blank");
-        }
 		
         return switch (raw.trim().toUpperCase(Locale.ROOT)) {
             case "RECHARGE" -> new ParseResult.Valid<>(RECHARGE);

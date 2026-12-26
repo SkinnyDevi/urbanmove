@@ -12,9 +12,8 @@ public enum PeriodType {
     ALL;
 
     public static ParseResult<PeriodType> parse(String raw) {
-        if (raw == null || raw.isBlank()) {
+        if (raw == null || raw.isBlank())
             return new ParseResult.Invalid<>("periodType must not be blank");
-        }
 		
         return switch (raw.trim().toUpperCase(Locale.ROOT)) {
             case "DAY" -> new ParseResult.Valid<>(DAY);

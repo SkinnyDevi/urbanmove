@@ -39,18 +39,16 @@ public final class EventOrdering {
     }
 
     public static int priorityOf(String eventType) {
-        if (eventType == null) {
+        if (eventType == null)
             return DEFAULT_PRIORITY;
-        }
 
         return EVENT_PRIORITIES.getOrDefault(eventType, DEFAULT_PRIORITY);
     }
 
     public static List<TrustedEvent> sort(List<TrustedEvent> events) {
-        if (events == null || events.isEmpty()) {
+        if (events == null || events.isEmpty())
             return List.of();
-        }
-		
+
         return events.stream().sorted(COMPARATOR).toList();
     }
 }

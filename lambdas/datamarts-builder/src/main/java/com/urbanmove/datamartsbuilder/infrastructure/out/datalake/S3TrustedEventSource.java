@@ -48,9 +48,8 @@ public final class S3TrustedEventSource implements TrustedEventSource {
         Objects.requireNonNull(keys, "keys");
         List<TrustedEvent> events = new ArrayList<>();
         for (String key : keys) {
-            if (key == null || key.isBlank() || !key.endsWith(".jsonl")) {
+            if (key == null || key.isBlank() || !key.endsWith(".jsonl"))
                 continue;
-            }
 
             GetObjectRequest request = GetObjectRequest.builder()
                     .bucket(bucket)
@@ -58,8 +57,8 @@ public final class S3TrustedEventSource implements TrustedEventSource {
                     .build();
             try (InputStream stream = s3.getObject(request)) {
                 events.addAll(parseJsonl(stream, key));
-            } catch (SdkException | IOException e) {
-                throw new StorageUnavailableException("S3 getObject failed for key " + key, e);
+            } catch (SdkException | IOException exception) {
+                throw new StorageUnavailableException("S3 getObject failed for key " + key, exception);
             }
         }
 
@@ -75,19 +74,15 @@ public final class S3TrustedEventSource implements TrustedEventSource {
                     .bucket(bucket)
                     .prefix(prefix)
                     .build();
-            for (var page : s3.listObjectsV2Paginator(request)) {
-                for (S3Object object : page.contents()) {
-                    if (object.key() != null && object.key().endsWith(".jsonl")) {
+            for (var page : s3.listObjectsV2Paginator(request))
+                for (S3Object object : page.contents())
+                    if (object.key() != null && object.key().endsWith(".jsonl"))
                         keys.add(object.key());
-                    }
-                }
-            }
-        } catch (SdkException e) {
-            throw new StorageUnavailableException("S3 listObjectsV2 failed for prefix " + prefix, e);
+        } catch (SdkException exception) {
+            throw new StorageUnavailableException("S3 listObjectsV2 failed for prefix " + prefix, exception);
         }
-        if (keys.isEmpty()) {
+        if (keys.isEmpty())
             return List.of();
-        }
 
         keys.sort(String::compareTo);
         return readByKeys(keys);
@@ -102,9 +97,8 @@ public final class S3TrustedEventSource implements TrustedEventSource {
             int lineNumber = 0;
             while ((line = reader.readLine()) != null) {
                 lineNumber++;
-                if (line.isBlank()) {
+                if (line.isBlank())
                     continue;
-                }
                 parseLine(line, key, lineNumber).ifPresent(parsed::add);
             }
         }
@@ -115,9 +109,8 @@ public final class S3TrustedEventSource implements TrustedEventSource {
     private java.util.Optional<TrustedEvent> parseLine(String line, String key, int lineNumber) {
         try {
             JsonNode root = json.readTree(line);
-            if (root == null || !root.isObject()) {
+            if (root == null || !root.isObject())
                 throw new IllegalArgumentException("JSONL line must be a JSON object");
-            }
             String eventId = requiredText(root, "eventId");
             Instant timestamp = Instant.parse(requiredText(root, "timestamp"));
             String source = requiredText(root, "source");
@@ -126,31 +119,28 @@ public final class S3TrustedEventSource implements TrustedEventSource {
             String correlationId = requiredText(root, "correlationId");
 
             JsonNode payloadNode = root.get("payload");
-            if (payloadNode == null || !payloadNode.isObject()) {
+            if (payloadNode == null || !payloadNode.isObject())
                 throw new IllegalArgumentException("payload must be a JSON object");
-            }
             Map<String, Object> payload = json.convertValue(payloadNode, MAP_TYPE);
 
             Instant ingestedAt = timestamp;
             JsonNode ingestedAtNode = root.get("ingestedAt");
-            if (ingestedAtNode != null && ingestedAtNode.isTextual() && !ingestedAtNode.asText().isBlank()) {
+            if (ingestedAtNode != null && ingestedAtNode.isTextual() && !ingestedAtNode.asText().isBlank())
                 ingestedAt = Instant.parse(ingestedAtNode.asText().trim());
-            }
 
             boolean piiPseudonymized = false;
             JsonNode piiNode = root.get("piiPseudonymized");
-            if (piiNode != null && piiNode.isBoolean()) {
+            if (piiNode != null && piiNode.isBoolean())
                 piiPseudonymized = piiNode.asBoolean();
-            }
 
             EventEnvelope envelope = new EventEnvelope(
                     eventId, timestamp, source, eventType, schemaVersion, correlationId);
             return java.util.Optional.of(new TrustedEvent(envelope, ingestedAt, piiPseudonymized, payload));
-        } catch (Exception e) {
+        } catch (Exception exception) {
             log.atError()
                     .addKeyValue("key", key)
                     .addKeyValue("lineNumber", lineNumber)
-                    .addKeyValue("reason", e.getMessage())
+                    .addKeyValue("reason", exception.getMessage())
                     .log("Skipping malformed event line in datalake object");
             return java.util.Optional.empty();
         }
@@ -158,10 +148,9 @@ public final class S3TrustedEventSource implements TrustedEventSource {
 
     private static String requiredText(JsonNode root, String field) {
         JsonNode node = root.get(field);
-        if (node == null || !node.isTextual() || node.asText().isBlank()) {
+        if (node == null || !node.isTextual() || node.asText().isBlank())
             throw new IllegalArgumentException("Missing or blank field: " + field);
-        }
-		
+
         return node.asText().trim();
     }
 }

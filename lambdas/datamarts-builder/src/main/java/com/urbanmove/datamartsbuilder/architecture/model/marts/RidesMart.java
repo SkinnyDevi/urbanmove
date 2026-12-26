@@ -14,13 +14,11 @@ public record RidesMart(
         List<RideMetrics> items) {
 
     public RidesMart {
-        if (periodKey == null) {
+        if (periodKey == null)
             throw new IllegalArgumentException("periodKey must not be null");
-        }
 
-        if (generatedAt == null) {
+        if (generatedAt == null)
             throw new IllegalArgumentException("generatedAt must not be null");
-        }
 
         items = items == null ? List.of() : List.copyOf(items);
     }
@@ -40,17 +38,14 @@ public record RidesMart(
             double avgCostEur) {
 
         public RideMetrics {
-            if (originZoneId == null || destinationZoneId == null) {
+            if (originZoneId == null || destinationZoneId == null)
                 throw new IllegalArgumentException("originZoneId and destinationZoneId must not be null");
-            }
 
-            if (vehicleType == null) {
+            if (vehicleType == null)
                 throw new IllegalArgumentException("vehicleType must not be null");
-            }
 
-            if (timeSlotLabel == null || timeSlotLabel.isBlank()) {
+            if (timeSlotLabel == null || timeSlotLabel.isBlank())
                 throw new IllegalArgumentException("timeSlotLabel must not be blank");
-            }
 
             if (ridesCount < 0 || totalDurationSeconds < 0 || avgDurationSeconds < 0
                     || avgDurationMinutes < 0 || totalRevenueEur < 0 || avgCostEur < 0) {

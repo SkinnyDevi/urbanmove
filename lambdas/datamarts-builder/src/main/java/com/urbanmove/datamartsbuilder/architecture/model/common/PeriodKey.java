@@ -18,9 +18,8 @@ public record PeriodKey(PeriodType periodType, String period) {
     private static final PeriodKey ALL_KEY = new PeriodKey(PeriodType.ALL, "ALL");
 
     public PeriodKey {
-        if (validate(periodType, period) instanceof ParseResult.Invalid<String> invalid) {
+        if (validate(periodType, period) instanceof ParseResult.Invalid<String> invalid)
             throw new IllegalArgumentException("Invalid periodKey: " + invalid.reason());
-        }
 
         period = period.trim();
     }
@@ -30,17 +29,14 @@ public record PeriodKey(PeriodType periodType, String period) {
     }
 
     public static PeriodKey forInstant(PeriodType periodType, Instant instant) {
-        if (periodType == null) {
+        if (periodType == null)
             throw new IllegalArgumentException("periodType must not be null");
-        }
 
-        if (instant == null) {
+        if (instant == null)
             throw new IllegalArgumentException("instant must not be null");
-        }
 
-        if (periodType == PeriodType.ALL) {
+        if (periodType == PeriodType.ALL)
             return ALL_KEY;
-        }
 
         ZonedDateTime utc = instant.atZone(ZoneOffset.UTC);
         return switch (periodType) {
@@ -68,13 +64,11 @@ public record PeriodKey(PeriodType periodType, String period) {
     }
 
     private static ParseResult<String> validate(PeriodType periodType, String rawPeriod) {
-        if (periodType == null) {
+        if (periodType == null)
             return new ParseResult.Invalid<>("periodType must not be null");
-        }
 
-        if (rawPeriod == null || rawPeriod.isBlank()) {
+        if (rawPeriod == null || rawPeriod.isBlank())
             return new ParseResult.Invalid<>("period must not be blank");
-        }
         
 		String trimmed = rawPeriod.trim();
         boolean valid = switch (periodType) {
@@ -84,9 +78,8 @@ public record PeriodKey(PeriodType periodType, String period) {
             case ALL -> "ALL".equals(trimmed);
         };
 
-        if (!valid) {
+        if (!valid)
             return new ParseResult.Invalid<>("period format does not match " + periodType);
-        }
         
 		return new ParseResult.Valid<>(trimmed);
     }

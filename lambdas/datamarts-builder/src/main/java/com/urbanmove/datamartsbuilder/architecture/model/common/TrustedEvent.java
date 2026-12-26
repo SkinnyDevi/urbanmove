@@ -13,17 +13,14 @@ public record TrustedEvent(
         Map<String, Object> payload) {
 
     public TrustedEvent {
-        if (envelope == null) {
+        if (envelope == null)
             throw new IllegalArgumentException("envelope must not be null");
-        }
 
-        if (ingestedAt == null) {
+        if (ingestedAt == null)
             throw new IllegalArgumentException("ingestedAt must not be null");
-        }
 
-        if (payload == null) {
+        if (payload == null)
             throw new IllegalArgumentException("payload must not be null");
-        }
 		
         payload = Collections.unmodifiableMap(new LinkedHashMap<>(payload));
     }

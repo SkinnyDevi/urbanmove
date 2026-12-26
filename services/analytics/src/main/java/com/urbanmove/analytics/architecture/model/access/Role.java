@@ -19,9 +19,8 @@ public enum Role {
     }
 
     public static ParseResult<Role> parse(String raw) {
-        if (raw == null || raw.isBlank()) {
+        if (raw == null || raw.isBlank())
             return new ParseResult.Invalid<>("must be one of: user, maintenance, admin");
-        }
         return switch (raw) {
             case "user" -> new ParseResult.Valid<>(USER);
             case "maintenance" -> new ParseResult.Valid<>(MAINTENANCE);

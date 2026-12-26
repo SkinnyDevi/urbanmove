@@ -21,9 +21,8 @@ public enum UserRole {
     }
 
     public static ParseResult<UserRole> parse(String raw) {
-        if (raw == null || raw.isBlank()) {
+        if (raw == null || raw.isBlank())
             return new ParseResult.Invalid<>("role must not be blank");
-        }
 		
         return switch (raw.trim().toLowerCase(Locale.ROOT)) {
             case "user" -> new ParseResult.Valid<>(USER);

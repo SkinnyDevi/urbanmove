@@ -57,123 +57,162 @@ final class MaintenanceMartAggregator {
             List<TrustedEvent> sortedEvents,
             Map<VehicleId, VehicleTracker> finalFleet,
             Instant generatedAt) {
+        Map<BucketKey, PendingCounts> pendingByBucket = countPendingByBucket(finalFleet);
+        Map<PeriodKey, Map<BucketKey, Accumulator>> byPeriod = accumulateMaintenanceEvents(sortedEvents);
+        ensureAllPeriodBuckets(byPeriod, pendingByBucket);
+        return buildMaintenanceMarts(byPeriod, pendingByBucket, generatedAt);
+    }
 
+    private static Map<BucketKey, PendingCounts> countPendingByBucket(Map<VehicleId, VehicleTracker> finalFleet) {
         Map<BucketKey, PendingCounts> pendingByBucket = new HashMap<>();
         for (VehicleTracker tracker : finalFleet.values()) {
-            if (tracker.lastKnownZone() instanceof ZoneId zoneId) {
-                if (tracker.state() == VehicleState.LOW_BATTERY) {
-                    pendingByBucket.computeIfAbsent(
-                            new BucketKey(zoneId, tracker.vehicleType()), ignored -> new PendingCounts())
-                            .lowBattery++;
-                } else if (tracker.state() == VehicleState.WITHDRAWN
-                        || tracker.state() == VehicleState.CHARGING
-                        || tracker.state() == VehicleState.REPAIRING
-                        || tracker.state() == VehicleState.READY_FOR_SERVICE) {
-                    pendingByBucket.computeIfAbsent(
-                            new BucketKey(zoneId, tracker.vehicleType()), ignored -> new PendingCounts())
-                            .withdrawn++;
-                }
-            }
+            if (!(tracker.lastKnownZone() instanceof ZoneId zoneId))
+                continue;
+            BucketKey bucketKey = new BucketKey(zoneId, tracker.vehicleType());
+            if (tracker.state() == VehicleState.LOW_BATTERY)
+                pendingByBucket.computeIfAbsent(bucketKey, ignored -> new PendingCounts()).lowBattery++;
+            else if (isWithdrawnWorkflowState(tracker.state()))
+                pendingByBucket.computeIfAbsent(bucketKey, ignored -> new PendingCounts()).withdrawn++;
         }
+        return pendingByBucket;
+    }
 
+    private static boolean isWithdrawnWorkflowState(VehicleState state) {
+        return state == VehicleState.WITHDRAWN
+                || state == VehicleState.CHARGING
+                || state == VehicleState.REPAIRING
+                || state == VehicleState.READY_FOR_SERVICE;
+    }
+
+    private static Map<PeriodKey, Map<BucketKey, Accumulator>> accumulateMaintenanceEvents(
+            List<TrustedEvent> sortedEvents) {
         Map<PeriodKey, Map<BucketKey, Accumulator>> byPeriod = new TreeMap<>(
-                Comparator.comparing((PeriodKey pk) -> pk.periodType().name()).thenComparing(PeriodKey::period));
+                Comparator.comparing((PeriodKey periodKey) -> periodKey.periodType().name())
+                        .thenComparing(PeriodKey::period));
 
-        for (TrustedEvent event : sortedEvents) {
-            Map<String, Object> payload = event.payload();
-            switch (event.eventType()) {
-                case "VehicleBatteryLow" -> {
-                    BucketKey bk = new BucketKey(
-                            PayloadReader.zoneId(payload, "zoneId"),
-                            PayloadReader.vehicleType(payload, "vehicleType"));
-                    for (PeriodType pt : PeriodType.values()) {
-                        accumulator(byPeriod, PeriodKey.forInstant(pt, event.timestamp()), bk)
-                                .lowBatteryAlerts++;
-                    }
-                }
-                case "VehicleWithdrawnForMaintenance" -> {
-                    BucketKey bk = new BucketKey(
-                            PayloadReader.zoneId(payload, "zoneId"),
-                            PayloadReader.vehicleType(payload, "vehicleType"));
-                    MaintenanceReason reason = PayloadReader.maintenanceReason(payload, "reason");
-                    for (PeriodType pt : PeriodType.values()) {
-                        Accumulator acc = accumulator(byPeriod, PeriodKey.forInstant(pt, event.timestamp()), bk);
-                        switch (reason) {
-                            case LOW_BATTERY -> acc.reasonLowBattery++;
-                            case BREAKDOWN -> acc.reasonBreakdown++;
-                            case EXCESS_USAGE -> acc.reasonExcessUsage++;
-                            case INSPECTION -> acc.reasonInspection++;
-                            case VANDALISM -> acc.reasonVandalism++;
-                        }
-                    }
-                }
-                case "VehicleReturnedToService" -> {
-                    BucketKey bk = new BucketKey(
-                            PayloadReader.zoneId(payload, "zoneId"),
-                            PayloadReader.vehicleType(payload, "vehicleType"));
-                    List<MaintenanceWork> works = PayloadReader.maintenanceWorkList(payload, "workPerformed");
-                    long outSeconds = Math.max(0L, PayloadReader.requiredLong(payload, "outOfServiceSeconds"));
-                    for (PeriodType pt : PeriodType.values()) {
-                        Accumulator acc = accumulator(byPeriod, PeriodKey.forInstant(pt, event.timestamp()), bk);
-                        acc.completedOrders++;
-                        acc.totalOutOfServiceSeconds += outSeconds;
-                        for (MaintenanceWork work : works) {
-                            switch (work) {
-                                case RECHARGE -> acc.workRecharge++;
-                                case REPAIR -> acc.workRepair++;
-                                case INSPECTION -> acc.workInspection++;
-                            }
-                        }
-                    }
-                }
-                default -> {
-                    // VehicleRetired actualiza la instantánea finalFleet sin distorsionar completedOrders ni MTTR.
-                }
+        for (TrustedEvent event : sortedEvents)
+            accumulateMaintenanceEvent(event, byPeriod);
+
+        return byPeriod;
+    }
+
+    private static void accumulateMaintenanceEvent(
+            TrustedEvent event,
+            Map<PeriodKey, Map<BucketKey, Accumulator>> byPeriod) {
+        Map<String, Object> payload = event.payload();
+        switch (event.eventType()) {
+            case "VehicleBatteryLow" -> {
+                BucketKey bucketKey = zoneTypeBucket(payload);
+                for (PeriodType periodType : PeriodType.values())
+                    accumulator(byPeriod, PeriodKey.forInstant(periodType, event.timestamp()), bucketKey)
+                            .lowBatteryAlerts++;
+            }
+            case "VehicleWithdrawnForMaintenance" -> recordWithdrawal(event, payload, byPeriod);
+            case "VehicleReturnedToService" -> recordReturnToService(event, payload, byPeriod);
+            default -> {
             }
         }
+    }
 
-        if (!pendingByBucket.isEmpty()) {
-            Map<BucketKey, Accumulator> allMap = byPeriod.computeIfAbsent(PeriodKey.all(), ignored -> new TreeMap<>());
-            for (BucketKey bk : pendingByBucket.keySet()) {
-                allMap.computeIfAbsent(bk, ignored -> new Accumulator());
+    private static void recordWithdrawal(
+            TrustedEvent event,
+            Map<String, Object> payload,
+            Map<PeriodKey, Map<BucketKey, Accumulator>> byPeriod) {
+        BucketKey bucketKey = zoneTypeBucket(payload);
+        MaintenanceReason reason = PayloadReader.maintenanceReason(payload, "reason");
+        for (PeriodType periodType : PeriodType.values()) {
+            Accumulator acc = accumulator(byPeriod, PeriodKey.forInstant(periodType, event.timestamp()), bucketKey);
+            switch (reason) {
+                case LOW_BATTERY -> acc.reasonLowBattery++;
+                case BREAKDOWN -> acc.reasonBreakdown++;
+                case EXCESS_USAGE -> acc.reasonExcessUsage++;
+                case INSPECTION -> acc.reasonInspection++;
+                case VANDALISM -> acc.reasonVandalism++;
             }
         }
+    }
 
+    private static void recordReturnToService(
+            TrustedEvent event,
+            Map<String, Object> payload,
+            Map<PeriodKey, Map<BucketKey, Accumulator>> byPeriod) {
+        BucketKey bucketKey = zoneTypeBucket(payload);
+        List<MaintenanceWork> works = PayloadReader.maintenanceWorkList(payload, "workPerformed");
+        long outSeconds = Math.max(0L, PayloadReader.requiredLong(payload, "outOfServiceSeconds"));
+        for (PeriodType periodType : PeriodType.values()) {
+            Accumulator acc = accumulator(byPeriod, PeriodKey.forInstant(periodType, event.timestamp()), bucketKey);
+            acc.completedOrders++;
+            acc.totalOutOfServiceSeconds += outSeconds;
+            for (MaintenanceWork work : works)
+                switch (work) {
+                    case RECHARGE -> acc.workRecharge++;
+                    case REPAIR -> acc.workRepair++;
+                    case INSPECTION -> acc.workInspection++;
+                }
+        }
+    }
+
+    private static BucketKey zoneTypeBucket(Map<String, Object> payload) {
+        return new BucketKey(
+                PayloadReader.zoneId(payload, "zoneId"),
+                PayloadReader.vehicleType(payload, "vehicleType"));
+    }
+
+    private static void ensureAllPeriodBuckets(
+            Map<PeriodKey, Map<BucketKey, Accumulator>> byPeriod,
+            Map<BucketKey, PendingCounts> pendingByBucket) {
+        if (pendingByBucket.isEmpty())
+            return;
+        Map<BucketKey, Accumulator> allMap = byPeriod.computeIfAbsent(PeriodKey.all(), ignored -> new TreeMap<>());
+        for (BucketKey bucketKey : pendingByBucket.keySet())
+            allMap.computeIfAbsent(bucketKey, ignored -> new Accumulator());
+    }
+
+    private static List<MaintenanceMart> buildMaintenanceMarts(
+            Map<PeriodKey, Map<BucketKey, Accumulator>> byPeriod,
+            Map<BucketKey, PendingCounts> pendingByBucket,
+            Instant generatedAt) {
         List<MaintenanceMart> marts = new ArrayList<>(byPeriod.size());
         for (Map.Entry<PeriodKey, Map<BucketKey, Accumulator>> entry : byPeriod.entrySet()) {
             List<MaintenanceMetrics> items = new ArrayList<>(entry.getValue().size());
-            for (Map.Entry<BucketKey, Accumulator> bucketEntry : entry.getValue().entrySet()) {
-                BucketKey bk = bucketEntry.getKey();
-                Accumulator acc = bucketEntry.getValue();
-                PendingCounts pending = pendingByBucket.get(bk);
-                int lowPending = pending == null ? 0 : pending.lowBattery;
-                int withdrawnPending = pending == null ? 0 : pending.withdrawn;
-                double mttrSeconds = acc.completedOrders == 0
-                        ? 0.0
-                        : (double) acc.totalOutOfServiceSeconds / acc.completedOrders;
-                double mttrHours = mttrSeconds / 3600.0;
-
-                items.add(new MaintenanceMetrics(
-                        bk.zoneId(),
-                        bk.vehicleType(),
-                        acc.lowBatteryAlerts,
-                        lowPending,
-                        withdrawnPending,
-                        new WithdrawalsByReason(
-                                acc.reasonLowBattery,
-                                acc.reasonBreakdown,
-                                acc.reasonExcessUsage,
-                                acc.reasonInspection,
-                                acc.reasonVandalism),
-                        acc.completedOrders,
-                        new CompletedByWork(acc.workRecharge, acc.workRepair, acc.workInspection),
-                        acc.totalOutOfServiceSeconds,
-                        mttrSeconds,
-                        mttrHours));
-            }
+            for (Map.Entry<BucketKey, Accumulator> bucketEntry : entry.getValue().entrySet())
+                items.add(toMaintenanceMetrics(
+                        bucketEntry.getKey(),
+                        bucketEntry.getValue(),
+                        pendingByBucket.get(bucketEntry.getKey())));
             marts.add(new MaintenanceMart(entry.getKey(), generatedAt, items));
         }
         return marts;
+    }
+
+    private static MaintenanceMetrics toMaintenanceMetrics(
+            BucketKey bucketKey,
+            Accumulator accumulator,
+            PendingCounts pending) {
+        int lowPending = pending == null ? 0 : pending.lowBattery;
+        int withdrawnPending = pending == null ? 0 : pending.withdrawn;
+        double mttrSeconds = accumulator.completedOrders == 0
+                ? 0.0
+                : (double) accumulator.totalOutOfServiceSeconds / accumulator.completedOrders;
+        double mttrHours = mttrSeconds / 3600.0;
+
+        return new MaintenanceMetrics(
+                bucketKey.zoneId(),
+                bucketKey.vehicleType(),
+                accumulator.lowBatteryAlerts,
+                lowPending,
+                withdrawnPending,
+                new WithdrawalsByReason(
+                        accumulator.reasonLowBattery,
+                        accumulator.reasonBreakdown,
+                        accumulator.reasonExcessUsage,
+                        accumulator.reasonInspection,
+                        accumulator.reasonVandalism),
+                accumulator.completedOrders,
+                new CompletedByWork(accumulator.workRecharge, accumulator.workRepair, accumulator.workInspection),
+                accumulator.totalOutOfServiceSeconds,
+                mttrSeconds,
+                mttrHours);
     }
 
     private static Accumulator accumulator(

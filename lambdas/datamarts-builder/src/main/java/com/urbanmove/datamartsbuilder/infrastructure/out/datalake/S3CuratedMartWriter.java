@@ -132,23 +132,20 @@ public final class S3CuratedMartWriter implements CuratedMartWriter {
             timeSlot.put("start", UTC_ISO_MILLIS.format(slot.start()));
             timeSlot.put("end", UTC_ISO_MILLIS.format(slot.end()));
             item.put("zoneId", slot.zoneId().value());
-            if (slot.vehicleType() == null) {
+            if (slot.vehicleType() == null)
                 item.putNull("vehicleType");
-            } else {
+            else
                 item.put("vehicleType", slot.vehicleType().name());
-            }
             item.put("availableAtEnd", slot.availableAtEnd());
             item.put("demandSignals", slot.demandSignals());
             item.put("reservationsCount", slot.reservationsCount());
             item.put("directRidesCount", slot.directRidesCount());
             item.put("hotspot", slot.hotspot());
             item.put("balanceStatus", slot.balanceStatus().name());
-            if (slot.deficitAmount() != null) {
+            if (slot.deficitAmount() != null)
                 item.put("deficitAmount", slot.deficitAmount());
-            }
-            if (slot.surplusAmount() != null) {
+            if (slot.surplusAmount() != null)
                 item.put("surplusAmount", slot.surplusAmount());
-            }
         }
         return root;
     }
@@ -160,25 +157,24 @@ public final class S3CuratedMartWriter implements CuratedMartWriter {
         root.put("generatedAt", UTC_ISO_MILLIS.format(mart.generatedAt()));
 
         ArrayNode items = root.putArray("items");
-        for (FleetMart.FleetStateBreakdown b : mart.items()) {
+        for (FleetMart.FleetStateBreakdown breakdown : mart.items()) {
             ObjectNode item = items.addObject();
-            if (b.zoneId().isPresent()) {
-                item.put("zoneId", b.zoneId().asNullableValue());
-            } else {
+            if (breakdown.zoneId().isPresent())
+                item.put("zoneId", breakdown.zoneId().asNullableValue());
+            else
                 item.putNull("zoneId");
-            }
-            item.put("vehicleType", b.vehicleType().name());
-            item.put("availableCount", b.availableCount());
-            item.put("reservedCount", b.reservedCount());
-            item.put("inUseCount", b.inUseCount());
-            item.put("lowBatteryCount", b.lowBatteryCount());
-            item.put("withdrawnCount", b.withdrawnCount());
-            item.put("chargingCount", b.chargingCount());
-            item.put("repairingCount", b.repairingCount());
-            item.put("readyForServiceCount", b.readyForServiceCount());
-            item.put("retiredCount", b.retiredCount());
-            item.put("totalCount", b.totalCount());
-            item.put("activeFleetCount", b.activeFleetCount());
+            item.put("vehicleType", breakdown.vehicleType().name());
+            item.put("availableCount", breakdown.availableCount());
+            item.put("reservedCount", breakdown.reservedCount());
+            item.put("inUseCount", breakdown.inUseCount());
+            item.put("lowBatteryCount", breakdown.lowBatteryCount());
+            item.put("withdrawnCount", breakdown.withdrawnCount());
+            item.put("chargingCount", breakdown.chargingCount());
+            item.put("repairingCount", breakdown.repairingCount());
+            item.put("readyForServiceCount", breakdown.readyForServiceCount());
+            item.put("retiredCount", breakdown.retiredCount());
+            item.put("totalCount", breakdown.totalCount());
+            item.put("activeFleetCount", breakdown.activeFleetCount());
         }
         return root;
     }
@@ -191,30 +187,30 @@ public final class S3CuratedMartWriter implements CuratedMartWriter {
         root.put("generatedAt", UTC_ISO_MILLIS.format(mart.generatedAt()));
 
         ArrayNode items = root.putArray("items");
-        for (MaintenanceMart.MaintenanceMetrics m : mart.items()) {
+        for (MaintenanceMart.MaintenanceMetrics metrics : mart.items()) {
             ObjectNode item = items.addObject();
-            item.put("zoneId", m.zoneId().value());
-            item.put("vehicleType", m.vehicleType().name());
-            item.put("lowBatteryAlertsCount", m.lowBatteryAlertsCount());
-            item.put("lowBatteryPendingCount", m.lowBatteryPendingCount());
-            item.put("withdrawnPendingCount", m.withdrawnPendingCount());
+            item.put("zoneId", metrics.zoneId().value());
+            item.put("vehicleType", metrics.vehicleType().name());
+            item.put("lowBatteryAlertsCount", metrics.lowBatteryAlertsCount());
+            item.put("lowBatteryPendingCount", metrics.lowBatteryPendingCount());
+            item.put("withdrawnPendingCount", metrics.withdrawnPendingCount());
 
             ObjectNode reasons = item.putObject("withdrawalsByReason");
-            reasons.put("LOW_BATTERY", m.withdrawalsByReason().lowBattery());
-            reasons.put("BREAKDOWN", m.withdrawalsByReason().breakdown());
-            reasons.put("EXCESS_USAGE", m.withdrawalsByReason().excessUsage());
-            reasons.put("INSPECTION", m.withdrawalsByReason().inspection());
-            reasons.put("VANDALISM", m.withdrawalsByReason().vandalism());
+            reasons.put("LOW_BATTERY", metrics.withdrawalsByReason().lowBattery());
+            reasons.put("BREAKDOWN", metrics.withdrawalsByReason().breakdown());
+            reasons.put("EXCESS_USAGE", metrics.withdrawalsByReason().excessUsage());
+            reasons.put("INSPECTION", metrics.withdrawalsByReason().inspection());
+            reasons.put("VANDALISM", metrics.withdrawalsByReason().vandalism());
 
-            item.put("completedOrdersCount", m.completedOrdersCount());
+            item.put("completedOrdersCount", metrics.completedOrdersCount());
             ObjectNode works = item.putObject("completedByWork");
-            works.put("RECHARGE", m.completedByWork().recharge());
-            works.put("REPAIR", m.completedByWork().repair());
-            works.put("INSPECTION", m.completedByWork().inspection());
+            works.put("RECHARGE", metrics.completedByWork().recharge());
+            works.put("REPAIR", metrics.completedByWork().repair());
+            works.put("INSPECTION", metrics.completedByWork().inspection());
 
-            item.put("totalOutOfServiceSeconds", m.totalOutOfServiceSeconds());
-            item.put("mttrSeconds", m.mttrSeconds());
-            item.put("mttrHours", m.mttrHours());
+            item.put("totalOutOfServiceSeconds", metrics.totalOutOfServiceSeconds());
+            item.put("mttrSeconds", metrics.mttrSeconds());
+            item.put("mttrHours", metrics.mttrHours());
         }
         return root;
     }
@@ -227,24 +223,24 @@ public final class S3CuratedMartWriter implements CuratedMartWriter {
         root.put("generatedAt", UTC_ISO_MILLIS.format(mart.generatedAt()));
 
         ArrayNode items = root.putArray("items");
-        for (OperationsMart.OperationsMetrics m : mart.items()) {
+        for (OperationsMart.OperationsMetrics metrics : mart.items()) {
             ObjectNode item = items.addObject();
-            item.put("sourceZoneId", m.sourceZoneId().value());
-            item.put("targetZoneId", m.targetZoneId().value());
-            item.put("vehicleType", m.vehicleType().name());
-            item.put("strategy", m.strategy().name());
-            item.put("ordersCreatedCount", m.ordersCreatedCount());
-            item.put("ordersCompletedCount", m.ordersCompletedCount());
-            item.put("ordersPendingCount", m.ordersPendingCount());
-            item.put("completionRate", m.completionRate());
-            item.put("plannedVehiclesCount", m.plannedVehiclesCount());
-            item.put("movedVehiclesCount", m.movedVehiclesCount());
-            item.put("totalExecutionSeconds", m.totalExecutionSeconds());
-            item.put("avgExecutionSeconds", m.avgExecutionSeconds());
-            item.put("totalDelaySeconds", m.totalDelaySeconds());
-            item.put("avgDelaySeconds", m.avgDelaySeconds());
-            item.put("onTimeOrdersCount", m.onTimeOrdersCount());
-            item.put("onTimeRate", m.onTimeRate());
+            item.put("sourceZoneId", metrics.sourceZoneId().value());
+            item.put("targetZoneId", metrics.targetZoneId().value());
+            item.put("vehicleType", metrics.vehicleType().name());
+            item.put("strategy", metrics.strategy().name());
+            item.put("ordersCreatedCount", metrics.ordersCreatedCount());
+            item.put("ordersCompletedCount", metrics.ordersCompletedCount());
+            item.put("ordersPendingCount", metrics.ordersPendingCount());
+            item.put("completionRate", metrics.completionRate());
+            item.put("plannedVehiclesCount", metrics.plannedVehiclesCount());
+            item.put("movedVehiclesCount", metrics.movedVehiclesCount());
+            item.put("totalExecutionSeconds", metrics.totalExecutionSeconds());
+            item.put("avgExecutionSeconds", metrics.avgExecutionSeconds());
+            item.put("totalDelaySeconds", metrics.totalDelaySeconds());
+            item.put("avgDelaySeconds", metrics.avgDelaySeconds());
+            item.put("onTimeOrdersCount", metrics.onTimeOrdersCount());
+            item.put("onTimeRate", metrics.onTimeRate());
         }
         return root;
     }
@@ -257,26 +253,24 @@ public final class S3CuratedMartWriter implements CuratedMartWriter {
         root.put("generatedAt", UTC_ISO_MILLIS.format(mart.generatedAt()));
 
         ArrayNode items = root.putArray("items");
-        for (RidesMart.RideMetrics m : mart.items()) {
+        for (RidesMart.RideMetrics metrics : mart.items()) {
             ObjectNode item = items.addObject();
-            item.put("originZoneId", m.originZoneId().value());
-            item.put("destinationZoneId", m.destinationZoneId().value());
-            item.put("vehicleType", m.vehicleType().name());
-            item.put("timeSlotLabel", m.timeSlotLabel());
-            item.put("ridesCount", m.ridesCount());
-            item.put("totalDurationSeconds", m.totalDurationSeconds());
-            item.put("avgDurationSeconds", m.avgDurationSeconds());
-            item.put("avgDurationMinutes", m.avgDurationMinutes());
-            if (m.totalDistanceKm() != null) {
-                item.put("totalDistanceKm", m.totalDistanceKm());
-            }
-            if (m.avgDistanceKm() == null) {
+            item.put("originZoneId", metrics.originZoneId().value());
+            item.put("destinationZoneId", metrics.destinationZoneId().value());
+            item.put("vehicleType", metrics.vehicleType().name());
+            item.put("timeSlotLabel", metrics.timeSlotLabel());
+            item.put("ridesCount", metrics.ridesCount());
+            item.put("totalDurationSeconds", metrics.totalDurationSeconds());
+            item.put("avgDurationSeconds", metrics.avgDurationSeconds());
+            item.put("avgDurationMinutes", metrics.avgDurationMinutes());
+            if (metrics.totalDistanceKm() != null)
+                item.put("totalDistanceKm", metrics.totalDistanceKm());
+            if (metrics.avgDistanceKm() == null)
                 item.putNull("avgDistanceKm");
-            } else {
-                item.put("avgDistanceKm", m.avgDistanceKm());
-            }
-            item.put("totalRevenueEur", m.totalRevenueEur());
-            item.put("avgCostEur", m.avgCostEur());
+            else
+                item.put("avgDistanceKm", metrics.avgDistanceKm());
+            item.put("totalRevenueEur", metrics.totalRevenueEur());
+            item.put("avgCostEur", metrics.avgCostEur());
         }
         return root;
     }
@@ -289,24 +283,23 @@ public final class S3CuratedMartWriter implements CuratedMartWriter {
         root.put("generatedAt", UTC_ISO_MILLIS.format(mart.generatedAt()));
 
         ArrayNode items = root.putArray("items");
-        for (ReservationsMart.ReservationMetrics m : mart.items()) {
+        for (ReservationsMart.ReservationMetrics metrics : mart.items()) {
             ObjectNode item = items.addObject();
-            item.put("zoneId", m.zoneId().value());
-            item.put("vehicleType", m.vehicleType().name());
-            item.put("createdCount", m.createdCount());
-            item.put("convertedCount", m.convertedCount());
-            item.put("cancelledCount", m.cancelledCount());
-            item.put("expiredCount", m.expiredCount());
-            item.put("unusedCount", m.unusedCount());
-            item.put("expirationRate", m.expirationRate());
-            item.put("cancellationRate", m.cancellationRate());
-            item.put("unusedRate", m.unusedRate());
-            item.put("conversionRate", m.conversionRate());
-            if (m.avgReservationLeadSeconds() == null) {
+            item.put("zoneId", metrics.zoneId().value());
+            item.put("vehicleType", metrics.vehicleType().name());
+            item.put("createdCount", metrics.createdCount());
+            item.put("convertedCount", metrics.convertedCount());
+            item.put("cancelledCount", metrics.cancelledCount());
+            item.put("expiredCount", metrics.expiredCount());
+            item.put("unusedCount", metrics.unusedCount());
+            item.put("expirationRate", metrics.expirationRate());
+            item.put("cancellationRate", metrics.cancellationRate());
+            item.put("unusedRate", metrics.unusedRate());
+            item.put("conversionRate", metrics.conversionRate());
+            if (metrics.avgReservationLeadSeconds() == null)
                 item.putNull("avgReservationLeadSeconds");
-            } else {
-                item.put("avgReservationLeadSeconds", m.avgReservationLeadSeconds());
-            }
+            else
+                item.put("avgReservationLeadSeconds", metrics.avgReservationLeadSeconds());
         }
         return root;
     }
@@ -326,23 +319,22 @@ public final class S3CuratedMartWriter implements CuratedMartWriter {
         summary.put("totalExpirationsCount", mart.summary().totalExpirationsCount());
 
         ArrayNode items = root.putArray("items");
-        for (UsersMart.UserMetrics m : mart.items()) {
+        for (UsersMart.UserMetrics metrics : mart.items()) {
             ObjectNode item = items.addObject();
-            item.put("userId", m.userId().value());
-            item.put("role", m.role().wireValue());
-            item.put("reservationsCount", m.reservationsCount());
-            item.put("cancellationsCount", m.cancellationsCount());
-            item.put("expirationsCount", m.expirationsCount());
-            item.put("ridesCount", m.ridesCount());
-            item.put("totalDurationSeconds", m.totalDurationSeconds());
-            item.put("totalDistanceKm", m.totalDistanceKm());
-            item.put("totalSpendEur", m.totalSpendEur());
-            item.put("isActive", m.isActive());
-            if (m.lastActivityAt() == null) {
+            item.put("userId", metrics.userId().value());
+            item.put("role", metrics.role().wireValue());
+            item.put("reservationsCount", metrics.reservationsCount());
+            item.put("cancellationsCount", metrics.cancellationsCount());
+            item.put("expirationsCount", metrics.expirationsCount());
+            item.put("ridesCount", metrics.ridesCount());
+            item.put("totalDurationSeconds", metrics.totalDurationSeconds());
+            item.put("totalDistanceKm", metrics.totalDistanceKm());
+            item.put("totalSpendEur", metrics.totalSpendEur());
+            item.put("isActive", metrics.isActive());
+            if (metrics.lastActivityAt() == null)
                 item.putNull("lastActivityAt");
-            } else {
-                item.put("lastActivityAt", UTC_ISO_MILLIS.format(m.lastActivityAt()));
-            }
+            else
+                item.put("lastActivityAt", UTC_ISO_MILLIS.format(metrics.lastActivityAt()));
         }
         return root;
     }
@@ -359,8 +351,8 @@ public final class S3CuratedMartWriter implements CuratedMartWriter {
     private String serialize(ObjectNode payload) {
         try {
             return json.writeValueAsString(payload);
-        } catch (JsonProcessingException e) {
-            throw new StorageUnavailableException("Failed to serialize curated mart JSON", e);
+        } catch (JsonProcessingException exception) {
+            throw new StorageUnavailableException("Failed to serialize curated mart JSON", exception);
         }
     }
 
@@ -372,8 +364,8 @@ public final class S3CuratedMartWriter implements CuratedMartWriter {
                 .build();
         try {
             s3.putObject(request, RequestBody.fromString(content, StandardCharsets.UTF_8));
-        } catch (SdkException e) {
-            throw new StorageUnavailableException("S3 putObject failed for curated key " + key, e);
+        } catch (SdkException exception) {
+            throw new StorageUnavailableException("S3 putObject failed for curated key " + key, exception);
         }
     }
 

@@ -13,8 +13,8 @@ public enum VehicleType {
 
 		try {
 			return Optional.of(VehicleType.valueOf(value));
-		} catch (IllegalArgumentException e) {
-			throw new IllegalArgumentException("Invalid vehicleType: " + value, e);
+		} catch (IllegalArgumentException exception) {
+			throw new IllegalArgumentException("Invalid vehicleType: " + value, exception);
 		}
 	}
 }

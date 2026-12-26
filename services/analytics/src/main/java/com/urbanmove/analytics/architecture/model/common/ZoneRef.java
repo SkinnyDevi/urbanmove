@@ -13,9 +13,8 @@ public sealed interface ZoneRef permits ZoneId, ZoneRef.None {
     String asNullableValue();
 
     static ParseResult<ZoneRef> parseNullable(String raw) {
-        if (raw == null) {
+        if (raw == null)
             return new ParseResult.Valid<>(NONE);
-        }
         return switch (ZoneId.parse(raw)) {
             case ParseResult.Valid<ZoneId> valid -> new ParseResult.Valid<>(valid.value());
             case ParseResult.Invalid<ZoneId> invalid -> new ParseResult.Invalid<>(invalid.reason());

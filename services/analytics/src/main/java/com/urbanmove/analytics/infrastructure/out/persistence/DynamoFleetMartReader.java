@@ -39,20 +39,18 @@ public final class DynamoFleetMartReader implements FleetMartReader {
         List<FleetStateBreakdown> items = new ArrayList<>();
         for (Map<String, AttributeValue> item : rawItems) {
             FleetStateBreakdown breakdown = AnalyticsItems.fleetFromItem(item);
-            if (zoneId != null && !zoneId.value().equals(breakdown.zoneRef().asNullableValue())) {
+            if (zoneId != null && !zoneId.value().equals(breakdown.zoneRef().asNullableValue()))
                 continue;
-            }
-            if (vehicleType != null && !vehicleType.equals(breakdown.vehicleType())) {
+            if (vehicleType != null && !vehicleType.equals(breakdown.vehicleType()))
                 continue;
-            }
             items.add(breakdown);
         }
 
         items.sort(Comparator
-                .comparing((FleetStateBreakdown b) -> b.zoneRef().isPresent()
-                        ? b.zoneRef().asNullableValue()
+                .comparing((FleetStateBreakdown breakdown) -> breakdown.zoneRef().isPresent()
+                        ? breakdown.zoneRef().asNullableValue()
                         : "")
-                .thenComparing(b -> b.vehicleType().name()));
+                .thenComparing(breakdown -> breakdown.vehicleType().name()));
 
         return new FleetView(snapshotAt, generatedAt, items);
     }
@@ -60,10 +58,9 @@ public final class DynamoFleetMartReader implements FleetMartReader {
     private static Instant latestSnapshotAt(List<Map<String, AttributeValue>> items, Instant fallback) {
         Instant latest = null;
         for (Map<String, AttributeValue> item : items) {
-            var ts = AnalyticsItems.optionalString(item, "snapshotAt").map(Instant::parse);
-            if (ts.isPresent() && (latest == null || ts.get().isAfter(latest))) {
-                latest = ts.get();
-            }
+            var timestamp = AnalyticsItems.optionalString(item, "snapshotAt").map(Instant::parse);
+            if (timestamp.isPresent() && (latest == null || timestamp.get().isAfter(latest)))
+                latest = timestamp.get();
         }
         return latest != null ? latest : fallback;
     }

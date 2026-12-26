@@ -33,9 +33,7 @@ public final class DynamoReservationsMartReader implements ReservationsMartReade
     @Override
     public ReservationsView findReservations(
             PeriodType periodType, PeriodId period, ZoneId zoneId, VehicleType vehicleType) {
-        PeriodId targetPeriod = period != null
-                ? period
-                : AnalyticsItems.resolveLatestPeriod(dynamo, tableName, periodType).orElse(PeriodId.ALL);
+        PeriodId targetPeriod = AnalyticsItems.resolveTargetPeriod(dynamo, tableName, periodType, period);
         List<Map<String, AttributeValue>> rawItems = AnalyticsItems.queryByPk(
                 dynamo, tableName, AnalyticsTable.reservationsPk(periodType, targetPeriod));
         Instant generatedAt = AnalyticsItems.latestGeneratedAt(rawItems, clock.instant()).orElse(clock.instant());
@@ -43,18 +41,16 @@ public final class DynamoReservationsMartReader implements ReservationsMartReade
         List<ReservationMetrics> items = new ArrayList<>();
         for (Map<String, AttributeValue> item : rawItems) {
             ReservationMetrics metrics = AnalyticsItems.reservationsFromItem(item);
-            if (zoneId != null && !zoneId.equals(metrics.zoneId())) {
+            if (zoneId != null && !zoneId.equals(metrics.zoneId()))
                 continue;
-            }
-            if (vehicleType != null && !vehicleType.equals(metrics.vehicleType())) {
+            if (vehicleType != null && !vehicleType.equals(metrics.vehicleType()))
                 continue;
-            }
             items.add(metrics);
         }
 
         items.sort(Comparator
-                .comparing((ReservationMetrics m) -> m.zoneId().value())
-                .thenComparing(m -> m.vehicleType().name()));
+                .comparing((ReservationMetrics metrics) -> metrics.zoneId().value())
+                .thenComparing(metrics -> metrics.vehicleType().name()));
 
         return new ReservationsView(periodType, targetPeriod, generatedAt, items);
     }

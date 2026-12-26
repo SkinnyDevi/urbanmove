@@ -58,42 +58,53 @@ public final class AnalyticsHttpApi {
             config.routes.beforeMatched(ctx -> authorize(ctx, tokenVerifier));
             config.routes.after(ctx -> MDC.remove(JsonLogEncoder.CORRELATION_ID));
 
-            config.routes.get("/health", healthHandler);
-            config.routes.get("/analytics/summary", handlers::getSummary, HttpRole.MAINTENANCE_OR_ADMIN);
-            config.routes.get("/analytics/datamarts/users", handlers::getUsers, HttpRole.ADMIN);
-            config.routes.get(
-                    "/analytics/datamarts/reservations",
-                    handlers::getReservations,
-                    HttpRole.MAINTENANCE_OR_ADMIN);
-            config.routes.get("/analytics/datamarts/rides", handlers::getRides, HttpRole.MAINTENANCE_OR_ADMIN);
-            config.routes.get("/analytics/datamarts/fleet", handlers::getFleet, HttpRole.MAINTENANCE_OR_ADMIN);
-            config.routes.get(
-                    "/analytics/datamarts/maintenance",
-                    handlers::getMaintenance,
-                    HttpRole.MAINTENANCE_OR_ADMIN);
-            config.routes.get(
-                    "/analytics/datamarts/operations",
-                    handlers::getOperations,
-                    HttpRole.MAINTENANCE_OR_ADMIN);
-            config.routes.get("/analytics/datamarts/demand", handlers::getDemand, HttpRole.MAINTENANCE_OR_ADMIN);
+            registerRoutes(config, healthHandler, handlers);
+            registerExceptionHandlers(config);
+        });
+    }
 
-            config.routes.exception(ApiProblem.class, (e, ctx) ->
-                    problem(ctx, e.status(), e.type(), e.title(), e.getMessage(), e.extensions()));
-            config.routes.exception(HttpResponseException.class, (e, ctx) -> {
-                HttpStatus status = HttpStatus.forStatus(e.getStatus());
-                String type = "/problems/" + status.name().toLowerCase(Locale.ROOT).replace('_', '-');
-                problem(ctx, status, type, status.getMessage(), e.getMessage(), Map.of());
-            });
-            config.routes.exception(Exception.class, (e, ctx) -> {
-                log.error("Unexpected error handling request", e);
-                problem(
-                        ctx,
-                        HttpStatus.INTERNAL_SERVER_ERROR,
-                        "/problems/internal",
-                        HttpStatus.INTERNAL_SERVER_ERROR.getMessage(),
-                        "Unexpected error.",
-                        Map.of());
-            });
+    private static void registerRoutes(
+            io.javalin.config.JavalinConfig config,
+            Handler healthHandler,
+            AnalyticsHandlers handlers) {
+        config.routes.get("/health", healthHandler);
+        config.routes.get("/analytics/summary", handlers::getSummary, HttpRole.MAINTENANCE_OR_ADMIN);
+        config.routes.get("/analytics/datamarts/users", handlers::getUsers, HttpRole.ADMIN);
+        config.routes.get(
+                "/analytics/datamarts/reservations",
+                handlers::getReservations,
+                HttpRole.MAINTENANCE_OR_ADMIN);
+        config.routes.get("/analytics/datamarts/rides", handlers::getRides, HttpRole.MAINTENANCE_OR_ADMIN);
+        config.routes.get("/analytics/datamarts/fleet", handlers::getFleet, HttpRole.MAINTENANCE_OR_ADMIN);
+        config.routes.get(
+                "/analytics/datamarts/maintenance",
+                handlers::getMaintenance,
+                HttpRole.MAINTENANCE_OR_ADMIN);
+        config.routes.get(
+                "/analytics/datamarts/operations",
+                handlers::getOperations,
+                HttpRole.MAINTENANCE_OR_ADMIN);
+        config.routes.get("/analytics/datamarts/demand", handlers::getDemand, HttpRole.MAINTENANCE_OR_ADMIN);
+    }
+
+    private static void registerExceptionHandlers(io.javalin.config.JavalinConfig config) {
+        config.routes.exception(ApiProblem.class, (apiProblem, ctx) -> problem(
+                ctx, apiProblem.status(), apiProblem.type(), apiProblem.title(),
+                apiProblem.getMessage(), apiProblem.extensions()));
+        config.routes.exception(HttpResponseException.class, (httpException, ctx) -> {
+            HttpStatus status = HttpStatus.forStatus(httpException.getStatus());
+            String type = "/problems/" + status.name().toLowerCase(Locale.ROOT).replace('_', '-');
+            problem(ctx, status, type, status.getMessage(), httpException.getMessage(), Map.of());
+        });
+        config.routes.exception(Exception.class, (exception, ctx) -> {
+            log.error("Unexpected error handling request", exception);
+            problem(
+                    ctx,
+                    HttpStatus.INTERNAL_SERVER_ERROR,
+                    "/problems/internal",
+                    HttpStatus.INTERNAL_SERVER_ERROR.getMessage(),
+                    "Unexpected error.",
+                    Map.of());
         });
     }
 
@@ -116,27 +127,24 @@ public final class AnalyticsHttpApi {
     private static String validOrNew(String header) {
         if (header != null) {
             String trimmed = header.trim();
-            if (CANONICAL_UUID.matcher(trimmed).matches()) {
+            if (CANONICAL_UUID.matcher(trimmed).matches())
                 return UUID.fromString(trimmed).toString();
-            }
         }
         return UUID.randomUUID().toString();
     }
 
     private static void authorize(Context ctx, TokenVerifier tokenVerifier) {
         Set<RouteRole> allowed = ctx.routeRoles();
-        if (allowed.isEmpty()) {
+        if (allowed.isEmpty())
             return;
-        }
 
         Caller caller = tokenVerifier.verify(ctx.header("Authorization"));
         boolean permitted = allowed.stream()
                 .filter(HttpRole.class::isInstance)
                 .map(HttpRole.class::cast)
                 .anyMatch(routeRole -> routeRole.allows(caller));
-        if (!permitted) {
+        if (!permitted)
             throw ApiProblem.forbidden();
-        }
 
         ctx.attribute(CALLER_ATTR, caller);
     }
@@ -152,10 +160,9 @@ public final class AnalyticsHttpApi {
         body.put("type", type);
         body.put("title", title);
         body.put("status", status.getCode());
-        if (detail != null && !detail.isBlank()) {
+        if (detail != null && !detail.isBlank())
             body.put("detail", detail);
-        }
-		
+
         body.put("instance", ctx.path());
         body.put("correlationId", correlationId(ctx));
         body.putAll(extra);

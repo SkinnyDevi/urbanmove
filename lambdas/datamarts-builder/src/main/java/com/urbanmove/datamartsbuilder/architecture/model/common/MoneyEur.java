@@ -11,9 +11,8 @@ public record MoneyEur(BigDecimal amount) {
     public static final MoneyEur ZERO = new MoneyEur(BigDecimal.ZERO);
 
     public MoneyEur {
-        if (amount == null || amount.compareTo(BigDecimal.ZERO) < 0) {
+        if (amount == null || amount.compareTo(BigDecimal.ZERO) < 0)
             throw new IllegalArgumentException("amount must be >= 0");
-        }
 
         amount = amount.setScale(2, RoundingMode.HALF_UP);
     }
@@ -23,17 +22,15 @@ public record MoneyEur(BigDecimal amount) {
     }
 
     public MoneyEur add(MoneyEur other) {
-        if (other == null) {
+        if (other == null)
             throw new IllegalArgumentException("other money must not be null");
-        }
 
         return new MoneyEur(amount.add(other.amount));
     }
 
     public static ParseResult<MoneyEur> parse(BigDecimal raw) {
-        if (raw == null || raw.compareTo(BigDecimal.ZERO) < 0) {
+        if (raw == null || raw.compareTo(BigDecimal.ZERO) < 0)
             return new ParseResult.Invalid<>("amount must be >= 0");
-        }
 		
         return new ParseResult.Valid<>(new MoneyEur(raw));
     }

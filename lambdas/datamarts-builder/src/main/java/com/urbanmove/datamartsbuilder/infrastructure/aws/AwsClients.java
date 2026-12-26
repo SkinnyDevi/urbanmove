@@ -41,9 +41,8 @@ public final class AwsClients {
         var builder = configure(
                         S3Client.builder(), awsRegion, awsEndpoint, attemptTimeout, callTimeout)
                 .httpClient(httpClient);
-        if (awsEndpoint.isPresent()) {
+        if (awsEndpoint.isPresent())
             builder.serviceConfiguration(S3Configuration.builder().pathStyleAccessEnabled(true).build());
-        }
         return builder.build();
     }
 

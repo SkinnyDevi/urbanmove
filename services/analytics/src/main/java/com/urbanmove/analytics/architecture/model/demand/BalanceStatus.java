@@ -9,9 +9,8 @@ public enum BalanceStatus {
     SURPLUS;
 
     public static ParseResult<BalanceStatus> parse(String raw) {
-        if (raw == null || raw.isBlank()) {
+        if (raw == null || raw.isBlank())
             return new ParseResult.Invalid<>("must be one of: DEFICIT, BALANCED, SURPLUS");
-        }
         return switch (raw) {
             case "DEFICIT" -> new ParseResult.Valid<>(DEFICIT);
             case "BALANCED" -> new ParseResult.Valid<>(BALANCED);

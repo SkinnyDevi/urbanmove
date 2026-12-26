@@ -39,25 +39,22 @@ public final class JsonLogEncoder extends EncoderBase<ILoggingEvent> {
         line.put("level", event.getLevel().toString());
         line.put("service", service);
         String correlationId = event.getMDCPropertyMap().get(CORRELATION_ID);
-        if (correlationId != null) {
+        if (correlationId != null)
             line.put(CORRELATION_ID, correlationId);
-        }
 
         line.put("message", event.getFormattedMessage());
         line.put("logger", event.getLoggerName());
         Map<String, Object> context = context(event);
-        if (!context.isEmpty()) {
+        if (!context.isEmpty())
             line.put("context", context);
-        }
 
         IThrowableProxy throwable = event.getThrowableProxy();
-        if (throwable != null) {
+        if (throwable != null)
             line.put("error", ThrowableProxyUtil.asString(throwable));
-        }
 
         try {
             return (JSON.writeValueAsString(line) + "\n").getBytes(StandardCharsets.UTF_8);
-        } catch (JsonProcessingException e) {
+        } catch (JsonProcessingException exception) {
             return ("{\"level\":\"ERROR\",\"service\":\"" + service + "\",\"message\":\"Unserializable log event\"}\n")
                     .getBytes(StandardCharsets.UTF_8);
         }
@@ -66,9 +63,8 @@ public final class JsonLogEncoder extends EncoderBase<ILoggingEvent> {
     private static Map<String, Object> context(ILoggingEvent event) {
         Map<String, Object> context = new LinkedHashMap<>();
         event.getMDCPropertyMap().forEach((key, value) -> {
-            if (!CORRELATION_ID.equals(key)) {
+            if (!CORRELATION_ID.equals(key))
                 context.put(key, value);
-            }
         });
 
         if (event.getKeyValuePairs() != null) {

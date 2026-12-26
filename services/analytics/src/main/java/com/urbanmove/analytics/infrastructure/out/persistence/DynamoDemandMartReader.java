@@ -1,6 +1,6 @@
 package com.urbanmove.analytics.infrastructure.out.persistence;
 
-import static com.urbanmove.analytics.infrastructure.out.persistence.AnalyticsItems.s;
+import static com.urbanmove.analytics.infrastructure.out.persistence.AnalyticsItems.stringAttr;
 import static com.urbanmove.analytics.infrastructure.out.persistence.AnalyticsTable.GSI1_NAME;
 import static com.urbanmove.analytics.infrastructure.out.persistence.AnalyticsTable.GSI1_PK;
 import static com.urbanmove.analytics.infrastructure.out.persistence.AnalyticsTable.PK;
@@ -24,7 +24,6 @@ import java.util.Objects;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 import software.amazon.awssdk.services.dynamodb.model.QueryRequest;
-import software.amazon.awssdk.services.dynamodb.model.QueryResponse;
 import software.amazon.awssdk.services.dynamodb.model.ScanRequest;
 import software.amazon.awssdk.services.dynamodb.model.ScanResponse;
 
@@ -55,71 +54,65 @@ public final class DynamoDemandMartReader implements DemandMartReader {
 
         List<DemandSlot> slots = new ArrayList<>();
         for (Map<String, AttributeValue> item : rawItems) {
-            if (AnalyticsItems.demandGrainFromItem(item) != grain) {
+            if (AnalyticsItems.demandGrainFromItem(item) != grain)
                 continue;
-            }
             DemandSlot slot = AnalyticsItems.demandSlotFromItem(item);
-            if (zoneId != null && !zoneId.equals(slot.zoneId())) {
-                continue;
-            }
-            if (vehicleType != null && !vehicleType.equals(slot.vehicleType())) {
-                continue;
-            }
-            if (onlyHotspots && !slot.hotspot()) {
-                continue;
-            }
-            if (!withinRange(slot.timeSlot().start(), range)) {
-                continue;
-            }
-            slots.add(slot);
+            if (matchesFilters(slot, zoneId, vehicleType, range, onlyHotspots))
+                slots.add(slot);
         }
 
         slots.sort(Comparator
-                .comparing((DemandSlot s) -> s.timeSlot().start())
-                .thenComparing(s -> s.zoneId().value())
-                .thenComparing(s -> s.vehicleType() == null ? "" : s.vehicleType().name()));
+                .comparing((DemandSlot slot) -> slot.timeSlot().start())
+                .thenComparing(slot -> slot.zoneId().value())
+                .thenComparing(slot -> slot.vehicleType() == null ? "" : slot.vehicleType().name()));
 
         return new DemandView(grain, generatedAt, DemandThresholds.DEFAULT, slots);
     }
 
+    private static boolean matchesFilters(
+            DemandSlot slot,
+            ZoneId zoneId,
+            VehicleType vehicleType,
+            InstantRange range,
+            boolean onlyHotspots) {
+        if (zoneId != null && !zoneId.equals(slot.zoneId()))
+            return false;
+        if (vehicleType != null && !vehicleType.equals(slot.vehicleType()))
+            return false;
+        if (onlyHotspots && !slot.hotspot())
+            return false;
+        return withinRange(slot.timeSlot().start(), range);
+    }
+
     private List<Map<String, AttributeValue>> loadItems(InstantRange range, boolean onlyHotspots) {
-        if (range != null && range.start() != null && range.end() != null) {
-            Instant hour = range.start().truncatedTo(ChronoUnit.HOURS);
-            Instant endHour = range.end().truncatedTo(ChronoUnit.HOURS);
-            List<Map<String, AttributeValue>> collected = new ArrayList<>();
-            while (!hour.isAfter(endHour)) {
-                if (onlyHotspots) {
-                    collected.addAll(queryHotspotsByHour(hour));
-                } else {
-                    collected.addAll(AnalyticsItems.queryByPk(dynamo, tableName, AnalyticsTable.demandHourPk(hour)));
-                }
-                hour = hour.plus(1, ChronoUnit.HOURS);
-            }
-            return collected;
+        if (range == null || range.start() == null || range.end() == null)
+            return scanDemandItems();
+
+        Instant hour = range.start().truncatedTo(ChronoUnit.HOURS);
+        Instant endHour = range.end().truncatedTo(ChronoUnit.HOURS);
+        List<Map<String, AttributeValue>> collected = new ArrayList<>();
+        while (!hour.isAfter(endHour)) {
+            if (onlyHotspots)
+                collected.addAll(queryHotspotsByHour(hour));
+            else
+                collected.addAll(AnalyticsItems.queryByPk(dynamo, tableName, AnalyticsTable.demandHourPk(hour)));
+            hour = hour.plus(1, ChronoUnit.HOURS);
         }
-        return scanDemandItems();
+        return collected;
     }
 
     private List<Map<String, AttributeValue>> queryHotspotsByHour(Instant hourStart) {
-        List<Map<String, AttributeValue>> items = new ArrayList<>();
-        Map<String, AttributeValue> startKey = null;
-        do {
+        return AnalyticsItems.paginateQuery(startKey -> {
             QueryRequest.Builder request = QueryRequest.builder()
                     .tableName(tableName)
                     .indexName(GSI1_NAME)
                     .keyConditionExpression("#gpk = :gpk")
                     .expressionAttributeNames(Map.of("#gpk", GSI1_PK))
-                    .expressionAttributeValues(Map.of(":gpk", s(AnalyticsTable.demandHotspotsPk(hourStart))));
-            if (startKey != null) {
+                    .expressionAttributeValues(Map.of(":gpk", stringAttr(AnalyticsTable.demandHotspotsPk(hourStart))));
+            if (startKey != null)
                 request.exclusiveStartKey(startKey);
-            }
-            QueryResponse response = dynamo.query(request.build());
-            items.addAll(response.items());
-            startKey = response.hasLastEvaluatedKey() && !response.lastEvaluatedKey().isEmpty()
-                    ? response.lastEvaluatedKey()
-                    : null;
-        } while (startKey != null);
-        return items;
+            return dynamo.query(request.build());
+        });
     }
 
     private List<Map<String, AttributeValue>> scanDemandItems() {
@@ -130,10 +123,9 @@ public final class DynamoDemandMartReader implements DemandMartReader {
                     .tableName(tableName)
                     .filterExpression("begins_with(#pk, :prefix)")
                     .expressionAttributeNames(Map.of("#pk", PK))
-                    .expressionAttributeValues(Map.of(":prefix", s(PK_PREFIX)));
-            if (startKey != null) {
+                    .expressionAttributeValues(Map.of(":prefix", stringAttr(PK_PREFIX)));
+            if (startKey != null)
                 request.exclusiveStartKey(startKey);
-            }
             ScanResponse response = dynamo.scan(request.build());
             items.addAll(response.items());
             startKey = response.hasLastEvaluatedKey() && !response.lastEvaluatedKey().isEmpty()
@@ -144,15 +136,10 @@ public final class DynamoDemandMartReader implements DemandMartReader {
     }
 
     private static boolean withinRange(Instant instant, InstantRange range) {
-        if (range == null) {
+        if (range == null)
             return true;
-        }
-        if (range.start() != null && instant.isBefore(range.start())) {
+        if (range.start() != null && instant.isBefore(range.start()))
             return false;
-        }
-        if (range.end() != null && instant.isAfter(range.end())) {
-            return false;
-        }
-        return true;
+        return range.end() == null || !instant.isAfter(range.end());
     }
 }
