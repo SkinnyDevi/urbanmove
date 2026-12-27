@@ -38,14 +38,15 @@ public final class DedupTable {
 
 	public static void createIfMissing(DynamoDbClient dynamo, String tableName) {
 		try {
-			dynamo.describeTable(
-					r -> r.tableName(tableName).overrideConfiguration(c -> c.apiCallTimeout(SETUP_TIMEOUT)));
+			dynamo.describeTable(request -> request
+					.tableName(tableName)
+					.overrideConfiguration(config -> config.apiCallTimeout(SETUP_TIMEOUT)));
 			return;
 		} catch (ResourceNotFoundException ignored) {
 		}
 
 		try {
-			dynamo.createTable(r -> r
+			dynamo.createTable(request -> request
 					.tableName(tableName)
 					.billingMode(BillingMode.PAY_PER_REQUEST)
 					.attributeDefinitions(AttributeDefinition.builder()
@@ -53,13 +54,13 @@ public final class DedupTable {
 							.attributeType(ScalarAttributeType.S)
 							.build())
 					.keySchema(KeySchemaElement.builder().attributeName(PK).keyType(KeyType.HASH).build())
-					.overrideConfiguration(c -> c.apiCallTimeout(SETUP_TIMEOUT)));
+					.overrideConfiguration(config -> config.apiCallTimeout(SETUP_TIMEOUT)));
 		} catch (ResourceInUseException ignored) {
 		}
 
-		dynamo.waiter().waitUntilTableExists(r -> r.tableName(tableName));
-		dynamo.updateTimeToLive(r -> r.tableName(tableName)
-				.timeToLiveSpecification(t -> t.attributeName(EXPIRES_AT).enabled(true)));
+		dynamo.waiter().waitUntilTableExists(request -> request.tableName(tableName));
+		dynamo.updateTimeToLive(request -> request.tableName(tableName)
+				.timeToLiveSpecification(ttl -> ttl.attributeName(EXPIRES_AT).enabled(true)));
 		log.atInfo().addKeyValue("table", tableName).log("DynamoDB dedup table created");
 	}
 }

@@ -10,6 +10,7 @@ on:
       - 'apps/maintenance-app/**'
       - 'infra/local/**'
       - 'docs/contracts/**'
+      - 'docs/datamarts/**'
       - '.github/workflows/system-smoke.yml'
   schedule:
     - cron: '0 4 * * *'
@@ -33,8 +34,14 @@ jobs:
       - name: Generate ephemeral .env for LocalStack smoke test
         run: |
           JWT_SECRET="$(openssl rand -base64 48 | tr -d '\n')"
+          SEED_USERS_PASSWORD="$(openssl rand -base64 24 | tr -d '\n')"
           echo "::add-mask::$JWT_SECRET"
-          printf 'JWT_SECRET=%s\n' "$JWT_SECRET" > .env
+          echo "::add-mask::$SEED_USERS_PASSWORD"
+          # TTL=2 min (120 s) evita carreras entre la cancelación de RES_1 y su expiración en CI lento
+          # mientras mantiene la espera del barrido automático acotada (~225 s).
+          # HOST_UID/HOST_GID (el runner usa uid 1001) permite a lambda-build escribir en lambdas/*/target.
+          printf 'JWT_SECRET=%s\nSEED_USERS_PASSWORD=%s\nRESERVATION_TTL_MINUTES=2\nHOST_UID=%s\nHOST_GID=%s\n' \
+            "$JWT_SECRET" "$SEED_USERS_PASSWORD" "$(id -u)" "$(id -g)" > .env
 
       - name: Boot Docker Compose stack
         run: docker compose up -d --build --wait --wait-timeout 300
@@ -50,7 +57,12 @@ jobs:
             http://localhost:8086/health \
             http://localhost:8087/health \
             http://localhost:8088/health \
-            http://localhost:8090/health; do
+            http://localhost:8089/health \
+            http://localhost:8090/health \
+            http://localhost:8091/health \
+            http://localhost:8092/health \
+            http://localhost:8093/health \
+            http://localhost:8094/health; do
             echo "Checking $url"
             curl -sf --max-time 5 "$url"
             echo
@@ -66,9 +78,18 @@ jobs:
       - name: Verify LocalStack S3 Data Lake and Lambdas
         run: |
           docker compose exec -T localstack awslocal s3api head-bucket --bucket urbanmove-datalake
+          docker compose exec -T localstack awslocal dynamodb describe-table --table-name urbanmove-analytics > /dev/null
           docker compose exec -T localstack awslocal lambda get-function --function-name maintenance-detection > /dev/null
           docker compose exec -T localstack awslocal lambda get-function --function-name analytics-ingestion > /dev/null
+          docker compose exec -T localstack awslocal lambda get-function --function-name datamarts-builder > /dev/null
+          docker compose exec -T localstack awslocal lambda get-function --function-name reservation-expiration > /dev/null
           echo "Verified LocalStack bucket and Lambdas"
+
+      - name: Verify end-to-end user flow (identity + profiles + zones)
+        run: bash infra/local/smoke/user-flow.sh
+
+      - name: Verify end-to-end reservation flow (identity + availability + reservations + expiration Lambda)
+        run: bash infra/local/smoke/reservation-flow.sh
 
       - name: Dump compose state and logs on failure
         if: failure()

@@ -68,9 +68,8 @@ public final class HistoryApplication implements AutoCloseable {
 
         SdkHttpClient sqsHttp = AwsClients.longPollingHttpClient(config.pollWaitSeconds());
         SqsClient sqs = AwsClients.sqs(config, sqsHttp);
-        if (config.createTable()) {
+        if (config.createTable())
             HistoryTable.createIfMissing(dynamo, config.tableName());
-        }
         DynamoHistoryRepository repository = new DynamoHistoryRepository(dynamo, config.tableName());
 
         RecordHistoryEventUseCase recordUseCase = new RecordHistoryEventUseCase(repository, repository, clock);
@@ -108,7 +107,7 @@ public final class HistoryApplication implements AutoCloseable {
         http.stop();
         try {
             consumerThread.join(Duration.ofSeconds(25));
-        } catch (InterruptedException e) {
+        } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
         }
         dynamo.close();

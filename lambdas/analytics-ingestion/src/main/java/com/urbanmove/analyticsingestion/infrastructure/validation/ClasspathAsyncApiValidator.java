@@ -89,7 +89,7 @@ public final class ClasspathAsyncApiValidator implements EventSchemaValidator {
 			try (InputStream stream = ClasspathAsyncApiValidator.class.getResourceAsStream(path)) {
 				return stream == null ? null : new String(stream.readAllBytes(), StandardCharsets.UTF_8);
 			}
-		} catch (IllegalArgumentException | IOException e) {
+		} catch (IllegalArgumentException | IOException exception) {
 			return null;
 		}
 	}
@@ -106,8 +106,8 @@ public final class ClasspathAsyncApiValidator implements EventSchemaValidator {
 
 			envelope.path("properties").path("eventType").path("enum").forEach(node -> types.add(node.asText()));
 			return List.copyOf(types);
-		} catch (IOException e) {
-			throw new UncheckedIOException(e);
+		} catch (IOException exception) {
+			throw new UncheckedIOException(exception);
 		}
 	}
 

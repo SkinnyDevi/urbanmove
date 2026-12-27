@@ -33,7 +33,7 @@ Las reglas de arquitectura y de código están en [`AGENTS.md`](AGENTS.md).
 Necesitas Docker y Java 21 (IntelliJ trae Maven).
 
 ```bash
-cp .env.example .env            # rellena JWT_SECRET (nunca se sube al repo)
+cp .env.example .env            # rellena JWT_SECRET (y HOST_UID/HOST_GID si `id -u`/`id -g` != 1000; nunca se sube al repo)
 docker compose up -d --build
 docker compose ps               # todos los servicios deben acabar en "healthy"
 curl localhost:8081/health      # servicio inventory
@@ -43,6 +43,11 @@ curl localhost:8084/health      # servicio maintenance
 curl localhost:8085/health      # servicio relocation
 curl localhost:8086/health      # servicio telemetry
 curl localhost:8087/health      # servicio acquisitions
+curl localhost:8088/health      # servicio history
+curl localhost:8091/health      # servicio identity
+curl localhost:8092/health      # servicio profiles
+curl localhost:8093/health      # servicio reservations
+curl localhost:8094/health      # servicio rides
 # App del técnico (maintenance-app): abre http://localhost:8090 en el navegador
 ```
 
@@ -57,7 +62,7 @@ Tests:
 
 ```bash
 cd services && mvn test         # microservicios (los de integración necesitan Docker)
-cd lambdas && mvn test          # Lambdas Java (maintenance-detection)
+cd lambdas && mvn test          # Lambdas Java (maintenance-detection, analytics-ingestion, reservation-expiration)
 cd tools && mvn test            # contratos, generador
 ```
 
@@ -67,6 +72,10 @@ cd tools && mvn test            # contratos, generador
 |---|---|
 | [`docs/contracts/openapi/`](docs/contracts/openapi/README.md) | Contratos REST (OpenAPI 3.1) |
 | [`docs/contracts/asyncapi/`](docs/contracts/asyncapi/README.md) | Los 14 eventos de dominio (13 del enunciado + `VehicleRetired`, ADR-006) y su envelope |
+| [`docs/architecture/identity.md`](docs/architecture/identity.md) | Registro, login, formato del JWT, tokens de servicio y siembra de cuentas |
+| [`docs/architecture/profiles.md`](docs/architecture/profiles.md) | Consumo idempotente de `UserRegistered`, preferencias, validación en `zones`, baja lógica y reproceso de DLQ |
+| [`docs/architecture/reservations-rides.md`](docs/architecture/reservations-rides.md) | Reservas sin doble reserva, viajes, transacciones DynamoDB, carreras 5A/5B, compensación y reproceso de DLQ |
+| [`docs/architecture/reservation-expiration.md`](docs/architecture/reservation-expiration.md) | Lambda programada en EventBridge que dispara la expiración de reservas vencidas y reproceso de su DLQ |
 | [`docs/architecture/vehicle-state-machine.md`](docs/architecture/vehicle-state-machine.md) | Estados del vehículo: qué evento provoca cada cambio y qué servicio lo valida |
 | [`docs/architecture/maintenance-detection.md`](docs/architecture/maintenance-detection.md) | Lambda que abre sola las órdenes por batería baja, y cómo reprocesar su DLQ |
 | [`docs/adr/`](docs/adr) | Decisiones de arquitectura |

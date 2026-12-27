@@ -18,8 +18,8 @@
 1. Lee `AGENTS.md`, `docs/convenciones.md` y este plan enteros.
 2. Elige la **primera tarea sin marcar** del [calendario](#7-calendario-y-seguimiento) cuyos prerrequisitos estén hechos. Antes de empezar, comprueba con `git log --all --oneline` y `git branch -a` que nadie la haya empezado.
 3. **Contrato primero.** Las APIs y tablas de la [sección 4](#4-diseño-de-cada-pieza) son **propuestas**: una vez aprobado, el `.yaml` de `docs/contracts/` es la fuente de verdad. Si el diseño cambia, actualiza también este plan.
-4. Cumple la [definición de terminado](convenciones.md#16-definición-de-terminado) completa. Al cerrar, marca la tarea `[x]` con la fecha y el PR.
-5. Si tocas algo de otro bloque (ver [sección 5](#5-cambios-fuera-del-bloque-a)), dilo en el PR y espera la aprobación de su dueño.
+4. Cumple la [definición de terminado](convenciones.md#16-definición-de-terminado) completa. Al cerrar, marca la tarea `[x]` con la fecha y el *merge* en `develop`.
+5. Si tocas algo de otro bloque (ver [sección 5](#5-cambios-fuera-del-bloque-a)), avisa en la revisión y espera la aprobación de su dueño antes del *merge* en `develop`.
 6. Prohibido:
    - inventar eventos fuera del catálogo;
    - leer o escribir la tabla de otro servicio;
@@ -49,23 +49,23 @@ Los eventos de A (`UserRegistered`, `VehicleReserved`, `ReservationCancelled`, `
 
 ## 3. Decisiones de diseño
 
-Estado de todas: **propuesta**. Se aprueban en el PR de contratos (tarea A-05) y quedan recogidas en ADR-007 y en los README de contratos.
+Estado de todas: **propuesta**. Se aprueban en la revisión de contratos (tarea A-05) antes del *merge* en `develop` y quedan recogidas en ADR-007 y en los README de contratos.
 
 | # | Decisión | Cierra |
 |---|---|---|
 | **D1** | **JWT**: se mantiene el formato que ya usan todos (HS256 con `JWT_SECRET`, `sub`, `roles`, `iat`, `exp`) y lo emite `identity`, con una duración de 8 h (`expiresIn: 28800`, igual que `tools/dev-token`). **Tokens de servicio**: `sub = svc-<emisor>`, `roles = [admin]`, 15 min, firmados con `ServiceTokenIssuer`; los endpoints de administración de cuentas humanas (`identity` `/users*` y `profiles` `/profiles/{userId}`) rechazan `sub = svc-*` con `403`. Compromiso v1: secreto HS256 compartido (evolución futura a RS256/JWKS). Se documenta en `common.yaml` y en `docs/architecture/identity.md` | Decisión abierta 2 de [openapi/README](contracts/openapi/README.md#decisiones-abiertas) |
-| **D2** | **Doble reserva y expiración perezosa**: `reservations` es quien decide qué reserva gana, sin bloqueo síncrono en `availability` (su contrato y el ADR-004 no cambian). <br>0) Lectura consistente previa de `IDEMPOTENCY#<key>` (devuelve `200` o `409` sin llamar a `availability`). <br>1) `GET /availability/vehicles/{id}` (timeout 3 s, reintentos): debe estar `AVAILABLE`; de ahí salen la zona y el tipo. <br>2) Expiración perezosa: toda lectura consistente trata `holdExpiresAt <= now` como `EXPIRED` (`getVehicleHold` responde `held: false`), `listReservations` proyecta ítems vencidos como `EXPIRED` sin mutar en lectura y los comandos expiran apartados vencidos en línea. <br>3) Una única `TransactWriteItems` con `RESERVATION#` (`holdExpiresAt` en texto ISO `S`, sin TTL numérico `expiresAt`), los candados `VEHICLE#<id>#HOLD` y `USER#<id>#HOLD` (`attribute_not_exists`, todo `Delete` condicionado a `reservationId = :id`), `ConditionCheck attribute_not_exists` sobre `VEHICLE#<id>#RIDE` (viaje en curso), `IDEMPOTENCY#` (con TTL `expiresAt` numérico) y `OUTBOX#VehicleReserved`. <br>La máquina de estados de `availability` queda como segunda barrera | Decisión abierta 1 de openapi/README y 2 de [vehicle-state-machine](architecture/vehicle-state-machine.md#decisiones-abiertas-para-revisar-en-grupo) |
-| **D3** | **`ReservationExpired` lo publica `reservations`**, que es su `source` oficial en el esquema, conservando el `originCorrelationId` de creación de la reserva. La Lambda solo dispara el barrido periódico: EventBridge `rate(1 minute)` → `POST /reservations/expirations` (`maxBatchSize`, `hasMore`, consulta `gsi1sk <= "<now>#~"`) con token de servicio `svc-reservation-expiration`. Los fallos de ejecución de la Lambda van a `reservation-expiration-dlq` vía `aws_lambda_function_event_invoke_config` (`maximum_retry_attempts = 2`, `on_failure`), mientras `DeadLetterConfig` del target de EventBridge cubre solo fallos de entrega. Ninguna Lambda escribe en la base de datos de otro servicio operacional | Decisión abierta 1 de [asyncapi/README](contracts/asyncapi/README.md#decisiones-abiertas-para-revisar-en-grupo) |
-| **D4** | **Conversión a viaje y seguimiento de viajes activos por evento**: `reservations` consume `RideStarted` y `RideFinished` en una cola nueva (`reservations-queue` + DLQ, consumidor idempotente). `RideStarted` evalúa reglas componibles (nunca `if/else` excluyente): escribe `VEHICLE#<id>#RIDE` (`attribute_not_exists(pk) OR startedAt < :startedAt` + `ConditionCheck` sin `RIDE_ENDED#<rideId>`, reintentando sin marcador si falla), evalúa siempre `VEHICLE#<id>#HOLD` (convierte cualquier hold propio del usuario con independencia de `reservationId` o compensa el de otro usuario aunque `reservationId` estuviera `EXPIRED`/`CANCELLED`) y evalúa siempre `USER#<id>#HOLD` (compensa reserva propia en otro vehículo `V1`). `RideFinished` escribe la lápida `RIDE_ENDED#<rideId>` (TTL 7 días en `expiresAt`, ≥ retención de `reservations-dlq`) e incluye siempre `Delete VEHICLE#<id>#RIDE` condicionado a `attribute_not_exists(pk) OR rideId = :id` (reintentando sin `Delete` solo si es de otro viaje) | — (consumidor nuevo de `RideStarted` y `RideFinished` en el catálogo; aprueba C) |
+| **D2** | **Doble reserva y expiración perezosa**: `reservations` es quien decide qué reserva gana, sin bloqueo síncrono en `availability` (su contrato y el ADR-004 no cambian). <br>0) Lectura consistente previa de `IDEMPOTENCY#<key>` (devuelve `200` o `409` sin llamar a `availability`). <br>1) Expiración perezosa en línea: comprueba consistentemente `VEHICLE#<id>#HOLD` y `USER#<id>#HOLD` y, si alguno corresponde a una reserva vencida (`holdExpiresAt <= now`), la expira en una transacción `TX-EXP` separada (`expiredAt = holdExpiresAt`) despachando `ReservationExpired` antes de seguir. Las lecturas consistentes (`getReservation`, `getVehicleHold`, `listReservations`) proyectan `EXPIRED` sin mutar DynamoDB. <br>2) `GET /availability/vehicles/{id}` (timeout 3 s, reintentos): debe estar `AVAILABLE` (protege `batteryLow` y el orden de `VehicleState`); de ahí salen la zona y el tipo. <br>3) Una única `TransactWriteItems` con `RESERVATION#` (`holdExpiresAt` en texto ISO `S`, sin TTL numérico `expiresAt`), los candados `VEHICLE#<id>#HOLD` y `USER#<id>#HOLD` (`attribute_not_exists`, todo `Delete` condicionado a `reservationId = :id`), `ConditionCheck attribute_not_exists` sobre `VEHICLE#<id>#RIDE` (viaje en curso, con TTL defensivo de 24 h), `IDEMPOTENCY#` (con TTL `expiresAt` numérico) y `OUTBOX#VehicleReserved`. <br>La máquina de estados de `availability` queda como segunda barrera | Decisión abierta 1 de openapi/README y 2 de [vehicle-state-machine](architecture/vehicle-state-machine.md#decisiones-abiertas-para-revisar-en-grupo) |
+| **D3** | **`ReservationExpired` lo publica `reservations`**, que es su `source` oficial en el esquema, conservando el `originCorrelationId` de creación de la reserva y `expiredAt = holdExpiresAt` determinista. La Lambda solo dispara el barrido periódico: EventBridge `rate(1 minute)` → `POST /reservations/expirations` (`maxBatchSize`, `hasMore`, consulta `gsi1sk <= "<now>#~"`) con token de servicio `svc-reservation-expiration`. Los fallos de ejecución de la Lambda van a `reservation-expiration-dlq` vía `aws_lambda_function_event_invoke_config` (`maximum_retry_attempts = 2`, `on_failure`), mientras `DeadLetterConfig` del target de EventBridge cubre solo fallos de entrega. Ninguna Lambda escribe en la base de datos de otro servicio operacional | Decisión abierta 1 de [asyncapi/README](contracts/asyncapi/README.md#decisiones-abiertas-para-revisar-en-grupo) |
+| **D4** | **Conversión a viaje y seguimiento de viajes activos por evento**: `reservations` consume `RideStarted` y `RideFinished` en una cola nueva (`reservations-queue` + DLQ, consumidor idempotente). `RideStarted` evalúa reglas componibles (nunca `if/else` excluyente) solo si el evento no es obsoleto (comprueba `RIDE_ENDED#<rideId>` con `finishedAt <= reservedAt`, marcador más reciente, horizonte de 7 días y cotas `reservedAt <= startedAt + 30 s` (R3a) y `+ 5 s` (R4)): escribe `VEHICLE#<id>#RIDE` (`attribute_not_exists(pk) OR startedAt < :startedAt`, TTL defensivo `startedAt + 24 h` + `ConditionCheck` sin `RIDE_ENDED#<rideId>`, reintentando sin marcador si falla), añade `ConditionCheck attribute_not_exists` sobre `VEHICLE#<id>#HOLD` cuando está ausente para cerrar el hueco de serialización frente a `createReservation` concurrente, evalúa siempre `VEHICLE#<id>#HOLD` (convierte cualquier hold propio del usuario o compensa/expira el de otro usuario según `holdExpiresAt > startedAt`) y evalúa siempre `USER#<id>#HOLD` (compensa/expira reserva propia previa en otro vehículo `V1`). `RideFinished` escribe la lápida `RIDE_ENDED#<rideId>` (TTL 7 días en `expiresAt`, ≥ retención de `reservations-dlq`) e incluye siempre `Delete VEHICLE#<id>#RIDE` condicionado a `attribute_not_exists(pk) OR rideId = :id` (reintentando sin `Delete` solo si es de otro viaje) | — (consumidor nuevo de `RideStarted` y `RideFinished` en el catálogo; aprueba C) |
 | **D5** | **Viaje sin reserva y cierre de ambas carreras residuales (5A y 5B).** Antes de empezar, `rides` comprueba `IDEMPOTENCY#<key>` y pregunta a `reservations` (`GET /reservations/vehicles/{vehicleId}/hold`, lectura consistente con expiración perezosa); si `heldByRequester == true` vincula automáticamente la `reservationId` propia. **Carrera 5A** (reserva creada antes de procesar `RideStarted`): `reservations` cancela la reserva afectada (y también cualquier reserva `ACTIVE` del propio usuario en otro vehículo `V1`) y publica `ReservationCancelled` con prefijo `SYSTEM_COMPENSATION:` en `reason` (prefijo rechazado con `400` en cancelaciones de usuario) y el `correlationId` del `RideStarted` para que `dm_users`/`dm_reservations` y `notifications` la distingan de una cancelación voluntaria. **Carrera 5B** (reserva creada después de procesar `RideStarted` mientras `availability` va retrasada): el `ConditionCheck` sobre `VEHICLE#<id>#RIDE` la rechaza con `409 /problems/vehicle-not-available` (`currentState: IN_USE`) | Carrera de la decisión abierta 3 de vehicle-state-machine |
 | **D6** | **Tarifa** con `RidePricingStrategy` (Strategy) y un registro por `VehicleType`. Bici: 0,50 € + 0,10 €/min; patinete: 1,00 € + 0,17 €/min; minutos redondeados hacia arriba (`ceil`) e importe con `BigDecimal` a 2 decimales `HALF_UP`, la misma fórmula que el generador. **La ventana de reserva es de 15 min** (`RESERVATION_TTL_MINUTES`), aplicada de forma estricta con expiración perezosa + barrido cada 1 min | Coherencia con `dm_rides` y `dm_reservations` |
-| **D7** | **Contraseñas** con PBKDF2-HMAC-SHA256 del JDK (sal aleatoria, ≥ 210 000 iteraciones y comparación en tiempo constante), sin dependencias nuevas. El login responde igual (`401 /problems/invalid-credentials`) a un email desconocido, una contraseña incorrecta o una cuenta dada de baja, para no revelar qué usuarios existen (compromiso explícito en v1: `POST /auth/register` sí devuelve `409 /problems/email-already-registered` al no haber verificación por correo). **Usuarios de demo** (user, técnico, admin) sembrados con la contraseña de `SEED_USERS_PASSWORD` en `.env`, nunca en el repositorio | AGENTS 8.5 |
+| **D7** | **Contraseñas** con PBKDF2-HMAC-SHA512 del JDK (sal aleatoria de 16 B, ≥ 210 000 iteraciones según OWASP y comparación en tiempo constante), sin dependencias nuevas. El login responde igual (`401 /problems/invalid-credentials`) a un email desconocido, una contraseña incorrecta o una cuenta dada de baja, para no revelar qué usuarios existen (compromiso explícito en v1: `POST /auth/register` sí devuelve `409 /problems/email-already-registered` al no haber verificación por correo). **Usuarios de demo** (user, técnico, admin) sembrados con la contraseña de `SEED_USERS_PASSWORD` en `.env`, nunca en el repositorio | AGENTS 8.5 |
 | **D8** | **Incidencias → mantenimiento.** El catálogo no tiene evento de incidencias, así que `incidents` abre la orden con `POST /maintenance-orders`, en segundo plano y sin bloquear al usuario. Usa un relé persistente (`RELAY#<incidentId>` guardado en la misma transacción que la incidencia), `Idempotency-Key` = UUID derivado del `incidentId`, token `svc-incidents` y `RetryPolicy` acotada (máximo 5 intentos con *backoff* + *jitter*). `BREAKDOWN` y `LOCK_ISSUE` se envían como `BREAKDOWN`; `VANDALISM` como `VANDALISM`; `MISSING_VEHICLE` no abre orden (`NOT_APPLICABLE`). Un `409 active-order-exists` cuenta como éxito y enlaza la orden existente (si falta `existingOrderId`, consulta `GET /maintenance-orders?vehicleId=…`). Ante `4xx` no reintentables o tras agotar los 5 intentos, pasa al estado terminal `FAILED` con `maintenanceRelayAttempts`, `maintenanceRelayLastError` y log `ERROR` | — |
 | **D9** | **Puertos locales**: identity 8091, profiles 8092, reservations 8093, rides 8094, incidents 8095, user-app 8096 | Tabla de puertos de openapi/README (confirmar con D) |
 
-**Decisiones abiertas del bloque A** (se cierran en el PR de contratos):
+**Decisiones abiertas del bloque A** (se cierran en la revisión de contratos):
 
-1. **Baja del perfil frente a la cuenta.** La baja lógica de `profiles` borra los datos personales, pero `identity` seguiría permitiendo el login, y no hay evento en el catálogo que lo avise. Opciones: (a) `identity` expone `DELETE /auth/me`, la app llama a los dos servicios en orden obligatorio (**1. `DELETE /profiles/me`**, **2. `DELETE /auth/me`**, ambos idempotentes) y cada uno da de baja lo suyo; (b) un evento nuevo, `UserDeleted`, que requiere aprobar el cambio del catálogo. Propuesta reflejada en los contratos (pendiente de aprobación en el PR): **(a)**, porque no amplía el catálogo y cada servicio sigue siendo dueño de sus datos. `DELETE /profiles/me` escribe lápida `DELETED` incluso si llega antes que `UserRegistered`; `DELETE /auth/me` borra `EMAIL#<email>` y pone `email: null` (sin conservar PII y permitiendo un nuevo registro futuro con otro `userId`). Los JWT ya emitidos caducan en un máximo de 8 h en el resto de servicios sin estado, mientras `identity` bloquea al instante nuevos logins y `GET /auth/me` y `user-app` descarta el token.
+1. **Baja del perfil frente a la cuenta.** La baja lógica de `profiles` borra los datos personales, pero `identity` seguiría permitiendo el login, y no hay evento en el catálogo que lo avise. Opciones: (a) `identity` expone `DELETE /auth/me`, la app llama a los dos servicios en orden obligatorio (**1. `DELETE /profiles/me`**, **2. `DELETE /auth/me`**, ambos idempotentes) y cada uno da de baja lo suyo; (b) un evento nuevo, `UserDeleted`, que requiere aprobar el cambio del catálogo. Propuesta reflejada en los contratos (pendiente de aprobación en la revisión): **(a)**, porque no amplía el catálogo y cada servicio sigue siendo dueño de sus datos. `DELETE /profiles/me` escribe lápida `DELETED` incluso si llega antes que `UserRegistered`; `DELETE /auth/me` borra `EMAIL#<email>` y pone `email: null` (sin conservar PII y permitiendo un nuevo registro futuro con otro `userId`). Los JWT ya emitidos caducan en un máximo de 8 h en el resto de servicios sin estado, mientras `identity` bloquea al instante nuevos logins y `GET /auth/me` y `user-app` descarta el token.
 
 ---
 
@@ -82,14 +82,14 @@ Todas las piezas siguen la [arquitectura de §4 de las convenciones](convencione
   |---|---|---|
   | `POST /auth/register` | sin JWT | `Idempotency-Key`. Recibe `email`, `password` y `fullName` (solo para el evento). Crea la cuenta con rol `user` (`Location: /users/{userId}`) y publica `UserRegistered`. Devuelve `409 /problems/email-already-registered` si el email existe y `401` si llega una cabecera `Authorization` inválida |
   | `POST /auth/login` | sin JWT | `x-naturally-idempotent` (no cambia estado). Devuelve `{accessToken, tokenType, expiresIn, user}` o `401 /problems/invalid-credentials` |
-  | `GET /auth/me` | todos | La cuenta autenticada (`401` si está `DELETED`) |
-  | `DELETE /auth/me` | `user` | Baja lógica de la cuenta (`204` idempotente, borra `EMAIL#<email>` y pone `email: null`; decisión abierta 1, paso 2 tras `DELETE /profiles/me`) |
+  | `GET /auth/me` | todos | La cuenta autenticada (`401` si está `DELETED` o es `svc-*`, `403` si el token carece de roles oficiales) |
+  | `DELETE /auth/me` | `user` | Baja lógica de la cuenta (`204` idempotente, borra `EMAIL#<email>` y pone `email: null`; `409 /problems/last-admin` si es el último administrador humano activo; decisión abierta 1, paso 2 tras `DELETE /profiles/me`) |
   | `GET /users` | `admin` (humano) | Paginado (`limit`/`cursor`), filtros `role` y `status`; rechaza `sub = svc-*` con `403` |
   | `GET /users/{userId}` | `admin` (humano) | Consulta individual (incluidas cuentas `DELETED` con `email: null`; destino real de `Location` en el alta); rechaza `sub = svc-*` con `403` |
-  | `PUT /users/{userId}/roles` | `admin` (humano) | Idempotente por definición (`PUT`); `409` si cuenta `DELETED` o conflicto concurrente; rechaza `sub = svc-*` con `403` |
+  | `PUT /users/{userId}/roles` | `admin` (humano) | Idempotente por definición (`PUT`); `409` si cuenta `DELETED`, conflicto concurrente o intento de retirar `admin` al último administrador humano activo (`/problems/last-admin`); rechaza `sub = svc-*` con `403` |
 
-- **Dominio**: agregado `User` con los value objects `EmailAddress` (normalizado) y `PasswordHash`, y un conjunto de roles nunca vacío. Puertos `PasswordHasher` (adaptador PBKDF2) y `TokenIssuer` (adaptador Nimbus).
-- **Tabla** `urbanmove-identity`: `USER#<userId>`, `EMAIL#<email>` (candado de unicidad), `IDEMPOTENCY#`, `OUTBOX#`; `gsi1` para el outbox y el listado.
+- **Dominio**: estructura hexagonal de referencia ([ADR-008](adr/ADR-008-estructura-hexagonal-de-referencia.md)), agregado sellado `UserAccount` (`Active | Deleted`) con `EmailAddress` (normalizado), `RawPassword`/`NewPassword`, `PasswordHash` y `RoleSet` nunca vacío. Puertos `PasswordHasher` (adaptador PBKDF2-HMAC-SHA512, ≥ 210 000 iteraciones) y `TokenIssuer` (adaptador Nimbus).
+- **Tabla** `urbanmove-identity`: `USER#<userId>`, `EMAIL#<email>` (candado de unicidad), `META#ACTIVE_ADMINS` (contador atómico de administradores activos), `IDEMPOTENCY#`, `OUTBOX#`; `gsi1` para el outbox y el listado.
 - **Siembra**: los usuarios de demo pasan por el mismo caso de uso, que es idempotente y publica `UserRegistered`, así que `profiles` crea sus perfiles.
 - **Tests específicos**:
   - dos altas simultáneas con el mismo email → una gana;
@@ -237,6 +237,7 @@ Todas las piezas siguen la [arquitectura de §4 de las convenciones](convencione
 |---|---|
 | `docs/adr/ADR-001-base-de-datos-por-servicio.md` | Base de datos por servicio (la piden el enunciado y el plan; hoy no existe) |
 | `docs/adr/ADR-007-reservas-sin-doble-reserva.md` | D2, D4 y D5 |
+| `docs/adr/ADR-008-estructura-hexagonal-de-referencia.md` | Estructura `architecture` + `infrastructure` de `identity` y `profiles` como ejemplo de referencia para el refactor |
 | `docs/architecture/identity.md` | Registro, login, formato del JWT y tokens de servicio |
 | `docs/architecture/profiles.md` | Consumo de `UserRegistered`, preferencias y baja lógica |
 | `docs/architecture/reservations-rides.md` | Vista de componentes y secuencias Mermaid de reserva, inicio, fin, expiración y compensación |
@@ -250,14 +251,14 @@ Todas las piezas siguen la [arquitectura de §4 de las convenciones](convencione
 
 ## 5. Cambios fuera del bloque A
 
-Cada cambio va en un PR que lo diga claramente y lo aprueba su dueño.
+Cada cambio se indica claramente en la revisión y lo aprueba su dueño antes del *merge* en `develop`.
 
 | Fichero | Cambio | Aprueba |
 |---|---|---|
 | `docs/contracts/openapi/common.yaml` | Descripción definitiva de `bearerJwt` (D1) | Todos |
 | `docs/contracts/openapi/README.md` | Ficheros y puertos de A; decisiones abiertas 1 y 2 cerradas | Todos |
 | `docs/contracts/asyncapi/README.md` y `asyncapi.yaml` (`x-consumers`) | `reservations` como consumidor de `RideStarted` y `RideFinished`; prefijo `SYSTEM_COMPENSATION:` en `ReservationCancelled.reason`; decisión abierta 1 cerrada | C (y D para `SYSTEM_COMPENSATION:`) |
-| `docs/architecture/vehicle-state-machine.md` | Decisión abierta 2 cerrada con un enlace al ADR-007 (y seguimiento a B en PR sobre `availability.yaml`, `maintenance.yaml` y lápida `CLOSED_RES#`) | B |
+| `docs/architecture/vehicle-state-machine.md` | Decisión abierta 2 cerrada con un enlace al ADR-007 (y seguimiento a B en la revisión sobre `availability.yaml`, `maintenance.yaml` y lápida `CLOSED_RES#`) | B |
 | `infra/local/localstack/init-aws.sh` | `create_consumer reservations "RideStarted RideFinished"`; despliegue de la Lambda, `put-function-event-invoke-config` con `on_failure` hacia DLQ y regla de EventBridge | D (y C) |
 | `docker-compose.yml` | Los 5 servicios, `user-app` y el montaje del `.jar` de la Lambda | D |
 | `.env.example` | `SEED_USERS_PASSWORD` (vacía, con comentario) | D |
@@ -273,7 +274,7 @@ Cada cambio va en un PR que lo diga claramente y lo aprueba su dueño.
 | Riesgo | Respuesta |
 |---|---|
 | `infra/terraform` está vacío (bloque D) | Pedir el lunes los módulos genéricos de ECS, DynamoDB y Lambda. Si el jueves no están, A escribe sus recursos con la estructura que haya dejado D y cumpliendo AGENTS §8 |
-| Aprobación de contratos | El PR de contratos se abre el domingo y se aprueba en la reunión del lunes. Hasta entonces se programa sobre la propuesta |
+| Aprobación de contratos | Los contratos se revisan con B, C y D y se aprueban antes del *merge* en `develop`. Hasta entonces se programa sobre la propuesta |
 | `notifications` (D) no existe | La compensación (D5) publica `ReservationCancelled`, que `notifications` ya tiene en su filtro. Cuando exista, avisará al usuario; el flujo de A no depende de ello |
 | Reglas programadas en LocalStack 4.14.0 | Comprobarlo el martes (ver 4.4) |
 
@@ -281,7 +282,7 @@ Cada cambio va en un PR que lo diga claramente y lo aprueba su dueño.
 
 ## 7. Calendario y seguimiento
 
-Marca `[x]` con la fecha y el PR cuando la tarea cumpla la definición de terminado.
+Marca `[x]` con la fecha y el *merge* en `develop` cuando la tarea cumpla la definición de terminado.
 
 **Domingo 6 · diseño y contratos**
 - [x] A-00 · Plan del bloque A y [convenciones del proyecto](convenciones.md) (6 dic)
@@ -289,16 +290,16 @@ Marca `[x]` con la fecha y el PR cuando la tarea cumpla la definición de termin
 - [x] A-02 · `common.yaml` (D1), README de OpenAPI (ficheros, puertos, decisiones cerradas), `vehicle-state-machine.md` y AsyncAPI (`reservations` consumidor de `RideStarted`/`RideFinished`, `@asyncapi/cli` en verde) (6 dic)
 - [x] A-03 · ADR-001 y ADR-007 (6 dic)
 - [x] A-04 · `docs/architecture/reservations-rides.md`: vista de componentes y secuencias (6 dic)
-- [ ] A-05 · PR de contratos abierto para B, C y D *(preparado, pendiente de confirmación del usuario para commit/push/PR)*
+- [x] A-05 · Revisión de contratos con B, C y D y *merge* en `develop` (6 dic, merge `529b791`)
 
 **Lunes 7 · usuarios**
-- [ ] A-06 · `identity` completo (requiere A-01)
-- [ ] A-07 · `profiles` completo (requiere A-06 para la prueba de principio a fin)
-- [ ] A-08 · `identity` y `profiles` en `docker-compose.yml` y `system-smoke.yml`
+- [x] A-06 · `identity` completo (requiere A-01) (7 dic, merge `92412b8` en `develop`; despliegue Terraform cubierto en A-17)
+- [x] A-07 · `profiles` completo (requiere A-06 para la prueba de principio a fin) (7 dic, merge `92412b8` en `develop`; despliegue Terraform cubierto en A-17)
+- [x] A-08 · `identity` y `profiles` en `docker-compose.yml` y `system-smoke.yml` (7 dic, merge `92412b8` en `develop`)
 
 **Martes 8 · reservas**
-- [ ] A-09 · `reservations` completo, con consumidor de `RideStarted` y compensación
-- [ ] A-10 · Lambda `reservation-expiration` con EventBridge y DLQ (local) y su documento
+- [x] A-09 · `reservations` completo, con consumidor de `RideStarted` y compensación (10 dic, merge `e4d08c9` en `develop`; despliegue Terraform cubierto en A-17)
+- [x] A-10 · Lambda `reservation-expiration` con EventBridge y DLQ (local) y su documento (10 dic, merge `e4d08c9` en `develop`; despliegue Terraform cubierto en A-17)
 
 **Miércoles 9 · viajes e incidencias**
 - [ ] A-11 · `rides` completo

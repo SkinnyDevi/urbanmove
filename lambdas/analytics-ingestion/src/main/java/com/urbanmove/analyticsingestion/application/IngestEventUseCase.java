@@ -69,14 +69,20 @@ public final class IngestEventUseCase {
 		ObjectNode root;
 		try {
 			root = parseJsonObject(message.body());
-		} catch (IllegalArgumentException e) {
+		} catch (IllegalArgumentException exception) {
 			log.atError().addKeyValue("messageId", message.messageId())
-					.log("Malformed JSON message skipped: " + e.getMessage());
+					.log("Malformed JSON message skipped: " + exception.getMessage());
 
-			return new IngestionResult(IngestionOutcome.MALFORMED_JSON, null, List.of(e.getMessage()));
+			return new IngestionResult(IngestionOutcome.MALFORMED_JSON, null, List.of(exception.getMessage()));
 		}
 
 		String correlationId = optionalText(root, "correlationId");
+		return withCorrelationId(correlationId, () -> processParsedMessage(message, root, correlationId));
+	}
+
+	private IngestionResult withCorrelationId(
+			String correlationId,
+			java.util.function.Supplier<IngestionResult> action) {
 		String previousCorrelationId = MDC.get(CORRELATION_ID_MDC);
 		if (correlationId != null)
 			MDC.put(CORRELATION_ID_MDC, correlationId);
@@ -84,7 +90,7 @@ public final class IngestEventUseCase {
 			MDC.remove(CORRELATION_ID_MDC);
 
 		try {
-			return processParsedMessage(message, root, correlationId);
+			return action.get();
 		} finally {
 			if (previousCorrelationId != null)
 				MDC.put(CORRELATION_ID_MDC, previousCorrelationId);
@@ -119,9 +125,9 @@ public final class IngestEventUseCase {
 		try {
 			writeTrustedAndCurated(envelope, ingestedAt);
 			return new IngestionResult(IngestionOutcome.INGESTED, envelope.correlationId(), List.of());
-		} catch (RuntimeException e) {
+		} catch (RuntimeException exception) {
 			releaseClaimBestEffort(envelope.eventId());
-			throw e;
+			throw exception;
 		}
 	}
 
@@ -160,8 +166,8 @@ public final class IngestEventUseCase {
 				throw new IllegalArgumentException("Expected JSON object");
 
 			return objectNode;
-		} catch (JsonProcessingException e) {
-			throw new IllegalArgumentException("Malformed JSON: " + e.getOriginalMessage(), e);
+		} catch (JsonProcessingException exception) {
+			throw new IllegalArgumentException("Malformed JSON: " + exception.getOriginalMessage(), exception);
 		}
 	}
 
@@ -179,7 +185,7 @@ public final class IngestEventUseCase {
 
 		try {
 			return OffsetDateTime.parse(raw).toInstant();
-		} catch (DateTimeParseException e) {
+		} catch (DateTimeParseException exception) {
 			return fallback;
 		}
 	}
@@ -215,8 +221,8 @@ public final class IngestEventUseCase {
 	private String toJsonLine(ObjectNode node) {
 		try {
 			return mapper.writeValueAsString(node);
-		} catch (JsonProcessingException e) {
-			throw new IllegalStateException("Failed to serialize analytical record", e);
+		} catch (JsonProcessingException exception) {
+			throw new IllegalStateException("Failed to serialize analytical record", exception);
 		}
 	}
 

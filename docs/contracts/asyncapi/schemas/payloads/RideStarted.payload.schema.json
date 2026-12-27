@@ -17,6 +17,7 @@
     "rideId": {
       "type": "string",
       "description": "Identificador del viaje",
+      "maxLength": 64,
       "pattern": "^ride-[a-z0-9-]+$"
     },
     "vehicleId": {

@@ -33,10 +33,10 @@ public final class SqsHealthCheck implements DependencyHealthCheck {
     @Override
     public boolean isUp() {
         try {
-            sqs.getQueueAttributes(r -> r.queueUrl(queueUrl));
+            sqs.getQueueAttributes(request -> request.queueUrl(queueUrl));
             return true;
-        } catch (SdkException e) {
-            log.warn("SQS health check failed: {}", e.getMessage());
+        } catch (SdkException exception) {
+            log.warn("SQS health check failed: {}", exception.getMessage());
             return false;
         }
     }

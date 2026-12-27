@@ -40,8 +40,8 @@ public final class S3DataLakeWriter implements DataLakeWriter {
 
 		try {
 			s3.putObject(request, RequestBody.fromString(content, StandardCharsets.UTF_8));
-		} catch (SdkException e) {
-			throw new StorageUnavailableException("S3 putObject failed for key " + key, e);
+		} catch (SdkException exception) {
+			throw new StorageUnavailableException("S3 putObject failed for key " + key, exception);
 		}
 	}
 }

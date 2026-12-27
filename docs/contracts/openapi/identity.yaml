@@ -14,7 +14,7 @@ info:
     JWT (D1): firmado con HS256 y `JWT_SECRET`, con claims `sub` (`usr-...`), `roles` (`user`,
     `maintenance`, `admin`), `iat` y `exp`, y duración de 8 horas (`expiresIn: 28800`).
 
-    Contraseñas y seguridad (D7): hash con PBKDF2-HMAC-SHA256; nunca se devuelven `password` ni
+    Contraseñas y seguridad (D7): hash con PBKDF2-HMAC-SHA512 (>= 210 000 iteraciones, OWASP); nunca se devuelven `password` ni
     `passwordHash` en ninguna respuesta ni en logs. En `POST /auth/login`, un email desconocido, una
     contraseña incorrecta o una cuenta dada de baja (`DELETED`) devuelven exactamente la misma
     respuesta `401` (`/problems/invalid-credentials`) para no revelar si el email existe. Como
@@ -136,7 +136,7 @@ paths:
         dominio, por lo que repetir la petición no produce efectos secundarios.
       summary: Autentica credenciales y emite un JWT de acceso
       description: >
-        Endpoint público (sin JWT). Comprueba las credenciales contra el hash PBKDF2-HMAC-SHA256 de una
+        Endpoint público (sin JWT). Comprueba las credenciales contra el hash PBKDF2-HMAC-SHA512 de una
         cuenta en estado `ACTIVE` y devuelve un JWT firmado con HS256 válido durante 8 horas
         (`expiresIn: 28800`, claims `sub`, `roles`, `iat` y `exp`). Por seguridad (D7), devuelve
         exactamente la misma respuesta `401` (`/problems/invalid-credentials`) ante email inexistente,
@@ -202,6 +202,7 @@ paths:
                 updatedAt: '2026-11-15T08:55:00.000Z'
                 deletedAt: null
         '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
         '404': { $ref: './common.yaml#/components/responses/NotFound' }
     delete:
       tags: [auth]
@@ -215,7 +216,9 @@ paths:
         `DELETE /profiles/me` y a continuación `DELETE /auth/me`. Es idempotente: si la cuenta ya
         estaba dada de baja, devuelve `204` sin modificar `deletedAt` ni producir efectos adicionales.
         Los JWT previos conservan validez técnica hasta su `exp` (máximo 8 h) en otros servicios sin
-        estado, pero `identity` bloquea de inmediato nuevos logins y `GET /auth/me`. No publica ningún
+        estado, pero `identity` bloquea de inmediato nuevos logins y `GET /auth/me`. Si la cuenta
+        incluye el rol `admin` y es el último administrador humano activo del sistema, se rechaza
+        con `409 /problems/last-admin` para no dejar el sistema sin administración. No publica ningún
         evento de dominio nuevo. Pendiente de aprobación en el PR de contratos (propuesta (a) de la
         decisión abierta 1).
       parameters:
@@ -228,6 +231,7 @@ paths:
         '401': { $ref: './common.yaml#/components/responses/Unauthorized' }
         '403': { $ref: './common.yaml#/components/responses/Forbidden' }
         '404': { $ref: './common.yaml#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/LastAdminConflict' }
 
   /users:
     get:
@@ -337,7 +341,8 @@ paths:
         Roles: admin (solo cuentas humanas; los tokens de servicio con `sub = svc-*` reciben `403`).
         Operación idempotente por definición (`PUT`): reemplaza el conjunto completo de roles de la
         cuenta indicada. No se pueden modificar los roles de una cuenta en estado `DELETED`
-        (`409 /problems/invalid-state-transition`). Los cambios aplican en los nuevos JWT emitidos.
+        (`409 /problems/invalid-state-transition`) ni retirar el rol `admin` del último administrador
+        humano activo (`409 /problems/last-admin`). Los cambios aplican en los nuevos JWT emitidos.
       parameters:
         - $ref: './common.yaml#/components/parameters/CorrelationId'
         - $ref: '#/components/parameters/UserIdPath'
@@ -452,12 +457,30 @@ components:
             instance: /auth/login
             correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
 
+    LastAdminConflict:
+      description: >
+        No se puede dar de baja la cuenta porque es el último administrador humano activo del sistema
+        (`type: /problems/last-admin`).
+      headers:
+        X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/LastAdminProblem' }
+          example:
+            type: /problems/last-admin
+            title: Last active administrator
+            status: 409
+            detail: Cannot remove or delete the last active human administrator account.
+            instance: /auth/me
+            correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+
     UpdateRolesConflict:
       description: >
         No se pueden actualizar los roles de la cuenta. El campo `type` indica el motivo:
         `/problems/invalid-state-transition` (la cuenta está en estado `DELETED`, con `currentState`
-        y `action`) o `/problems/concurrent-update` (otra petición modificó la cuenta simultáneamente;
-        volver a leerla y reintentar).
+        y `action`), `/problems/concurrent-update` (otra petición modificó la cuenta simultáneamente;
+        volver a leerla y reintentar) o `/problems/last-admin` (no se puede retirar el rol `admin`
+        del último administrador humano activo).
       headers:
         X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
       content:
@@ -465,6 +488,7 @@ components:
           schema:
             anyOf:
               - $ref: './common.yaml#/components/schemas/InvalidStateTransitionProblem'
+              - $ref: '#/components/schemas/LastAdminProblem'
               - $ref: './common.yaml#/components/schemas/Problem'
           examples:
             accountDeleted:
@@ -485,6 +509,15 @@ components:
                 title: Concurrent update
                 status: 409
                 detail: The user account was modified concurrently; reload and retry.
+                instance: /users/usr-0007/roles
+                correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+            lastAdmin:
+              summary: Intento de retirar el rol admin al último administrador activo
+              value:
+                type: /problems/last-admin
+                title: Last active administrator
+                status: 409
+                detail: Cannot remove or delete the last active human administrator account.
                 instance: /users/usr-0007/roles
                 correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
 
@@ -514,7 +547,7 @@ components:
           minLength: 8
           maxLength: 128
           writeOnly: true
-          description: Contraseña en texto plano; se almacena solo como hash PBKDF2-HMAC-SHA256 y nunca se devuelve.
+          description: Contraseña en texto plano; se almacena solo como hash PBKDF2-HMAC-SHA512 y nunca se devuelve.
         fullName:
           type: string
           minLength: 1
@@ -636,3 +669,14 @@ components:
           properties:
             type:
               const: /problems/invalid-credentials
+
+    LastAdminProblem:
+      description: >
+        409 al intentar retirar el rol `admin` o dar de baja la última cuenta administradora humana
+        activa del sistema.
+      allOf:
+        - $ref: './common.yaml#/components/schemas/Problem'
+        - type: object
+          properties:
+            type:
+              const: /problems/last-admin

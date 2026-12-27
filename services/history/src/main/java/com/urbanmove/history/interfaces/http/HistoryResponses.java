@@ -30,8 +30,8 @@ public final class HistoryResponses {
             JsonNode payloadNode;
             try {
                 payloadNode = json.readTree(event.payloadJson());
-            } catch (JsonProcessingException e) {
-                throw new IllegalStateException("Invalid stored payloadJson for event " + event.eventId(), e);
+            } catch (JsonProcessingException exception) {
+                throw new IllegalStateException("Invalid stored payloadJson for event " + event.eventId(), exception);
             }
 			
             return new EventItem(
