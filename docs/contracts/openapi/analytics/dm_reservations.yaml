@@ -36,7 +36,7 @@ components:
       additionalProperties: false
       required: [mart, periodType, period, generatedAt, items]
       properties:
-        mart: { const: dm_reservations }
+        mart: { type: string, const: dm_reservations }
         periodType: { $ref: './shared.yaml#/components/schemas/PeriodType' }
         period: { type: string, minLength: 3 }
         generatedAt: { type: string, format: date-time }

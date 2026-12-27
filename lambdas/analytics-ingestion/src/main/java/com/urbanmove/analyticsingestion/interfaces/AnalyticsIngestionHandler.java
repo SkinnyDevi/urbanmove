@@ -88,14 +88,14 @@ public final class AnalyticsIngestionHandler implements RequestHandler<SQSEvent,
 					.log("Message rejected and routed for DLQ");
 
 			return false;
-		} catch (StorageUnavailableException e) {
+		} catch (StorageUnavailableException exception) {
 			log.atWarn().addKeyValue("messageId", message.getMessageId())
-					.log("Transient storage failure, SQS will retry: " + e.getMessage());
+					.log("Transient storage failure, SQS will retry: " + exception.getMessage());
 
 			return false;
-		} catch (RuntimeException e) {
+		} catch (RuntimeException exception) {
 			log.atError().addKeyValue("messageId", message.getMessageId())
-					.setCause(e)
+					.setCause(exception)
 					.log("Unexpected error processing message");
 
 			return false;

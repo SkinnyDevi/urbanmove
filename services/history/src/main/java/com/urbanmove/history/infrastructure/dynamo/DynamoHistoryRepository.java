@@ -58,10 +58,10 @@ public final class DynamoHistoryRepository implements HistoryEventReader, Histor
 
     @Override
     public boolean isProcessed(UUID eventId) {
-        Map<String, AttributeValue> item = dynamo.getItem(r -> r.tableName(table).consistentRead(true)
+        Map<String, AttributeValue> item = dynamo.getItem(request -> request.tableName(table).consistentRead(true)
                 .key(Map.of(
-                        PK, s(HistoryTable.processedPk(eventId)),
-                        SK, s(HistoryTable.processedSk()))))
+                        PK, stringAttr(HistoryTable.processedPk(eventId)),
+                        SK, stringAttr(HistoryTable.processedSk()))))
                 .item();
 
         return item != null && !item.isEmpty();
@@ -69,42 +69,50 @@ public final class DynamoHistoryRepository implements HistoryEventReader, Histor
 
     @Override
     public void record(HistoryEvent event) {
-        String sk = HistoryTable.eventSk(event.timestamp(), event.eventId());
-        List<TransactWriteItem> items = new ArrayList<>();
+        String sortKey = HistoryTable.eventSk(event.timestamp(), event.eventId());
+        List<TransactWriteItem> items = buildTransactionItems(event, sortKey);
 
+        try {
+            dynamo.transactWriteItems(request -> request.transactItems(items));
+        } catch (TransactionCanceledException exception) {
+            List<CancellationReason> reasons = exception.cancellationReasons();
+            if (reasons != null && !reasons.isEmpty()
+                    && CONDITIONAL_CHECK_FAILED.equals(reasons.get(0).code()))
+                throw new DuplicateEventException(event.eventId());
+
+            throw exception;
+        }
+    }
+
+    private List<TransactWriteItem> buildTransactionItems(HistoryEvent event, String sortKey) {
+        List<TransactWriteItem> items = new ArrayList<>();
+        items.add(buildProcessedTransactionItem(event));
+        items.add(putItem(toGlobalItem(event, sortKey)));
+
+        Set<VehicleId> distinctVehicles = new LinkedHashSet<>(event.indexedVehicleIds());
+        for (VehicleId vehicleId : distinctVehicles)
+            items.add(putItem(toTimelineItem(HistoryTable.vehiclePk(vehicleId), sortKey, event)));
+
+        if (event.userId() != null)
+            items.add(putItem(toTimelineItem(HistoryTable.userPk(event.userId()), sortKey, event)));
+
+        return items;
+    }
+
+    private TransactWriteItem buildProcessedTransactionItem(HistoryEvent event) {
         Map<String, AttributeValue> processed = new HashMap<>();
-        processed.put(PK, s(HistoryTable.processedPk(event.eventId())));
-        processed.put(SK, s(HistoryTable.processedSk()));
-        processed.put("eventId", s(event.eventId().toString()));
-        processed.put("eventType", s(event.eventType().name()));
-        processed.put("correlationId", s(event.correlationId().toString()));
-        processed.put("recordedAt", s(event.recordedAt().toString()));
-        items.add(TransactWriteItem.builder().put(p -> p
+        processed.put(PK, stringAttr(HistoryTable.processedPk(event.eventId())));
+        processed.put(SK, stringAttr(HistoryTable.processedSk()));
+        processed.put("eventId", stringAttr(event.eventId().toString()));
+        processed.put("eventType", stringAttr(event.eventType().name()));
+        processed.put("correlationId", stringAttr(event.correlationId().toString()));
+        processed.put("recordedAt", stringAttr(event.recordedAt().toString()));
+        return TransactWriteItem.builder().put(put -> put
                 .tableName(table)
                 .item(processed)
                 .conditionExpression("attribute_not_exists(#pk)")
                 .expressionAttributeNames(Map.of("#pk", PK)))
-                .build());
-
-        items.add(putItem(toGlobalItem(event, sk)));
-
-        Set<VehicleId> distinctVehicles = new LinkedHashSet<>(event.indexedVehicleIds());
-        for (VehicleId vehicleId : distinctVehicles) 
-            items.add(putItem(toTimelineItem(HistoryTable.vehiclePk(vehicleId), sk, event)));
-
-        if (event.userId() != null) 
-            items.add(putItem(toTimelineItem(HistoryTable.userPk(event.userId()), sk, event)));
-
-        try {
-            dynamo.transactWriteItems(r -> r.transactItems(items));
-        } catch (TransactionCanceledException e) {
-            List<CancellationReason> reasons = e.cancellationReasons();
-            if (reasons != null && !reasons.isEmpty()
-                    && CONDITIONAL_CHECK_FAILED.equals(reasons.get(0).code())) 
-                throw new DuplicateEventException(event.eventId());
-
-            throw e;
-        }
+                .build();
     }
 
     @Override
@@ -147,13 +155,13 @@ public final class DynamoHistoryRepository implements HistoryEventReader, Histor
         return executeQuery(target, query);
     }
 
-    private boolean existsForPartition(String pk) {
-        QueryResponse response = dynamo.query(r -> r
+    private boolean existsForPartition(String partitionKey) {
+        QueryResponse response = dynamo.query(request -> request
                 .tableName(table)
                 .consistentRead(true)
                 .keyConditionExpression("#pk = :pk")
                 .expressionAttributeNames(Map.of("#pk", PK))
-                .expressionAttributeValues(Map.of(":pk", s(pk)))
+                .expressionAttributeValues(Map.of(":pk", stringAttr(partitionKey)))
                 .projectionExpression("#pk")
                 .limit(1));
         return response.hasItems() && !response.items().isEmpty();
@@ -217,96 +225,119 @@ public final class DynamoHistoryRepository implements HistoryEventReader, Histor
     private HistoryPage executeQuery(PartitionTarget target, HistoryQuery query) {
         Map<String, String> names = new HashMap<>();
         Map<String, AttributeValue> values = new HashMap<>();
-
-        names.put("#pk", target.partitionAttr());
-        values.put(":pk", s(target.partitionValue()));
-        StringBuilder keyCondition = new StringBuilder("#pk = :pk");
-
-        if (query.from() != null && query.to() != null) {
-            names.put("#sk", SK);
-            values.put(":from", s(HistoryTable.fromSk(query.from())));
-            values.put(":to", s(HistoryTable.toSk(query.to())));
-            keyCondition.append(" AND #sk BETWEEN :from AND :to");
-        } else if (query.from() != null) {
-            names.put("#sk", SK);
-            values.put(":from", s(HistoryTable.fromSk(query.from())));
-            keyCondition.append(" AND #sk >= :from");
-        } else if (query.to() != null) {
-            names.put("#sk", SK);
-            values.put(":to", s(HistoryTable.toSk(query.to())));
-            keyCondition.append(" AND #sk <= :to");
-        }
-
-        List<String> filters = new ArrayList<>();
-        if (target.filterUser()) {
-            names.put("#userId", "userId");
-            values.put(":userId", s(query.userId().value()));
-            filters.add("#userId = :userId");
-        }
-
-        if (target.filterVehicle()) {
-            names.put("#vehicleId", "vehicleId");
-            values.put(":vehicleId", s(query.vehicleId().value()));
-            filters.add("#vehicleId = :vehicleId");
-        }
-
-        if (target.filterZone()) {
-            names.put("#zoneId", "zoneId");
-            values.put(":zoneId", s(query.zoneId().value()));
-            filters.add("#zoneId = :zoneId");
-        }
-
-        if (target.filterEventType()) {
-            names.put("#eventType", "eventType");
-            values.put(":eventType", s(query.eventType().name()));
-            filters.add("#eventType = :eventType");
-        }
-
-        if (target.filterCorrelation()) {
-            names.put("#correlationId", "correlationId");
-            values.put(":correlationId", s(query.correlationId().toString()));
-            filters.add("#correlationId = :correlationId");
-        }
-
-        String filterExpression = filters.isEmpty() ? null : String.join(" AND ", filters);
-
+        String keyCondition = buildKeyCondition(target, query, names, values);
+        String filterExpression = buildFilterExpression(target, query, names, values);
         Map<String, AttributeValue> exclusiveStartKey = decodeCursor(query.cursor(), target);
-        int wanted = query.limit() + 1;
-        List<Map<String, AttributeValue>> collected = new ArrayList<>();
-
-        do {
-            int remaining = wanted - collected.size();
-            int batchLimit = filterExpression == null ? remaining : Math.min(Math.max(remaining * 2, 50), 500);
-            QueryRequest.Builder request = QueryRequest.builder()
-                    .tableName(table)
-                    .keyConditionExpression(keyCondition.toString())
-                    .expressionAttributeNames(names)
-                    .expressionAttributeValues(values)
-                    .scanIndexForward(false)
-                    .limit(batchLimit);
-
-            if (target.indexName() != null) 
-                request.indexName(target.indexName());
-            else 
-                request.consistentRead(true);
-            
-            if (filterExpression != null)
-                request.filterExpression(filterExpression);
-            
-            if (exclusiveStartKey != null)
-                request.exclusiveStartKey(exclusiveStartKey);
-
-            QueryResponse response = dynamo.query(request.build());
-            collected.addAll(response.items());
-            exclusiveStartKey = response.hasLastEvaluatedKey() && !response.lastEvaluatedKey().isEmpty()
-                    ? response.lastEvaluatedKey()
-                    : null;
-        } while (exclusiveStartKey != null && collected.size() < wanted);
+        List<Map<String, AttributeValue>> collected = fetchPageItems(
+                target, keyCondition, filterExpression, names, values, exclusiveStartKey, query.limit() + 1);
 
         boolean hasMore = collected.size() > query.limit();
         List<Map<String, AttributeValue>> pageItems = hasMore ? collected.subList(0, query.limit()) : collected;
         String nextCursor = hasMore ? encodeCursor(pageItems.get(pageItems.size() - 1), target) : null;
         return new HistoryPage(pageItems.stream().map(DynamoHistoryRepository::toHistoryEvent).toList(), nextCursor);
+    }
+
+    private static String buildKeyCondition(
+            PartitionTarget target,
+            HistoryQuery query,
+            Map<String, String> names,
+            Map<String, AttributeValue> values) {
+        names.put("#pk", target.partitionAttr());
+        values.put(":pk", stringAttr(target.partitionValue()));
+        StringBuilder keyCondition = new StringBuilder("#pk = :pk");
+
+        if (query.from() != null && query.to() != null) {
+            names.put("#sk", SK);
+            values.put(":from", stringAttr(HistoryTable.fromSk(query.from())));
+            values.put(":to", stringAttr(HistoryTable.toSk(query.to())));
+            keyCondition.append(" AND #sk BETWEEN :from AND :to");
+        } else if (query.from() != null) {
+            names.put("#sk", SK);
+            values.put(":from", stringAttr(HistoryTable.fromSk(query.from())));
+            keyCondition.append(" AND #sk >= :from");
+        } else if (query.to() != null) {
+            names.put("#sk", SK);
+            values.put(":to", stringAttr(HistoryTable.toSk(query.to())));
+            keyCondition.append(" AND #sk <= :to");
+        }
+
+        return keyCondition.toString();
+    }
+
+    private static String buildFilterExpression(
+            PartitionTarget target,
+            HistoryQuery query,
+            Map<String, String> names,
+            Map<String, AttributeValue> values) {
+        List<String> filters = new ArrayList<>();
+        if (target.filterUser())
+            addFilter("userId", query.userId().value(), names, values, filters);
+        if (target.filterVehicle())
+            addFilter("vehicleId", query.vehicleId().value(), names, values, filters);
+        if (target.filterZone())
+            addFilter("zoneId", query.zoneId().value(), names, values, filters);
+        if (target.filterEventType())
+            addFilter("eventType", query.eventType().name(), names, values, filters);
+        if (target.filterCorrelation())
+            addFilter("correlationId", query.correlationId().toString(), names, values, filters);
+
+        return filters.isEmpty() ? null : String.join(" AND ", filters);
+    }
+
+    private static void addFilter(
+            String attributeName,
+            String attributeValue,
+            Map<String, String> names,
+            Map<String, AttributeValue> values,
+            List<String> filters) {
+        String namePlaceholder = "#" + attributeName;
+        String valuePlaceholder = ":" + attributeName;
+        names.put(namePlaceholder, attributeName);
+        values.put(valuePlaceholder, stringAttr(attributeValue));
+        filters.add(namePlaceholder + " = " + valuePlaceholder);
+    }
+
+    private List<Map<String, AttributeValue>> fetchPageItems(
+            PartitionTarget target,
+            String keyCondition,
+            String filterExpression,
+            Map<String, String> names,
+            Map<String, AttributeValue> values,
+            Map<String, AttributeValue> exclusiveStartKey,
+            int wantedCount) {
+        List<Map<String, AttributeValue>> collected = new ArrayList<>();
+        Map<String, AttributeValue> nextStartKey = exclusiveStartKey;
+
+        do {
+            int remaining = wantedCount - collected.size();
+            int batchLimit = filterExpression == null ? remaining : Math.min(Math.max(remaining * 2, 50), 500);
+            QueryRequest.Builder request = QueryRequest.builder()
+                    .tableName(table)
+                    .keyConditionExpression(keyCondition)
+                    .expressionAttributeNames(names)
+                    .expressionAttributeValues(values)
+                    .scanIndexForward(false)
+                    .limit(batchLimit);
+
+            if (target.indexName() != null)
+                request.indexName(target.indexName());
+            else
+                request.consistentRead(true);
+
+            if (filterExpression != null)
+                request.filterExpression(filterExpression);
+
+            if (nextStartKey != null)
+                request.exclusiveStartKey(nextStartKey);
+
+            QueryResponse response = dynamo.query(request.build());
+            collected.addAll(response.items());
+            nextStartKey = response.hasLastEvaluatedKey() && !response.lastEvaluatedKey().isEmpty()
+                    ? response.lastEvaluatedKey()
+                    : null;
+        } while (nextStartKey != null && collected.size() < wantedCount);
+
+        return collected;
     }
 
     private static String encodeCursor(Map<String, AttributeValue> item, PartitionTarget target) {
@@ -333,7 +364,7 @@ public final class DynamoHistoryRepository implements HistoryEventReader, Histor
                         || !SK_PATTERN.matcher(parts[2]).matches())
                     throw new IllegalArgumentException("Invalid cursor");
 
-                return Map.of(PK, s(parts[1]), SK, s(parts[2]));
+                return Map.of(PK, stringAttr(parts[1]), SK, stringAttr(parts[2]));
             }
 
             if (parts.length != 5
@@ -344,58 +375,58 @@ public final class DynamoHistoryRepository implements HistoryEventReader, Histor
                 throw new IllegalArgumentException("Invalid cursor");
 
             return Map.of(
-                    PK, s(parts[1]),
-                    SK, s(parts[2]),
-                    parts[3], s(parts[4]));
-        } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException("Invalid cursor", e);
+                    PK, stringAttr(parts[1]),
+                    SK, stringAttr(parts[2]),
+                    parts[3], stringAttr(parts[4]));
+        } catch (IllegalArgumentException exception) {
+            throw new IllegalArgumentException("Invalid cursor", exception);
         }
     }
 
     private TransactWriteItem putItem(Map<String, AttributeValue> item) {
-        return TransactWriteItem.builder().put(p -> p.tableName(table).item(item)).build();
+        return TransactWriteItem.builder().put(put -> put.tableName(table).item(item)).build();
     }
 
-    private static Map<String, AttributeValue> toGlobalItem(HistoryEvent event, String sk) {
-        Map<String, AttributeValue> item = toTimelineItem(HistoryTable.eventsPk(), sk, event);
-        item.put(GSI_CORRELATION_PK, s(event.correlationId().toString()));
-        item.put(GSI_EVENT_TYPE_PK, s(event.eventType().name()));
+    private static Map<String, AttributeValue> toGlobalItem(HistoryEvent event, String sortKey) {
+        Map<String, AttributeValue> item = toTimelineItem(HistoryTable.eventsPk(), sortKey, event);
+        item.put(GSI_CORRELATION_PK, stringAttr(event.correlationId().toString()));
+        item.put(GSI_EVENT_TYPE_PK, stringAttr(event.eventType().name()));
         if (event.zoneRef().isPresent())
-            item.put(GSI_ZONE_PK, s(event.zoneRef().asNullableValue()));
+            item.put(GSI_ZONE_PK, stringAttr(event.zoneRef().asNullableValue()));
 
         return item;
     }
 
-    private static Map<String, AttributeValue> toTimelineItem(String pk, String sk, HistoryEvent event) {
+    private static Map<String, AttributeValue> toTimelineItem(String partitionKey, String sortKey, HistoryEvent event) {
         Map<String, AttributeValue> item = new HashMap<>();
-        item.put(PK, s(pk));
-        item.put(SK, s(sk));
-        item.put("eventId", s(event.eventId().toString()));
-        item.put("timestamp", s(event.timestamp().toString()));
-        item.put("source", s(event.source()));
-        item.put("eventType", s(event.eventType().name()));
-        item.put("schemaVersion", s(event.schemaVersion()));
-        item.put("correlationId", s(event.correlationId().toString()));
-        item.put("recordedAt", s(event.recordedAt().toString()));
-        item.put("payloadJson", s(event.payloadJson()));
+        item.put(PK, stringAttr(partitionKey));
+        item.put(SK, stringAttr(sortKey));
+        item.put("eventId", stringAttr(event.eventId().toString()));
+        item.put("timestamp", stringAttr(event.timestamp().toString()));
+        item.put("source", stringAttr(event.source()));
+        item.put("eventType", stringAttr(event.eventType().name()));
+        item.put("schemaVersion", stringAttr(event.schemaVersion()));
+        item.put("correlationId", stringAttr(event.correlationId().toString()));
+        item.put("recordedAt", stringAttr(event.recordedAt().toString()));
+        item.put("payloadJson", stringAttr(event.payloadJson()));
         item.put("indexedVehicleIds", AttributeValue.fromL(
-                event.indexedVehicleIds().stream().map(v -> s(v.value())).toList()));
+                event.indexedVehicleIds().stream().map(vehicle -> stringAttr(vehicle.value())).toList()));
 
-        if (event.vehicleId() != null) 
-            item.put("vehicleId", s(event.vehicleId().value()));
-        
+        if (event.vehicleId() != null)
+            item.put("vehicleId", stringAttr(event.vehicleId().value()));
+
         if (event.userId() != null)
-            item.put("userId", s(event.userId().value()));
-    
+            item.put("userId", stringAttr(event.userId().value()));
+
         if (event.zoneRef().isPresent())
-            item.put("zoneId", s(event.zoneRef().asNullableValue()));
-    
+            item.put("zoneId", stringAttr(event.zoneRef().asNullableValue()));
+
         return item;
     }
 
     private static HistoryEvent toHistoryEvent(Map<String, AttributeValue> item) {
         List<VehicleId> indexed = item.containsKey("indexedVehicleIds")
-                ? item.get("indexedVehicleIds").l().stream().map(av -> new VehicleId(av.s())).toList()
+                ? item.get("indexedVehicleIds").l().stream().map(attr -> new VehicleId(attr.s())).toList()
                 : List.of();
         VehicleId vehicleId = item.containsKey("vehicleId") ? new VehicleId(item.get("vehicleId").s()) : null;
         UserId userId = item.containsKey("userId") ? new UserId(item.get("userId").s()) : null;
@@ -416,7 +447,7 @@ public final class DynamoHistoryRepository implements HistoryEventReader, Histor
                 item.get("payloadJson").s());
     }
 
-    private static AttributeValue s(String value) {
+    private static AttributeValue stringAttr(String value) {
         return AttributeValue.fromS(value);
     }
 

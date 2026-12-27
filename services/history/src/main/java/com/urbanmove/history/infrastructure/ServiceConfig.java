@@ -26,9 +26,8 @@ public record ServiceConfig(
         if (port < 0 || port > 65535) 
             throw new IllegalArgumentException("Invalid port: " + port);
         
-        if (pollWaitSeconds < 0 || pollWaitSeconds > 20) {
+        if (pollWaitSeconds < 0 || pollWaitSeconds > 20)
             throw new IllegalArgumentException("SQS_WAIT_SECONDS must be between 0 and 20");
-        }
     }
 
     public static ServiceConfig fromEnvironment(Map<String, String> env) {

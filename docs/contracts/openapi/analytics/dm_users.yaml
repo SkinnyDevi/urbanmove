@@ -42,10 +42,9 @@ components:
       allOf:
         - $ref: '../common.yaml#/components/schemas/PageInfo'
         - type: object
-          additionalProperties: false
           required: [mart, periodType, period, generatedAt, summary, items]
           properties:
-            mart: { const: dm_users }
+            mart: { type: string, const: dm_users }
             periodType: { $ref: './shared.yaml#/components/schemas/PeriodType' }
             period: { type: string, minLength: 3 }
             generatedAt: { type: string, format: date-time }

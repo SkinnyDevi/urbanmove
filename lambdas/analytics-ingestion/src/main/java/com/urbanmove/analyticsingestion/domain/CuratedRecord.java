@@ -68,6 +68,6 @@ public record CuratedRecord(
 	}
 
 	private static void putOptional(ObjectNode node, String field, Optional<String> value) {
-		value.ifPresentOrElse(v -> node.put(field, v), () -> node.putNull(field));
+		value.ifPresentOrElse(text -> node.put(field, text), () -> node.putNull(field));
 	}
 }

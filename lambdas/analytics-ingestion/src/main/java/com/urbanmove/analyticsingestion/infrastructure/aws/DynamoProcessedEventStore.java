@@ -60,8 +60,8 @@ public final class DynamoProcessedEventStore implements ProcessedEventStore {
 			return true;
 		} catch (ConditionalCheckFailedException duplicate) {
 			return false;
-		} catch (SdkException e) {
-			throw new StorageUnavailableException("DynamoDB putItem failed for event " + eventId, e);
+		} catch (SdkException exception) {
+			throw new StorageUnavailableException("DynamoDB putItem failed for event " + eventId, exception);
 		}
 	}
 
@@ -75,8 +75,8 @@ public final class DynamoProcessedEventStore implements ProcessedEventStore {
 
 		try {
 			dynamo.deleteItem(request);
-		} catch (SdkException e) {
-			throw new StorageUnavailableException("DynamoDB deleteItem failed for event " + eventId, e);
+		} catch (SdkException exception) {
+			throw new StorageUnavailableException("DynamoDB deleteItem failed for event " + eventId, exception);
 		}
 	}
 }

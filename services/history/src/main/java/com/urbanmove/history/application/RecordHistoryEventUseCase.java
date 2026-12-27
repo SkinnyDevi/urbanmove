@@ -46,7 +46,7 @@ public final class RecordHistoryEventUseCase {
 
         try {
             writer.record(event);
-        } catch (DuplicateEventException e) {
+        } catch (DuplicateEventException exception) {
             return duplicate(incoming);
         }
 		

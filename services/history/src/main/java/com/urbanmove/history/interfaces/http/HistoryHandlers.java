@@ -69,8 +69,8 @@ public final class HistoryHandlers {
         VehicleId vehicleId;
         try {
             vehicleId = new VehicleId(ctx.pathParam("vehicleId"));
-        } catch (IllegalArgumentException e) {
-            throw ApiProblem.validation("vehicleId", e.getMessage());
+        } catch (IllegalArgumentException exception) {
+            throw ApiProblem.validation("vehicleId", exception.getMessage());
         }
 
         HistoryQuery query = parseTimelineQuery(ctx);
@@ -82,8 +82,8 @@ public final class HistoryHandlers {
         UserId userId;
         try {
             userId = new UserId(ctx.pathParam("userId"));
-        } catch (IllegalArgumentException e) {
-            throw ApiProblem.validation("userId", e.getMessage());
+        } catch (IllegalArgumentException exception) {
+            throw ApiProblem.validation("userId", exception.getMessage());
         }
 
         JwtVerifier.AuthenticatedUser user = HistoryHttpApi.user(ctx);
@@ -129,7 +129,7 @@ public final class HistoryHandlers {
 		
         try {
             return parser.apply(value);
-        } catch (DateTimeParseException | IllegalArgumentException e) {
+        } catch (DateTimeParseException | IllegalArgumentException exception) {
             errors.add(new FieldError(name, "is not valid: " + value));
             return null;
         }

@@ -130,6 +130,11 @@ jobs:
           cache: maven
           cache-dependency-path: lambdas/**/pom.xml
 
+      - name: Build synthetic-generator JAR for ground-truth integration test
+        if: matrix.lambda == 'datamarts-builder'
+        working-directory: tools
+        run: mvn -B -pl synthetic-generator -am package -DskipTests
+
       - name: Run tests and build shaded Lambda JAR
         working-directory: lambdas
         run: mvn -B -pl ${{ matrix.lambda }} package

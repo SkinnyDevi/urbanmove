@@ -51,7 +51,7 @@ components:
       additionalProperties: false
       required: [mart, grain, generatedAt, thresholds, items]
       properties:
-        mart: { const: dm_demand }
+        mart: { type: string, const: dm_demand }
         grain:
           type: string
           enum: [ZONE_HOUR_TYPE, ZONE_HOUR]

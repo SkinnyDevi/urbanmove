@@ -29,9 +29,9 @@ public final class DynamoDbHealthCheck implements DependencyHealthCheck {
     @Override
     public boolean isUp() {
         try {
-            return dynamo.describeTable(r -> r.tableName(table)).table().tableStatus() == TableStatus.ACTIVE;
-        } catch (SdkException e) {
-            log.warn("DynamoDB health check failed: {}", e.getMessage());
+            return dynamo.describeTable(request -> request.tableName(table)).table().tableStatus() == TableStatus.ACTIVE;
+        } catch (SdkException exception) {
+            log.warn("DynamoDB health check failed: {}", exception.getMessage());
             return false;
         }
     }

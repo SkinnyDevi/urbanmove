@@ -53,7 +53,7 @@ public final class JsonLogEncoder extends EncoderBase<ILoggingEvent> {
 
 		try {
 			return (JSON.writeValueAsString(line) + "\n").getBytes(StandardCharsets.UTF_8);
-		} catch (JsonProcessingException e) {
+		} catch (JsonProcessingException exception) {
 			return ("{\"level\":\"ERROR\",\"service\":\"" + service + "\",\"message\":\"Unserializable log event\"}\n")
 					.getBytes(StandardCharsets.UTF_8);
 		}
@@ -62,9 +62,8 @@ public final class JsonLogEncoder extends EncoderBase<ILoggingEvent> {
 	private static Map<String, Object> context(ILoggingEvent event) {
 		Map<String, Object> context = new LinkedHashMap<>();
 		event.getMDCPropertyMap().forEach((key, value) -> {
-			if (!CORRELATION_ID.equals(key)) {
+			if (!CORRELATION_ID.equals(key))
 				context.put(key, value);
-			}
 		});
 
 		if (event.getKeyValuePairs() != null) {

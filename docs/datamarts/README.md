@@ -145,6 +145,19 @@ public sealed interface ZoneRef permits ZoneId, ZoneRef.None {
 
 > **Nota de diseño DynamoDB (ADR-005):** la tabla `urbanmove-analytics` usa clave primaria compuesta `(pk, sk)` y un índice secundario disperso `gsi1 (gsi1pk, gsi1sk)` para consultas ordenadas por ranking o déficit (p. ej. `gsi1pk = "DM_DEMAND#HOTSPOTS#<hourStart>"`, `gsi1sk = "<deficitScore>#<zoneId>"`, o `gsi1pk = "DM_USERS#RANKING#<period>"`).
 
+#### Ítems auxiliares en `urbanmove-analytics` (proyección, resumen y estado incremental)
+
+| Prefijo `pk` | `sk` | Propósito |
+|---|---|---|
+| `DM_SUMMARY#<periodType>#<period>` | `SUMMARY#META` | Resumen ejecutivo precalculado consumido por `GET /analytics/summary` |
+| `DM_USERS#<periodType>#<period>` | `SUMMARY#META` | Totales agregados de `dm_users` para el periodo |
+| `META#LATEST_PERIOD#<periodType>` | `LATEST` | Puntero al periodo más reciente materializado cuando se omite `period` en la API |
+| `VEHICLE_STATE#<vehicleId>` | `STATE` | Estado actual (`VehicleState`), última zona conocida y `batteryLowPending` para actualizaciones incrementales |
+| `RES_STATE#<reservationId>` | `STATE` | Zona, tipo e instante de `VehicleReserved` para correlacionar `RideStarted` |
+| `REL_ORDER#<relocationOrderId>` | `STATE` | Estrategia y cantidad de `RelocationOrderCreated` para cruzar con `RelocationOrderCompleted` |
+| `USER_ROLE#<userId>` | `STATE` | Rol oficial del usuario para reconciliar actividad fuera de orden |
+| `DMB_PROCESSED#<eventId>` | `EVENT` | Registro de idempotencia del consumidor en modo incremental (con TTL en `expiresAt`) |
+
 ---
 
 ## 5. Definición detallada de los 7 Data Marts

@@ -1,0 +1,20 @@
+[
+  {
+    "userId": "usr-demo-user",
+    "email": "user@urbanmove.com",
+    "fullName": "Laura Santana",
+    "roles": ["user"]
+  },
+  {
+    "userId": "usr-demo-tech",
+    "email": "tech@urbanmove.com",
+    "fullName": "Carlos Mendez",
+    "roles": ["maintenance"]
+  },
+  {
+    "userId": "usr-demo-admin",
+    "email": "admin@urbanmove.com",
+    "fullName": "Elena Morales",
+    "roles": ["admin"]
+  }
+]
