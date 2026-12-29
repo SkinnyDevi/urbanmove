@@ -12,13 +12,13 @@ import com.urbanmove.incidents.architecture.model.incident.Incident;
 import com.urbanmove.incidents.architecture.model.incident.IncidentFilter.State;
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
 import com.urbanmove.incidents.architecture.model.incident.IncidentPage;
-import com.urbanmove.incidents.architecture.model.incident.PageLimit;
+import com.urbanmove.incidents.architecture.model.incident.PageRequest.Limit;
 import com.urbanmove.incidents.architecture.model.incident.PageRequest;
-import com.urbanmove.incidents.architecture.model.relay.Linked;
+import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.Linked;
+import com.urbanmove.incidents.architecture.model.relay.Pending.Queued;
+import com.urbanmove.incidents.architecture.model.relay.Pending.Relaunched;
+import com.urbanmove.incidents.architecture.model.relay.Pending.Sending;
 import com.urbanmove.incidents.architecture.model.relay.Pending;
-import com.urbanmove.incidents.architecture.model.relay.Queued;
-import com.urbanmove.incidents.architecture.model.relay.Relaunched;
-import com.urbanmove.incidents.architecture.model.relay.Sending;
 import com.urbanmove.incidents.architecture.ports.out.persistence.IncidentReader.ListResult;
 import com.urbanmove.incidents.persistence.Filters;
 import com.urbanmove.incidents.persistence.ListedIncident;
@@ -72,7 +72,7 @@ class DelayedIndexTest {
 
     @Test
     void onlyThePartitionsOfTheRequestedStatesAreQueried() {
-        reader.list(Filters.states(State.REJECTED, State.OPEN), new PageRequest(new PageLimit(1), Optional.empty()));
+        reader.list(Filters.states(State.REJECTED, State.OPEN), new PageRequest(new Limit(1), Optional.empty()));
         assertEquals(List.of("STATUS#OPEN", "STATUS#REJECTED"), dynamo.queries.stream()
                 .map(query -> query.expressionAttributeValues().get(":gsi1pk").s())
                 .toList());
@@ -107,7 +107,7 @@ class DelayedIndexTest {
     }
 
     private IncidentPage firstPage(int limit) {
-        PageRequest page = new PageRequest(new PageLimit(limit), Optional.empty());
+        PageRequest page = new PageRequest(new Limit(limit), Optional.empty());
         return assertInstanceOf(ListResult.Listed.class, reader.list(Filters.NONE, page)).page();
     }
 

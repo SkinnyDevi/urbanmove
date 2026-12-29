@@ -7,7 +7,7 @@ import static com.urbanmove.incidents.integration.LocalStack.DYNAMO;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.urbanmove.incidents.architecture.model.incident.Incident;
-import com.urbanmove.incidents.architecture.model.relay.Queued;
+import com.urbanmove.incidents.architecture.model.relay.Pending.Queued;
 import com.urbanmove.incidents.infrastructure.out.persistence.IncidentsTable;
 import com.urbanmove.incidents.persistence.PersistencePorts;
 import java.time.Clock;

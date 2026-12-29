@@ -2,9 +2,9 @@ package com.urbanmove.incidents.persistence;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.Open;
 import com.urbanmove.incidents.architecture.model.incident.Incident;
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
-import com.urbanmove.incidents.architecture.model.incident.Open;
 import com.urbanmove.incidents.architecture.ports.out.Lookup;
 import com.urbanmove.incidents.architecture.ports.out.persistence.IdempotencyStore;
 import com.urbanmove.incidents.architecture.ports.out.persistence.IdempotencyStore.IdempotencyRecord;

@@ -14,8 +14,8 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.urbanmove.incidents.architecture.model.incident.Open;
-import com.urbanmove.incidents.architecture.model.relay.Queued;
+import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.Open;
+import com.urbanmove.incidents.architecture.model.relay.Pending.Queued;
 import com.urbanmove.incidents.architecture.ports.out.persistence.IdempotencyStore.IdempotencyRecord;
 import com.urbanmove.incidents.infrastructure.out.persistence.GuardedWrite.Guard;
 import java.time.Duration;

@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.urbanmove.incidents.CapturedLogs;
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
-import com.urbanmove.incidents.architecture.model.relay.Queued;
+import com.urbanmove.incidents.architecture.model.relay.Pending.Queued;
 import com.urbanmove.incidents.architecture.ports.out.maintenance.MaintenanceOrders;
 import com.urbanmove.incidents.infrastructure.http.TimedHttpClient;
 import com.urbanmove.incidents.infrastructure.in.scheduling.RelayScheduler;

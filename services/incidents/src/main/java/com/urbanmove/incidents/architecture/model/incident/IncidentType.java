@@ -1,9 +1,9 @@
 package com.urbanmove.incidents.architecture.model.incident;
 
 import com.urbanmove.incidents.architecture.model.relay.MaintenanceReason;
+import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.NotApplicable;
 import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay;
-import com.urbanmove.incidents.architecture.model.relay.NotApplicable;
-import com.urbanmove.incidents.architecture.model.relay.Queued;
+import com.urbanmove.incidents.architecture.model.relay.Pending.Queued;
 import java.time.Instant;
 
 /** Tipo de incidencia, separado según necesite o no una orden de `maintenance`. */

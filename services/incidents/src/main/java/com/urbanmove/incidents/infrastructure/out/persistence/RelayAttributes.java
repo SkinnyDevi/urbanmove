@@ -1,15 +1,15 @@
 package com.urbanmove.incidents.infrastructure.out.persistence;
 
-import com.urbanmove.incidents.architecture.model.relay.Failed;
-import com.urbanmove.incidents.architecture.model.relay.Linked;
 import com.urbanmove.incidents.architecture.model.relay.MaintenanceOrderId;
+import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.Failed;
+import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.Linked;
+import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.NotApplicable;
 import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay;
-import com.urbanmove.incidents.architecture.model.relay.NotApplicable;
-import com.urbanmove.incidents.architecture.model.relay.Queued;
+import com.urbanmove.incidents.architecture.model.relay.Pending.Queued;
+import com.urbanmove.incidents.architecture.model.relay.Pending.Relaunched;
+import com.urbanmove.incidents.architecture.model.relay.Pending.Sending;
+import com.urbanmove.incidents.architecture.model.relay.Pending.Waiting;
 import com.urbanmove.incidents.architecture.model.relay.RelayError;
-import com.urbanmove.incidents.architecture.model.relay.Relaunched;
-import com.urbanmove.incidents.architecture.model.relay.Sending;
-import com.urbanmove.incidents.architecture.model.relay.Waiting;
 import java.time.Instant;
 import java.util.Optional;
 

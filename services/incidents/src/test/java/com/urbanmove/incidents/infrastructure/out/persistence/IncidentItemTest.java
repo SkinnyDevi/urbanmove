@@ -1,16 +1,16 @@
 package com.urbanmove.incidents.infrastructure.out.persistence;
 
 import static com.urbanmove.incidents.IncidentSamples.INCIDENT_ID;
-import static com.urbanmove.incidents.SealedHierarchies.concreteTypes;
+import static com.urbanmove.incidents.architecture.TransitionTable.concreteTypes;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.Open;
 import com.urbanmove.incidents.architecture.model.incident.Handling;
+import com.urbanmove.incidents.architecture.model.incident.Incident.Rejected;
 import com.urbanmove.incidents.architecture.model.incident.Incident;
 import com.urbanmove.incidents.architecture.model.incident.IncidentReport;
 import com.urbanmove.incidents.architecture.model.incident.IncidentType;
 import com.urbanmove.incidents.architecture.model.incident.Location;
-import com.urbanmove.incidents.architecture.model.incident.Open;
-import com.urbanmove.incidents.architecture.model.incident.Rejected;
 import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay;
 import com.urbanmove.incidents.architecture.model.vehicle.ReportedVehicle;
 import com.urbanmove.incidents.architecture.model.vehicle.VehicleType;

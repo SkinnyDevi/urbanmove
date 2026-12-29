@@ -1,18 +1,18 @@
 package com.urbanmove.incidents.infrastructure.out.persistence;
 
 import com.urbanmove.incidents.architecture.model.access.UserId;
-import com.urbanmove.incidents.architecture.model.incident.Assigned;
+import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.InProgress;
+import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.Open;
+import com.urbanmove.incidents.architecture.model.incident.Handling.Assigned;
+import com.urbanmove.incidents.architecture.model.incident.Handling.Unassigned;
 import com.urbanmove.incidents.architecture.model.incident.Handling;
-import com.urbanmove.incidents.architecture.model.incident.InProgress;
+import com.urbanmove.incidents.architecture.model.incident.Incident.Rejected;
+import com.urbanmove.incidents.architecture.model.incident.Incident.Resolved;
 import com.urbanmove.incidents.architecture.model.incident.Incident;
 import com.urbanmove.incidents.architecture.model.incident.IncidentFilter.State;
 import com.urbanmove.incidents.architecture.model.incident.IncidentReport;
-import com.urbanmove.incidents.architecture.model.incident.Open;
-import com.urbanmove.incidents.architecture.model.incident.Rejected;
 import com.urbanmove.incidents.architecture.model.incident.RejectionReason;
 import com.urbanmove.incidents.architecture.model.incident.Resolution;
-import com.urbanmove.incidents.architecture.model.incident.Resolved;
-import com.urbanmove.incidents.architecture.model.incident.Unassigned;
 import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay;
 
 /** Elemento `INCIDENT#`: la incidencia completa, con su relé y sus posiciones en los índices. */

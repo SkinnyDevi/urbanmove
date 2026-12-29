@@ -10,8 +10,8 @@ import com.urbanmove.incidents.architecture.model.incident.IncidentFilter;
 import com.urbanmove.incidents.architecture.model.incident.IncidentFilter.State;
 import com.urbanmove.incidents.architecture.model.incident.IncidentPage;
 import com.urbanmove.incidents.architecture.model.incident.IncidentType;
-import com.urbanmove.incidents.architecture.model.incident.PageLimit;
 import com.urbanmove.incidents.architecture.model.incident.PageRequest;
+import com.urbanmove.incidents.architecture.model.incident.PageRequest.Limit;
 import com.urbanmove.incidents.architecture.model.vehicle.VehicleId;
 import com.urbanmove.incidents.architecture.model.vehicle.ZoneId;
 import com.urbanmove.incidents.architecture.ports.in.incident.ListIncidents;
@@ -37,7 +37,7 @@ class ListQueryTest extends ApiScenario {
 
     @Test
     void withoutQueryThereAreNoFiltersAndTheFirstFiftyAreListed() {
-        assertEquals(new PageRequest(new PageLimit(50), Optional.empty()), pageOf("").page());
+        assertEquals(new PageRequest(new Limit(50), Optional.empty()), pageOf("").page());
         assertEquals(Filters.NONE, pageOf("").filter());
         assertEquals(Filters.NONE, pageOf("?").filter());
     }
@@ -54,7 +54,7 @@ class ListQueryTest extends ApiScenario {
         ListIncidents.Query query = pageOf("?status=OPEN,REJECTED,OPEN&type=MISSING_VEHICLE&vehicleId=veh-1"
                 + "&zoneId=tafira&userId=usr-1&technicianId=usr-2&limit=200&cursor=a%20b%2Fc");
         assertEquals(expected, query.filter());
-        assertEquals(new PageRequest(new PageLimit(200), Optional.of("a b/c")), query.page());
+        assertEquals(new PageRequest(new Limit(200), Optional.of("a b/c")), query.page());
     }
 
     @ParameterizedTest

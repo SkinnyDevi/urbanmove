@@ -10,14 +10,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 import com.urbanmove.incidents.architecture.model.incident.ActionRejection;
+import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.Open;
+import com.urbanmove.incidents.architecture.model.incident.Incident.Rejected;
 import com.urbanmove.incidents.architecture.model.incident.Incident;
 import com.urbanmove.incidents.architecture.model.incident.IncidentAction.Reject;
 import com.urbanmove.incidents.architecture.model.incident.IncidentAction.Start;
 import com.urbanmove.incidents.architecture.model.incident.IncidentAction;
-import com.urbanmove.incidents.architecture.model.incident.Open;
-import com.urbanmove.incidents.architecture.model.incident.Rejected;
-import com.urbanmove.incidents.architecture.model.relay.Linked;
-import com.urbanmove.incidents.architecture.model.relay.Queued;
+import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.Linked;
+import com.urbanmove.incidents.architecture.model.relay.Pending.Queued;
 import com.urbanmove.incidents.architecture.ports.in.action.PerformIncidentAction.Command;
 import com.urbanmove.incidents.architecture.ports.in.action.PerformIncidentAction.Outcome;
 import com.urbanmove.incidents.architecture.usecases.action.PerformIncidentActionUseCase;

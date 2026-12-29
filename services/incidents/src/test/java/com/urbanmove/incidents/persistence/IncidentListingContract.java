@@ -14,8 +14,8 @@ import com.urbanmove.incidents.architecture.model.incident.IncidentFilter;
 import com.urbanmove.incidents.architecture.model.incident.IncidentFilter.State;
 import com.urbanmove.incidents.architecture.model.incident.IncidentPage;
 import com.urbanmove.incidents.architecture.model.incident.IncidentType;
-import com.urbanmove.incidents.architecture.model.incident.PageLimit;
 import com.urbanmove.incidents.architecture.model.incident.PageRequest;
+import com.urbanmove.incidents.architecture.model.incident.PageRequest.Limit;
 import com.urbanmove.incidents.architecture.ports.out.persistence.IncidentReader.ListResult;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -110,7 +110,7 @@ public abstract class IncidentListingContract {
     @ValueSource(strings = {"", " ", "broken", "%%%", "aW5jLTE"})
     void aCursorThatWasNotIssuedIsInvalid(String cursor) {
         seed(ListedIncident.at("inc-1", T0).open());
-        PageRequest page = new PageRequest(new PageLimit(1), Optional.of(cursor));
+        PageRequest page = new PageRequest(new Limit(1), Optional.of(cursor));
         assertEquals(new ListResult.InvalidCursor(), ports.reader().list(Filters.NONE, page));
     }
 
@@ -132,7 +132,7 @@ public abstract class IncidentListingContract {
     }
 
     private IncidentPage page(IncidentFilter filter, int limit, Optional<String> cursor) {
-        PageRequest request = new PageRequest(new PageLimit(limit), cursor);
+        PageRequest request = new PageRequest(new Limit(limit), cursor);
         return assertInstanceOf(ListResult.Listed.class, ports.reader().list(filter, request)).page();
     }
 

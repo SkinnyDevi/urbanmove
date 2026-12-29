@@ -7,17 +7,17 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.urbanmove.incidents.architecture.model.incident.IncidentType;
-import com.urbanmove.incidents.architecture.model.relay.DeliveryResult;
-import com.urbanmove.incidents.architecture.model.relay.Linked;
 import com.urbanmove.incidents.architecture.model.relay.MaintenanceOrderId;
+import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.DeliveryResult;
+import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay;
+import com.urbanmove.incidents.architecture.model.relay.Pending.Sending;
+import com.urbanmove.incidents.architecture.model.relay.Pending.Waiting;
 import com.urbanmove.incidents.architecture.model.relay.RelayError;
-import com.urbanmove.incidents.architecture.model.relay.Sending;
-import com.urbanmove.incidents.architecture.model.relay.Waiting;
 import com.urbanmove.incidents.architecture.ports.in.relay.RelayOutcome;
 import com.urbanmove.incidents.architecture.ports.in.relay.UnexpectedRelayException;
 import com.urbanmove.incidents.architecture.ports.out.maintenance.MaintenanceOrders;
-import com.urbanmove.incidents.unit.Rivals;
 import com.urbanmove.incidents.infrastructure.http.TimedHttpClient;
+import com.urbanmove.incidents.unit.Rivals;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
@@ -84,7 +84,7 @@ class HttpRelayRacesTest extends HttpRelayScenario {
     }
 
     private void assertLinkedInTheSecondAttempt() {
-        assertEquals(new Linked(ORDER, 2), stored().relay());
+        assertEquals(new MaintenanceRelay.Linked(ORDER, 2), stored().relay());
         assertEquals(1, http.createdOrders());
         assertEquals(2, http.usedKeys().size());
         assertEquals(1, Set.copyOf(http.usedKeys()).size());

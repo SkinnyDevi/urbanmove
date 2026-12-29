@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import ch.qos.logback.classic.Level;
 import com.urbanmove.incidents.CapturedLogs;
-import com.urbanmove.incidents.architecture.model.relay.Queued;
+import com.urbanmove.incidents.architecture.model.relay.Pending.Queued;
 import com.urbanmove.incidents.architecture.ports.out.persistence.RelayQueue.SaveResult;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;

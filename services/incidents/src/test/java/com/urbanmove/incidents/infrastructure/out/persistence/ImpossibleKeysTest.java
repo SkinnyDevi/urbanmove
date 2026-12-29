@@ -6,7 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.urbanmove.incidents.architecture.model.access.UserId;
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
-import com.urbanmove.incidents.architecture.model.incident.PageLimit;
+import com.urbanmove.incidents.architecture.model.incident.PageRequest.Limit;
 import com.urbanmove.incidents.architecture.model.incident.PageRequest;
 import com.urbanmove.incidents.persistence.Filters;
 import java.util.Optional;
@@ -30,7 +30,7 @@ class ImpossibleKeysTest {
     @CsvSource({"2048, 1", "2049, 0"})
     void aLongUserPartitionIsNotQueried(int keyLength, int calls) {
         UserId userId = new UserId("usr-" + "a".repeat(keyLength - "USER#usr-".length()));
-        reader.list(Filters.NONE.reportedBy(userId), new PageRequest(new PageLimit(1), Optional.empty()));
+        reader.list(Filters.NONE.reportedBy(userId), new PageRequest(new Limit(1), Optional.empty()));
         assertEquals(calls, dynamo.queries.size());
     }
 

@@ -4,10 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.Open;
 import com.urbanmove.incidents.architecture.model.incident.Incident;
 import com.urbanmove.incidents.architecture.model.incident.IncidentType;
-import com.urbanmove.incidents.architecture.model.incident.Open;
-import com.urbanmove.incidents.architecture.model.relay.Sending;
+import com.urbanmove.incidents.architecture.model.relay.Pending.Sending;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;

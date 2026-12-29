@@ -1,16 +1,16 @@
 package com.urbanmove.incidents.unit;
 
 import com.urbanmove.incidents.architecture.model.access.UserId;
-import com.urbanmove.incidents.architecture.model.incident.Assigned;
+import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.InProgress;
+import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.Open;
+import com.urbanmove.incidents.architecture.model.incident.Handling.Assigned;
+import com.urbanmove.incidents.architecture.model.incident.Handling.Unassigned;
 import com.urbanmove.incidents.architecture.model.incident.Handling;
-import com.urbanmove.incidents.architecture.model.incident.InProgress;
+import com.urbanmove.incidents.architecture.model.incident.Incident.Rejected;
+import com.urbanmove.incidents.architecture.model.incident.Incident.Resolved;
 import com.urbanmove.incidents.architecture.model.incident.Incident;
 import com.urbanmove.incidents.architecture.model.incident.IncidentFilter;
 import com.urbanmove.incidents.architecture.model.incident.IncidentReport;
-import com.urbanmove.incidents.architecture.model.incident.Open;
-import com.urbanmove.incidents.architecture.model.incident.Rejected;
-import com.urbanmove.incidents.architecture.model.incident.Resolved;
-import com.urbanmove.incidents.architecture.model.incident.Unassigned;
 import java.util.Optional;
 
 /** Aplica todos los filtros del listado, como hará la consulta real. */

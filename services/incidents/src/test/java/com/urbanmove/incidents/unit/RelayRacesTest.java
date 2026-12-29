@@ -11,15 +11,14 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.urbanmove.incidents.architecture.model.incident.InProgress;
+import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.InProgress;
 import com.urbanmove.incidents.architecture.model.incident.IncidentAction;
-import com.urbanmove.incidents.architecture.model.relay.DeliveryResult;
-import com.urbanmove.incidents.architecture.model.relay.Failed;
-import com.urbanmove.incidents.architecture.model.relay.Linked;
 import com.urbanmove.incidents.architecture.model.relay.MaintenanceOrderId;
-import com.urbanmove.incidents.architecture.model.relay.Queued;
+import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.DeliveryResult;
+import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay;
+import com.urbanmove.incidents.architecture.model.relay.Pending.Queued;
+import com.urbanmove.incidents.architecture.model.relay.Pending.Sending;
 import com.urbanmove.incidents.architecture.model.relay.RelayError;
-import com.urbanmove.incidents.architecture.model.relay.Sending;
 import com.urbanmove.incidents.architecture.ports.in.relay.RelayOutcome;
 import com.urbanmove.incidents.architecture.ports.in.relay.UnexpectedRelayException;
 import com.urbanmove.incidents.architecture.ports.out.maintenance.MaintenanceFailure;
@@ -36,7 +35,8 @@ import org.junit.jupiter.api.Test;
 /** Relé frente a otra instancia, a una acción simultánea y a la caída del proceso. */
 class RelayRacesTest extends RelayTestSupport {
 
-    private static final Linked LINKED = new Linked(new MaintenanceOrderId("mnt-1"), 1);
+    private static final MaintenanceRelay.Linked LINKED =
+            new MaintenanceRelay.Linked(new MaintenanceOrderId("mnt-1"), 1);
 
     @BeforeEach
     void storeAQueuedIncident() {
@@ -102,7 +102,7 @@ class RelayRacesTest extends RelayTestSupport {
         clock.advance(LEASE);
         RelayError error = new RelayError("Attempt 5 ended without a recorded reply");
         assertEquals(List.of(new RelayOutcome.Failed(INCIDENT_ID, CORRELATION_ID, 5, error)), sweep());
-        assertEquals(new Failed(5, error), storedRelay());
+        assertEquals(new MaintenanceRelay.Failed(5, error), storedRelay());
         assertEquals(1, maintenance.requests().size());
     }
 
@@ -123,7 +123,7 @@ class RelayRacesTest extends RelayTestSupport {
         DeliveryResult ignored = new DeliveryResult.TransientFailure(ERROR);
         assertEquals(
                 List.of(new RelayOutcome.Superseded(INCIDENT_ID, CORRELATION_ID, 1, ignored)), sweep());
-        assertEquals(new Linked(LINKED.orderId(), 2), storedRelay());
+        assertEquals(new MaintenanceRelay.Linked(LINKED.orderId(), 2), storedRelay());
     }
 
     @Test

@@ -1,8 +1,8 @@
 package com.urbanmove.incidents.architecture.ports.in.relay;
 
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
-import com.urbanmove.incidents.architecture.model.relay.DeliveryResult;
 import com.urbanmove.incidents.architecture.model.relay.MaintenanceOrderId;
+import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.DeliveryResult;
 import com.urbanmove.incidents.architecture.model.relay.RelayError;
 import java.time.Instant;
 import java.util.UUID;

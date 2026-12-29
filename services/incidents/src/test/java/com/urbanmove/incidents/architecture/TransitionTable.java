@@ -1,10 +1,11 @@
-package com.urbanmove.incidents;
+package com.urbanmove.incidents.architecture;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.stream.Stream;
 import org.junit.jupiter.params.provider.Arguments;
 
@@ -33,5 +34,16 @@ public record TransitionTable(List<String> operations, List<List<String>> rows) 
             }
         }
         return cells.stream();
+    }
+
+    /** Nombres de los tipos concretos de una jerarquía sellada, para exigir matrices completas. */
+    public static Set<String> concreteTypes(Class<?> root) {
+        Set<String> names = new TreeSet<>();
+        if (!root.isSealed()) {
+            names.add(root.getSimpleName());
+            return names;
+        }
+        Stream.of(root.getPermittedSubclasses()).map(TransitionTable::concreteTypes).forEach(names::addAll);
+        return names;
     }
 }

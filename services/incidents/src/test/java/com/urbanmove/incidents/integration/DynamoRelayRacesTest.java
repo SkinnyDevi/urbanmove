@@ -8,14 +8,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-import com.urbanmove.incidents.architecture.model.incident.InProgress;
+import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.InProgress;
 import com.urbanmove.incidents.architecture.model.incident.IncidentAction;
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
 import com.urbanmove.incidents.architecture.model.incident.IncidentType;
-import com.urbanmove.incidents.architecture.model.relay.Linked;
 import com.urbanmove.incidents.architecture.model.relay.MaintenanceOrderId;
-import com.urbanmove.incidents.architecture.model.relay.Queued;
-import com.urbanmove.incidents.architecture.model.relay.Sending;
+import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay;
+import com.urbanmove.incidents.architecture.model.relay.Pending.Queued;
+import com.urbanmove.incidents.architecture.model.relay.Pending.Sending;
 import com.urbanmove.incidents.architecture.ports.in.action.PerformIncidentAction;
 import com.urbanmove.incidents.architecture.ports.in.relay.RelayOutcome;
 import com.urbanmove.incidents.architecture.ports.in.relay.UnexpectedRelayException;
@@ -34,7 +34,8 @@ import org.junit.jupiter.api.Test;
 class DynamoRelayRacesTest extends DynamoScenario {
 
     private static final int INSTANCES = 12;
-    private static final Linked LINKED = new Linked(new MaintenanceOrderId("mnt-1"), 1);
+    private static final MaintenanceRelay.Linked LINKED =
+            new MaintenanceRelay.Linked(new MaintenanceOrderId("mnt-1"), 1);
     private static final RelayOutcome RELAYED =
             new RelayOutcome.Linked(INCIDENT_ID, CORRELATION_ID, 1, LINKED.orderId());
 
@@ -57,7 +58,7 @@ class DynamoRelayRacesTest extends DynamoScenario {
         assertEquals(ids.size(), outcomes.stream().filter(RelayOutcome.Linked.class::isInstance).count());
         assertEquals(ids.size(), maintenance.requests().size());
         assertEquals(ids.size(), maintenance.createdOrders());
-        ids.forEach(id -> assertInstanceOf(Linked.class, ports.stored(id).relay()));
+        ids.forEach(id -> assertInstanceOf(MaintenanceRelay.Linked.class, ports.stored(id).relay()));
     }
 
     @Test
@@ -89,7 +90,7 @@ class DynamoRelayRacesTest extends DynamoScenario {
         assertEquals(List.of(), sweep());
         clock.advance(LEASE);
         sweep();
-        assertEquals(new Linked(LINKED.orderId(), 2), stored().relay());
+        assertEquals(new MaintenanceRelay.Linked(LINKED.orderId(), 2), stored().relay());
         assertEquals(1, maintenance.createdOrders());
         assertEquals(2, maintenance.requests().size());
         assertEquals(maintenance.requests().getFirst(), maintenance.requests().getLast());

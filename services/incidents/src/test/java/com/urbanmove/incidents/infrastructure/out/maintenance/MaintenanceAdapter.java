@@ -7,10 +7,10 @@ import static com.urbanmove.incidents.IncidentSamples.T0;
 import static com.urbanmove.incidents.IncidentSamples.VEHICLE;
 
 import com.urbanmove.incidents.IncidentSamples;
+import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.Open;
+import com.urbanmove.incidents.architecture.model.incident.Incident.RelayClaim;
 import com.urbanmove.incidents.architecture.model.incident.IncidentType;
 import com.urbanmove.incidents.architecture.model.incident.MaintenanceOrderRequest;
-import com.urbanmove.incidents.architecture.model.incident.Open;
-import com.urbanmove.incidents.architecture.model.incident.RelayClaim;
 import com.urbanmove.incidents.architecture.ports.out.maintenance.ActiveOrderReply;
 import com.urbanmove.incidents.architecture.ports.out.maintenance.OpenOrderReply;
 import com.urbanmove.incidents.infrastructure.http.ServiceUrl;

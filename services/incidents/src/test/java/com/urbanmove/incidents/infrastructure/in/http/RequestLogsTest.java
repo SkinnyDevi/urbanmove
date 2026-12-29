@@ -14,7 +14,7 @@ import com.urbanmove.incidents.api.ApiScenario;
 import com.urbanmove.incidents.api.Call;
 import com.urbanmove.incidents.api.Operations;
 import com.urbanmove.incidents.architecture.model.incident.Incident;
-import com.urbanmove.incidents.architecture.model.relay.Queued;
+import com.urbanmove.incidents.architecture.model.relay.Pending.Queued;
 import com.urbanmove.incidents.architecture.ports.in.action.PerformIncidentAction;
 import com.urbanmove.incidents.architecture.ports.in.incident.ReportIncident;
 import java.util.List;

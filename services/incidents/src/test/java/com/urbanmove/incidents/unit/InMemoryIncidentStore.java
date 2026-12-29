@@ -1,9 +1,9 @@
 package com.urbanmove.incidents.unit;
 
+import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.Open;
 import com.urbanmove.incidents.architecture.model.incident.Incident;
 import com.urbanmove.incidents.architecture.model.incident.IncidentFilter;
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
-import com.urbanmove.incidents.architecture.model.incident.Open;
 import com.urbanmove.incidents.architecture.model.incident.PageRequest;
 import com.urbanmove.incidents.architecture.model.relay.Pending;
 import com.urbanmove.incidents.architecture.ports.out.Lookup;

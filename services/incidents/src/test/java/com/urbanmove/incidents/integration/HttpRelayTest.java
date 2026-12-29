@@ -9,10 +9,10 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import com.urbanmove.incidents.CapturedLogs;
 import com.urbanmove.incidents.architecture.model.incident.IncidentType;
-import com.urbanmove.incidents.architecture.model.relay.Failed;
-import com.urbanmove.incidents.architecture.model.relay.Linked;
+import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.Linked;
+import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay;
+import com.urbanmove.incidents.architecture.model.relay.Pending.Waiting;
 import com.urbanmove.incidents.architecture.model.relay.RelayError;
-import com.urbanmove.incidents.architecture.model.relay.Waiting;
 import com.urbanmove.incidents.architecture.ports.in.relay.RelayOutcome;
 import com.urbanmove.incidents.contract.MaintenanceReplies;
 import com.urbanmove.incidents.http.StubReply;
@@ -71,7 +71,7 @@ class HttpRelayTest extends HttpRelayScenario {
                     Map.of("incidentId", INCIDENT_ID.value(), "attempts", 1, "error", error),
                     CapturedLogs.fieldsOf(event));
             assertEquals(CORRELATION_ID.toString(), event.getMDCPropertyMap().get("correlationId"));
-            assertEquals(new Failed(1, new RelayError(error)), stored().relay());
+            assertEquals(new MaintenanceRelay.Failed(1, new RelayError(error)), stored().relay());
         }
         assertEquals(1, http.requests().size());
     }
@@ -89,7 +89,7 @@ class HttpRelayTest extends HttpRelayScenario {
         }
         RelayError error = new RelayError("maintenance failed internally");
         assertEquals(List.of(new RelayOutcome.Failed(INCIDENT_ID, CORRELATION_ID, 5, error)), sweep());
-        assertEquals(new Failed(5, error), stored().relay());
+        assertEquals(new MaintenanceRelay.Failed(5, error), stored().relay());
         clock.advance(Duration.ofDays(1));
         assertEquals(List.of(), sweep());
         assertEquals(5, http.requests().size());

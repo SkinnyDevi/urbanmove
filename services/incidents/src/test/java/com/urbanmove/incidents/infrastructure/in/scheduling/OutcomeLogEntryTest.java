@@ -12,10 +12,10 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import com.urbanmove.incidents.CapturedLogs;
-import com.urbanmove.incidents.SealedHierarchies;
-import com.urbanmove.incidents.architecture.model.relay.DeliveryResult.OrderObtained;
-import com.urbanmove.incidents.architecture.model.relay.DeliveryResult.PermanentFailure;
-import com.urbanmove.incidents.architecture.model.relay.DeliveryResult.TransientFailure;
+import com.urbanmove.incidents.architecture.TransitionTable;
+import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.DeliveryResult.OrderObtained;
+import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.DeliveryResult.PermanentFailure;
+import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.DeliveryResult.TransientFailure;
 import com.urbanmove.incidents.architecture.ports.in.relay.RelayOutcome;
 import java.util.Map;
 import java.util.TreeSet;
@@ -52,7 +52,7 @@ class OutcomeLogEntryTest {
     @Test
     void everyOutcomeIsCovered() {
         assertEquals(
-                SealedHierarchies.concreteTypes(RelayOutcome.class),
+                TransitionTable.concreteTypes(RelayOutcome.class),
                 outcomes().map(row -> row.get()[0].getClass().getSimpleName())
                         .collect(Collectors.toCollection(TreeSet::new)));
     }

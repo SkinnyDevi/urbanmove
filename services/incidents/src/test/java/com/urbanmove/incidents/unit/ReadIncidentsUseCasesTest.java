@@ -14,12 +14,12 @@ import com.urbanmove.incidents.architecture.model.access.Role;
 import com.urbanmove.incidents.architecture.model.access.RoleSet;
 import com.urbanmove.incidents.architecture.model.access.ServiceId;
 import com.urbanmove.incidents.architecture.model.access.UserId;
+import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.Open;
 import com.urbanmove.incidents.architecture.model.incident.IncidentFilter;
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
 import com.urbanmove.incidents.architecture.model.incident.IncidentPage;
 import com.urbanmove.incidents.architecture.model.incident.IncidentType;
-import com.urbanmove.incidents.architecture.model.incident.Open;
-import com.urbanmove.incidents.architecture.model.incident.PageLimit;
+import com.urbanmove.incidents.architecture.model.incident.PageRequest.Limit;
 import com.urbanmove.incidents.architecture.model.incident.PageRequest;
 import com.urbanmove.incidents.architecture.ports.in.incident.GetIncident;
 import com.urbanmove.incidents.architecture.ports.in.incident.ListIncidents;
@@ -37,7 +37,7 @@ class ReadIncidentsUseCasesTest {
     private static final Caller SERVICE =
             new Caller.Service(new ServiceId("svc-incidents"), RoleSet.of(Role.ADMIN));
     private static final Open INCIDENT = Open.from(report(IncidentType.WithOrder.BREAKDOWN));
-    private static final PageRequest FIRST_PAGE = new PageRequest(new PageLimit(50), Optional.empty());
+    private static final PageRequest FIRST_PAGE = new PageRequest(new Limit(50), Optional.empty());
 
     private final InMemoryIncidentStore store = new InMemoryIncidentStore();
     private final GetIncidentUseCase get = new GetIncidentUseCase(store);
@@ -106,7 +106,7 @@ class ReadIncidentsUseCasesTest {
 
     @Test
     void anUnknownCursorIsReported() {
-        PageRequest broken = new PageRequest(new PageLimit(50), Optional.of("broken"));
+        PageRequest broken = new PageRequest(new Limit(50), Optional.of("broken"));
         assertEquals(
                 new ListIncidents.Outcome.InvalidCursor(),
                 list.execute(new ListIncidents.Query(ADMIN, filterBy(Optional.empty()), broken)));
