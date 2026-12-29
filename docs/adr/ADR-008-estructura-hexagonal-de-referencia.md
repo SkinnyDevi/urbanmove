@@ -148,11 +148,11 @@ infrastructure/
 ```text
 architecture/
 ├── model/
-│   ├── incident/         Incident (ActiveIncident: Open | InProgress; Resolved; Rejected), IncidentAction, ActionRejection,
-│   │                     Handling (Unassigned | Assigned), IncidentReport, IncidentType, IncidentId, RelayClaim,
-│   │                     MaintenanceOrderRequest, IncidentFilter, PageRequest, IncidentPage…
-│   ├── relay/            MaintenanceRelay (NotApplicable | Pending | Linked | Failed),
-│   │                     Pending (Queued | Sending | Waiting | Relaunched), RetryPolicy, ClaimResult, DeliveryResult…
+│   ├── incident/         Incident (ActiveIncident | Resolved | Rejected, RelayClaim), ActiveIncident (Open | InProgress),
+│   │                     IncidentAction, ActionRejection, Handling (Unassigned | Assigned), IncidentReport, IncidentType,
+│   │                     IncidentId, MaintenanceOrderRequest, IncidentFilter, PageRequest, IncidentPage…
+│   ├── relay/            MaintenanceRelay (NotApplicable | Pending | Linked | Failed, DeliveryResult),
+│   │                     Pending (Queued | Sending | Waiting | Relaunched, ClaimResult), RetryPolicy, RelayError…
 │   ├── vehicle/          VehicleId, VehicleType, ZoneId, ReportedVehicle
 │   ├── access/           Role, RoleSet, Permission, Caller (Human | Service), UserId, ServiceId
 │   ├── ParseResult.java
@@ -171,10 +171,11 @@ architecture/
 
 infrastructure/
 ├── in/
-│   ├── http/             IncidentsApi, AccessControl, TokenVerifier, handlers…
-│   └── scheduling/       RelayScheduler, SweepTiming, OutcomeLogEntry
+│   ├── http/             IncidentsHttpApi, IncidentsHttpServer, IncidentHandlers, ActionHandlers, AccessControl, TokenVerifier…
+│   └── scheduling/       RelayScheduler (SweepTiming), OutcomeLogEntry
 ├── out/                  persistence/, availability/, maintenance/    # espejo 1-a-1 de ports/out
-├── health/               HealthHandler, TableCheck (crítico), ServiceCheck (availability y maintenance)
+├── health/               HealthCheck, HealthCheckHandler, DynamoDbHealthCheck (crítico),
+│                         HttpServiceHealthCheck (availability y maintenance)
 ├── aws/                  AwsClients, StartupWait
 ├── logging/              JsonLogEncoder, CorrelationScope
 ├── security/             JwtSecret, ServiceTokenIssuer
@@ -184,7 +185,7 @@ infrastructure/
 
 `incidents` se aparta del resto en dos puntos, aprobados por el responsable del bloque A:
 
-- **Cada estado en su fichero** (`Open.java`, `InProgress.java`…) en lugar de `record` anidados en la interfaz sellada como en D3. El límite de tamaño por fichero del servicio no deja sitio para una jerarquía entera. La garantía es la misma: `permits` cierra la jerarquía y los `switch` son exhaustivos.
+- **Jerarquías selladas en dos niveles.** Los estados son `record` anidados en su interfaz sellada, como en D3, y cada resultado va con el tipo que lo usa (`RelayClaim`, `ClaimResult`, `DeliveryResult`). Como los estados con más comportamiento comparten reglas propias, tienen su interfaz sellada intermedia: `ActiveIncident` (`Open`, `InProgress`), que forma parte de `Incident`, y `Pending` (`Queued`, `Sending`, `Waiting`, `Relaunched`), que forma parte de `MaintenanceRelay`. Así cada fichero cuenta un ciclo de vida completo: ni un fichero por estado, que obliga a abrir varios para seguir una transición, ni uno solo con todos. La garantía es la misma: `permits` cierra la jerarquía y los `switch` son exhaustivos.
 - **`RetryPolicy` en `architecture/model/relay`**, y no en `infrastructure` como en `reservation-expiration`. Allí repite una llamada técnica. En el relé, el número de intentos y las esperas deciden cuándo se da por fallido el envío y qué ve el usuario, así que son una regla de negocio. Los reintentos técnicos de `availability` siguen en su adaptador (`LookupRetries`).
 
 `infrastructure/in/scheduling/` es un adaptador de entrada más: un temporizador llama a `ports/in/relay` igual que `in/http` llama al resto de casos de uso.

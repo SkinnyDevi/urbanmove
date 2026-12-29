@@ -172,7 +172,7 @@ Qué hace con cada mensaje:
 
 | Pieza | Dónde está |
 |---|---|
-| Jerarquías selladas `Incident` (`Open`, `InProgress`, `Resolved`, `Rejected`) y `MaintenanceRelay` (`Pending`, `Linked`, `Failed`, `NotApplicable`), con un estado por fichero, y `RetryPolicy` del relé (5 intentos, espera exponencial con jitter completo) | `architecture/model/{incident,relay}/` |
+| Jerarquías selladas `Incident` (`Open`, `InProgress`, `Resolved`, `Rejected`) y `MaintenanceRelay` (`Pending`, `Linked`, `Failed`, `NotApplicable`), con sus estados anidados, y `RetryPolicy` del relé (5 intentos, espera exponencial con jitter completo) | `architecture/model/{incident,relay}/` |
 | Casos de uso: reportar, consultar y listar, acciones del técnico y envío de los relés pendientes | `architecture/usecases/{incident,action,relay}/` |
 | Tabla única `urbanmove-incidents` (`INCIDENT#`, `RELAY#`, `IDEMPOTENCY#` con TTL 24 h, `gsi1` por estado y para el relé, `gsi2` por usuario) y transacciones que guardan juntas la incidencia, su relé y la clave de idempotencia | `infrastructure/out/persistence/` |
 | Consulta síncrona del vehículo en `availability` (hasta 3 llamadas de 3 s en un plazo total de 5 s, con el JWT del usuario) | `infrastructure/out/availability/` |

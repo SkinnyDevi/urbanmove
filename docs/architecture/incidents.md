@@ -65,7 +65,7 @@ stateDiagram-v2
 ```mermaid
 sequenceDiagram
     participant APP as user-app
-    participant API as IncidentsApi + ReportHandler
+    participant API as IncidentsHttpApi + IncidentHandlers
     participant UC as ReportIncidentUseCase
     participant AV as availability
     participant DDB as DynamoDB urbanmove-incidents
@@ -204,13 +204,13 @@ Todas las operaciones `POST` exigen `Idempotency-Key` (UUID).
 | Intentos del relé | 5 por ciclo | `RetryPolicy.standard` |
 | Espera entre intentos | Al azar entre 0 y 30, 60, 120 y 240 s (base 30 s que se duplica, tope de 5 min, jitter completo) | `RetryPolicy.standard` |
 | Lease de un intento | 30 s | `RetryPolicy.standard` |
-| Pausa entre barridos | 5 s desde que termina el anterior | `SweepTiming.standard` |
+| Pausa entre barridos | 5 s desde que termina el anterior | `RelayScheduler.SweepTiming.standard` |
 | Relés por barrido | Hasta 10, de uno en uno | `RelayScheduler` |
 | Llamada a `maintenance` | 3 s como máximo, cuerpo incluido, sin repetirla dentro del intento | `TimedHttpClient` |
 | Consulta a `availability` | Hasta 3 llamadas de 3 s con un plazo total de 5 s; espera con jitter completo sobre una base de 100 ms | `LookupRetries.standard` |
 | Llamada a DynamoDB | 2 s por intento y 3 s en total | `AwsClients` |
 | Conflictos entre transacciones | 4 intentos con 20–100 ms de pausa | `TransactionRunner` |
-| Peticiones y relé en curso al cerrar | 8 s | `SweepTiming.standard` |
+| Peticiones y relé en curso al cerrar | 8 s | `RelayScheduler.SweepTiming.standard` |
 
 Con 5 intentos, la cuarta espera llega como mucho a 240 s, así que el tope de 5 min no se alcanza con la política actual. Los reintentos del relé son una decisión de negocio (cuándo se da por fallido y qué ve el usuario), por eso `RetryPolicy` está en `architecture/model/relay`; los de `availability` son técnicos y están en su adaptador.
 
