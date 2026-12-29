@@ -15,7 +15,9 @@ import com.urbanmove.incidents.architecture.model.incident.IncidentType;
 import com.urbanmove.incidents.architecture.ports.in.action.PerformIncidentAction;
 import com.urbanmove.incidents.architecture.ports.in.incident.ReportIncident;
 import com.urbanmove.incidents.architecture.ports.in.relay.RelayOutcome;
+import com.urbanmove.incidents.architecture.ports.in.relay.RelayPendingIncidents;
 import com.urbanmove.incidents.architecture.ports.out.availability.VehicleCatalog;
+import com.urbanmove.incidents.architecture.ports.out.maintenance.MaintenanceOrders;
 import com.urbanmove.incidents.architecture.ports.out.persistence.IncidentWriter;
 import com.urbanmove.incidents.architecture.ports.out.persistence.RelayQueue;
 import com.urbanmove.incidents.architecture.usecases.action.PerformIncidentActionUseCase;
@@ -66,12 +68,19 @@ abstract class DynamoScenario {
         return sweep(ports.queue());
     }
 
+    MaintenanceOrders orders() {
+        return maintenance;
+    }
+
     /** Barrido de otra instancia del servicio, que ve la cola a través de `queue`. */
     List<RelayOutcome> sweep(RelayQueue queue) {
         List<RelayOutcome> outcomes = new ArrayList<>();
-        new RelayPendingIncidentsUseCase(queue, ports.reader(), maintenance, POLICY, clock)
-                .execute(10, outcomes::add);
+        relayingFrom(queue).execute(10, outcomes::add);
         return outcomes;
+    }
+
+    RelayPendingIncidents relayingFrom(RelayQueue queue) {
+        return new RelayPendingIncidentsUseCase(queue, ports.reader(), orders(), POLICY, clock);
     }
 
     Incident stored() {

@@ -22,7 +22,7 @@ public record RetryPolicy(
 
     /** Política del contrato; `jitter` recibe la espera máxima en ms y devuelve un valor entre 0 y ese máximo. */
     public static RetryPolicy standard(LongUnaryOperator jitter) {
-        return new RetryPolicy(5, Duration.ofSeconds(10), Duration.ofMinutes(2), Duration.ofSeconds(30), jitter);
+        return new RetryPolicy(5, Duration.ofSeconds(30), Duration.ofMinutes(5), Duration.ofSeconds(30), jitter);
     }
 
     boolean isExhaustedAfter(int attempts) {

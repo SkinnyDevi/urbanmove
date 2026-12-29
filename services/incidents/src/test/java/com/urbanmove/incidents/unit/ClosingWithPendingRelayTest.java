@@ -47,7 +47,7 @@ class ClosingWithPendingRelayTest extends RelayTestSupport {
         maintenance.replyWith(new MaintenanceFailure.ServerFailure());
         sweep();
         assertInstanceOf(Waiting.class, perform(RESOLVE).relay());
-        clock.advance(Duration.ofSeconds(10));
+        clock.advance(Duration.ofSeconds(30));
         sweep();
         Resolved resolved = assertInstanceOf(Resolved.class, store.only());
         assertEquals(new Linked(FIRST_ORDER, 2), resolved.relay());

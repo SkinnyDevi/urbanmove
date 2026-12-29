@@ -19,15 +19,15 @@ class RetryPolicyTest {
     private static final Duration SECOND = Duration.ofSeconds(1);
 
     @ParameterizedTest
-    @CsvSource({"1, 10", "2, 20", "3, 40", "4, 80", "5, 120", "6, 120", "1000, 120"})
-    void theLongestWaitDoublesUpToTwoMinutes(int failedAttempt, long seconds) {
+    @CsvSource({"1, 30", "2, 60", "3, 120", "4, 240", "5, 300", "6, 300", "1000, 300"})
+    void theLongestWaitDoublesUpToFiveMinutes(int failedAttempt, long seconds) {
         assertEquals(T0.plusSeconds(seconds), RetryPolicy.standard(LONGEST).retryAt(failedAttempt, T0));
     }
 
     @Test
     void theJitterChoosesTheWholeWait() {
         assertEquals(T0, RetryPolicy.standard(longest -> 0).retryAt(3, T0));
-        assertEquals(T0.plusMillis(10_000), RetryPolicy.standard(longest -> longest / 4).retryAt(3, T0));
+        assertEquals(T0.plusMillis(30_000), RetryPolicy.standard(longest -> longest / 4).retryAt(3, T0));
     }
 
     @Test

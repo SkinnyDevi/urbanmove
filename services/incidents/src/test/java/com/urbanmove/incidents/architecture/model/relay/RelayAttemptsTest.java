@@ -60,7 +60,7 @@ class RelayAttemptsTest {
         Sending fourth = new Sending(4, LEASE_END, Optional.of(OLD_ERROR));
         Sending fifth = new Sending(5, LEASE_END, Optional.of(OLD_ERROR));
         TransientFailure failure = new TransientFailure(ERROR);
-        assertEquals(new Waiting(4, ERROR, T0.plusSeconds(80)), fourth.settle(fourth, failure, T0, POLICY));
+        assertEquals(new Waiting(4, ERROR, T0.plusSeconds(240)), fourth.settle(fourth, failure, T0, POLICY));
         assertEquals(new Failed(5, ERROR), fifth.settle(fifth, failure, T0, POLICY));
     }
 

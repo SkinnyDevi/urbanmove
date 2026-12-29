@@ -35,6 +35,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 class RelayPendingIncidentsUseCaseTest extends RelayTestSupport {
 
     private static final MaintenanceOrderId FIRST_ORDER = new MaintenanceOrderId("mnt-1");
+    private static final Duration FIRST_WAIT = Duration.ofSeconds(30);
 
     @BeforeEach
     void storeAQueuedIncident() {
@@ -76,7 +77,7 @@ class RelayPendingIncidentsUseCaseTest extends RelayTestSupport {
     void anActiveOrderClosedBeforeTheLookupIsATransientFailure() {
         maintenance.replyWith(new OpenOrderReply.ActiveOrderUnidentified());
         assertWillRetry("The active maintenance order was closed before it could be identified");
-        clock.advance(Duration.ofSeconds(10));
+        clock.advance(FIRST_WAIT);
         sweep();
         assertEquals(new Linked(FIRST_ORDER, 2), storedRelay());
     }
@@ -88,7 +89,7 @@ class RelayPendingIncidentsUseCaseTest extends RelayTestSupport {
         maintenance.findActiveWith(new MaintenanceFailure.Unreachable());
         assertWillRetry("maintenance is unreachable");
         maintenance.findActiveWith(new MaintenanceFailure.Refused("forbidden"));
-        clock.advance(Duration.ofSeconds(10));
+        clock.advance(FIRST_WAIT);
         sweep();
         assertEquals(new Failed(2, new RelayError("maintenance refused the request: forbidden")), storedRelay());
     }
@@ -99,7 +100,7 @@ class RelayPendingIncidentsUseCaseTest extends RelayTestSupport {
         maintenance.replyWith(failure);
         assertWillRetry(error);
         assertEquals(List.of(), sweep());
-        clock.advance(Duration.ofSeconds(10));
+        clock.advance(FIRST_WAIT);
         sweep();
         assertEquals(new Linked(FIRST_ORDER, 2), storedRelay());
     }
@@ -125,7 +126,7 @@ class RelayPendingIncidentsUseCaseTest extends RelayTestSupport {
         for (int attempt = 1; attempt <= 5; attempt++) {
             maintenance.replyWith(new MaintenanceFailure.Unreachable());
             sweep();
-            clock.advance(Duration.ofMinutes(2));
+            clock.advance(Duration.ofMinutes(4));
         }
         assertEquals(new Failed(5, ERROR), storedRelay());
         assertEquals(List.of(), sweep());
@@ -147,8 +148,8 @@ class RelayPendingIncidentsUseCaseTest extends RelayTestSupport {
         RelayError expected = new RelayError(error);
         assertEquals(
                 List.of(new RelayOutcome.WillRetry(
-                        INCIDENT_ID, CORRELATION_ID, 1, expected, T0.plusSeconds(10))),
+                        INCIDENT_ID, CORRELATION_ID, 1, expected, T0.plus(FIRST_WAIT))),
                 sweep());
-        assertEquals(new Waiting(1, expected, T0.plusSeconds(10)), storedRelay());
+        assertEquals(new Waiting(1, expected, T0.plus(FIRST_WAIT)), storedRelay());
     }
 }

@@ -4,6 +4,7 @@ import com.urbanmove.incidents.architecture.model.incident.Incident;
 import com.urbanmove.incidents.architecture.model.relay.Pending;
 import com.urbanmove.incidents.architecture.ports.out.Lookup;
 import com.urbanmove.incidents.architecture.ports.out.persistence.RelayQueue;
+import com.urbanmove.incidents.infrastructure.logging.CorrelationScope;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -44,11 +45,17 @@ public final class DynamoRelayQueue implements RelayQueue {
         return List.copyOf(due);
     }
 
+    /** El correlationId de la incidencia acompaña a los avisos que se registren mientras guarda. */
     @Override
     public SaveResult save(Incident incident, long expectedVersion) {
-        List<GuardedWrite> transaction =
-                List.of(writes.replaceIncident(incident, expectedVersion), writes.syncRelay(incident));
-        return switch (transactions.run(transaction)) {
+        try (CorrelationScope ignored = CorrelationScope.open(incident.report().correlationId())) {
+            return resultOf(transactions.run(
+                    List.of(writes.replaceIncident(incident, expectedVersion), writes.syncRelay(incident))));
+        }
+    }
+
+    private static SaveResult resultOf(TransactionResult result) {
+        return switch (result) {
             case TransactionResult.Committed ignored -> new SaveResult.Saved();
             case TransactionResult.Contended ignored -> new SaveResult.TransientConflict();
             case TransactionResult.GuardFailed(var guard, var cause) -> switch (guard) {

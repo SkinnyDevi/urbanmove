@@ -42,7 +42,7 @@ class RelayItemLifecycleTest extends DynamoScenario {
         maintenance.beforeReplying(() -> assertRelay(Sending.class));
         sweep();
         assertRelay(Waiting.class);
-        clock.advance(Duration.ofSeconds(10));
+        clock.advance(Duration.ofSeconds(30));
         sweep();
         assertRelay(Linked.class);
         act(new IncidentAction.Start());
