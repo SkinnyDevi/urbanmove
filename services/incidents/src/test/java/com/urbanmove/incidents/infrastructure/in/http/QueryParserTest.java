@@ -14,7 +14,7 @@ import com.urbanmove.incidents.architecture.model.vehicle.VehicleId;
 import com.urbanmove.incidents.architecture.model.vehicle.ZoneId;
 import com.urbanmove.incidents.architecture.ports.in.incident.ListIncidents;
 import com.urbanmove.incidents.infrastructure.in.http.Parsed.FieldError;
-import com.urbanmove.incidents.persistence.Filters;
+import com.urbanmove.incidents.unit.IncidentListingContract.Filters;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;

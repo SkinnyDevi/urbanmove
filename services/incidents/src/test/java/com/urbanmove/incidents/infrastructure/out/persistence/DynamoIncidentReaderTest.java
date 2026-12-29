@@ -1,9 +1,9 @@
 package com.urbanmove.incidents.infrastructure.out.persistence;
 
-import static com.urbanmove.incidents.IncidentSamples.INCIDENT_ID;
-import static com.urbanmove.incidents.IncidentSamples.ORDER_ID;
-import static com.urbanmove.incidents.IncidentSamples.T0;
-import static com.urbanmove.incidents.IncidentSamples.open;
+import static com.urbanmove.incidents.unit.IncidentSamples.INCIDENT_ID;
+import static com.urbanmove.incidents.unit.IncidentSamples.ORDER_ID;
+import static com.urbanmove.incidents.unit.IncidentSamples.T0;
+import static com.urbanmove.incidents.unit.IncidentSamples.open;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -24,8 +24,8 @@ import com.urbanmove.incidents.architecture.model.relay.Pending;
 import com.urbanmove.incidents.architecture.ports.out.persistence.IncidentReader.ListResult;
 import com.urbanmove.incidents.infrastructure.out.persistence.ItemKey.KeyLimit;
 import com.urbanmove.incidents.infrastructure.out.persistence.ItemReader.IndexPartition;
-import com.urbanmove.incidents.persistence.Filters;
-import com.urbanmove.incidents.persistence.ListedIncident;
+import com.urbanmove.incidents.unit.IncidentListingContract.Filters;
+import com.urbanmove.incidents.unit.IncidentListingContract.ListedIncident;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;

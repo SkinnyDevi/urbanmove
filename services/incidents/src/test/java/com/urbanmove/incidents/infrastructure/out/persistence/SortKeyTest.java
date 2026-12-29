@@ -1,7 +1,7 @@
 package com.urbanmove.incidents.infrastructure.out.persistence;
 
-import static com.urbanmove.incidents.IncidentSamples.INCIDENT_ID;
-import static com.urbanmove.incidents.IncidentSamples.T0;
+import static com.urbanmove.incidents.unit.IncidentSamples.INCIDENT_ID;
+import static com.urbanmove.incidents.unit.IncidentSamples.T0;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;

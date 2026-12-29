@@ -1,10 +1,10 @@
-package com.urbanmove.incidents.persistence;
+package com.urbanmove.incidents.unit;
 
-import static com.urbanmove.incidents.IncidentSamples.ERROR;
-import static com.urbanmove.incidents.IncidentSamples.ORDER_ID;
-import static com.urbanmove.incidents.IncidentSamples.REASON;
-import static com.urbanmove.incidents.IncidentSamples.T0;
-import static com.urbanmove.incidents.IncidentSamples.open;
+import static com.urbanmove.incidents.unit.IncidentSamples.ERROR;
+import static com.urbanmove.incidents.unit.IncidentSamples.ORDER_ID;
+import static com.urbanmove.incidents.unit.IncidentSamples.REASON;
+import static com.urbanmove.incidents.unit.IncidentSamples.T0;
+import static com.urbanmove.incidents.unit.IncidentSamples.open;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.urbanmove.incidents.architecture.model.incident.Handling.Unassigned;

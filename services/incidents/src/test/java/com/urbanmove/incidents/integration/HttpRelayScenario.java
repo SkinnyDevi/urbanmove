@@ -1,15 +1,15 @@
 package com.urbanmove.incidents.integration;
 
-import static com.urbanmove.incidents.IncidentSamples.open;
+import static com.urbanmove.incidents.unit.IncidentSamples.open;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.urbanmove.incidents.CapturedLogs;
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
 import com.urbanmove.incidents.architecture.model.relay.Pending.Queued;
 import com.urbanmove.incidents.architecture.ports.out.maintenance.MaintenanceOrders;
 import com.urbanmove.incidents.infrastructure.http.TimedHttpClient;
 import com.urbanmove.incidents.infrastructure.in.scheduling.RelayScheduler.SweepTiming;
 import com.urbanmove.incidents.infrastructure.in.scheduling.RelayScheduler;
+import com.urbanmove.incidents.infrastructure.logging.CapturedLogs;
 import com.urbanmove.incidents.infrastructure.out.maintenance.HttpMaintenanceOrders;
 import com.urbanmove.incidents.infrastructure.security.JwtSecret;
 import com.urbanmove.incidents.infrastructure.security.ServiceTokenIssuer;
@@ -29,12 +29,11 @@ abstract class HttpRelayScenario extends DynamoScenario {
     @AutoClose
     final CapturedLogs logs = CapturedLogs.of(RelayScheduler.class.getPackage());
 
+    /** Plazo de cada llamada a `maintenance`; un test puede acortarlo. */
+    Duration timeout = TimedHttpClient.MAX_TIMEOUT;
+
     @Override
     MaintenanceOrders orders() {
-        return ordersWithin(TimedHttpClient.MAX_TIMEOUT);
-    }
-
-    MaintenanceOrders ordersWithin(Duration timeout) {
         return new HttpMaintenanceOrders(
                 new TimedHttpClient(timeout), http.url(), new ServiceTokenIssuer(SECRET, clock));
     }

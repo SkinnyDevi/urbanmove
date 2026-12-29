@@ -1,7 +1,9 @@
 package com.urbanmove.incidents.infrastructure.logging;
 
 import static com.urbanmove.incidents.infrastructure.in.http.ApiScenario.json;
+import static com.urbanmove.incidents.unit.IncidentSamples.CORRELATION_ID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ch.qos.logback.classic.Level;
@@ -17,7 +19,11 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.slf4j.MDC;
 import org.slf4j.event.KeyValuePair;
 
 /** Formato de una línea de log, con el codificador que configura `logback.xml`. */
@@ -81,5 +87,34 @@ class JsonLogEncoderTest {
         List<String> names = new ArrayList<>();
         line.fieldNames().forEachRemaining(names::add);
         return names;
+    }
+
+    /** El correlationId del hilo dura lo que su ámbito. */
+    @Nested
+    class CorrelationScopes {
+
+        @AfterEach
+        void clearLogContext() {
+            MDC.clear();
+        }
+
+        @Test
+        void theValueIsRemovedIfThereWasNone() {
+            try (CorrelationScope ignored = CorrelationScope.open(CORRELATION_ID)) {
+                assertEquals(CORRELATION_ID.toString(), MDC.get("correlationId"));
+            }
+            assertNull(MDC.get("correlationId"));
+        }
+
+        @Test
+        void nestedScopesRestoreThePreviousValueAndNothingElse() {
+            MDC.put("other", "kept");
+            UUID outer = UUID.randomUUID();
+            try (CorrelationScope ignored = CorrelationScope.open(outer)) {
+                CorrelationScope.open(CORRELATION_ID).close();
+                assertEquals(outer.toString(), MDC.get("correlationId"));
+            }
+            assertEquals("kept", MDC.get("other"));
+        }
     }
 }

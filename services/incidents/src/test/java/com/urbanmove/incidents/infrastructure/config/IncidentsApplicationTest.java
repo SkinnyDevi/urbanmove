@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.urbanmove.incidents.api.AwsCredentials;
 import com.urbanmove.incidents.infrastructure.aws.StartupWait;
 import com.urbanmove.incidents.infrastructure.config.IncidentsApplication.Connections;
 import com.urbanmove.incidents.infrastructure.config.IncidentsApplication.ServiceTiming;
@@ -20,6 +19,7 @@ import com.urbanmove.incidents.infrastructure.in.http.ApiScenario;
 import com.urbanmove.incidents.infrastructure.in.http.Call.Operations;
 import com.urbanmove.incidents.infrastructure.in.http.Tokens;
 import com.urbanmove.incidents.infrastructure.in.scheduling.RelayScheduler.SweepTiming;
+import com.urbanmove.incidents.integration.LocalStack.AwsCredentials;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;

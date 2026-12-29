@@ -1,12 +1,12 @@
 package com.urbanmove.incidents.unit;
 
-import static com.urbanmove.incidents.IncidentSamples.ADMIN;
-import static com.urbanmove.incidents.IncidentSamples.INCIDENT_ID;
-import static com.urbanmove.incidents.IncidentSamples.OTHER_USER;
-import static com.urbanmove.incidents.IncidentSamples.TECHNICIAN;
-import static com.urbanmove.incidents.IncidentSamples.USER;
-import static com.urbanmove.incidents.IncidentSamples.VEHICLE;
-import static com.urbanmove.incidents.IncidentSamples.report;
+import static com.urbanmove.incidents.unit.IncidentSamples.ADMIN;
+import static com.urbanmove.incidents.unit.IncidentSamples.INCIDENT_ID;
+import static com.urbanmove.incidents.unit.IncidentSamples.OTHER_USER;
+import static com.urbanmove.incidents.unit.IncidentSamples.TECHNICIAN;
+import static com.urbanmove.incidents.unit.IncidentSamples.USER;
+import static com.urbanmove.incidents.unit.IncidentSamples.VEHICLE;
+import static com.urbanmove.incidents.unit.IncidentSamples.report;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.urbanmove.incidents.architecture.model.access.Caller;

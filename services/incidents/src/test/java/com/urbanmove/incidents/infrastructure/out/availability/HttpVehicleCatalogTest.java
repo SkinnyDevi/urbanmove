@@ -1,16 +1,15 @@
 package com.urbanmove.incidents.infrastructure.out.availability;
 
-import static com.urbanmove.incidents.IncidentSamples.CORRELATION_ID;
-import static com.urbanmove.incidents.IncidentSamples.VEHICLE;
 import static com.urbanmove.incidents.contract.AvailabilityReplies.vehicle;
 import static com.urbanmove.incidents.contract.ServiceContract.AVAILABILITY;
+import static com.urbanmove.incidents.unit.IncidentSamples.CORRELATION_ID;
+import static com.urbanmove.incidents.unit.IncidentSamples.VEHICLE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.spi.ILoggingEvent;
-import com.urbanmove.incidents.CapturedLogs;
 import com.urbanmove.incidents.architecture.ports.out.availability.VehicleCatalog.VehicleLookup;
 import com.urbanmove.incidents.contract.AvailabilityReplies;
 import com.urbanmove.incidents.infrastructure.http.BrokenServer.Ending;
@@ -20,6 +19,7 @@ import com.urbanmove.incidents.infrastructure.http.StubServer.ReceivedRequest;
 import com.urbanmove.incidents.infrastructure.http.StubServer.StubReply;
 import com.urbanmove.incidents.infrastructure.http.StubServer;
 import com.urbanmove.incidents.infrastructure.http.TimedHttpClient;
+import com.urbanmove.incidents.infrastructure.logging.CapturedLogs;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;

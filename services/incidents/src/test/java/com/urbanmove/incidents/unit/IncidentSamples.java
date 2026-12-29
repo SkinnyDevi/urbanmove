@@ -1,4 +1,4 @@
-package com.urbanmove.incidents;
+package com.urbanmove.incidents.unit;
 
 import com.urbanmove.incidents.architecture.model.access.Caller;
 import com.urbanmove.incidents.architecture.model.access.Role;

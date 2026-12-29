@@ -1,11 +1,11 @@
 package com.urbanmove.incidents.infrastructure.in.http;
 
-import static com.urbanmove.incidents.IncidentSamples.CORRELATION_ID;
-import static com.urbanmove.incidents.IncidentSamples.INCIDENT_ID;
-import static com.urbanmove.incidents.IncidentSamples.T0;
-import static com.urbanmove.incidents.IncidentSamples.TECHNICIAN;
-import static com.urbanmove.incidents.IncidentSamples.USER;
-import static com.urbanmove.incidents.IncidentSamples.open;
+import static com.urbanmove.incidents.unit.IncidentSamples.CORRELATION_ID;
+import static com.urbanmove.incidents.unit.IncidentSamples.INCIDENT_ID;
+import static com.urbanmove.incidents.unit.IncidentSamples.T0;
+import static com.urbanmove.incidents.unit.IncidentSamples.TECHNICIAN;
+import static com.urbanmove.incidents.unit.IncidentSamples.USER;
+import static com.urbanmove.incidents.unit.IncidentSamples.open;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 

@@ -1,7 +1,7 @@
 package com.urbanmove.incidents.infrastructure.in.scheduling;
 
-import static com.urbanmove.incidents.IncidentSamples.CORRELATION_ID;
-import static com.urbanmove.incidents.IncidentSamples.INCIDENT_ID;
+import static com.urbanmove.incidents.unit.IncidentSamples.CORRELATION_ID;
+import static com.urbanmove.incidents.unit.IncidentSamples.INCIDENT_ID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -11,12 +11,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.classic.spi.ThrowableProxy;
-import com.urbanmove.incidents.CapturedLogs;
-import com.urbanmove.incidents.ObservedThread;
 import com.urbanmove.incidents.architecture.ports.in.relay.RelayOutcome;
 import com.urbanmove.incidents.architecture.ports.in.relay.RelayPendingIncidents;
 import com.urbanmove.incidents.architecture.ports.in.relay.UnexpectedRelayException;
 import com.urbanmove.incidents.infrastructure.in.scheduling.RelayScheduler.SweepTiming;
+import com.urbanmove.incidents.infrastructure.logging.CapturedLogs;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;

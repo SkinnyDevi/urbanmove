@@ -1,13 +1,12 @@
 package com.urbanmove.incidents.contract;
 
-import static com.urbanmove.incidents.IncidentSamples.INCIDENT_ID;
-import static com.urbanmove.incidents.IncidentSamples.VEHICLE;
-import static com.urbanmove.incidents.IncidentSamples.inProgress;
 import static com.urbanmove.incidents.contract.ServiceContract.INCIDENTS;
+import static com.urbanmove.incidents.unit.IncidentSamples.INCIDENT_ID;
+import static com.urbanmove.incidents.unit.IncidentSamples.VEHICLE;
+import static com.urbanmove.incidents.unit.IncidentSamples.inProgress;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
-import com.urbanmove.incidents.IncidentSamples;
 import com.urbanmove.incidents.architecture.model.incident.ActionRejection;
 import com.urbanmove.incidents.architecture.model.incident.Incident;
 import com.urbanmove.incidents.architecture.model.incident.IncidentAction;
@@ -21,6 +20,7 @@ import com.urbanmove.incidents.infrastructure.in.http.ApiScenario;
 import com.urbanmove.incidents.infrastructure.in.http.Call.Operations;
 import com.urbanmove.incidents.infrastructure.in.http.Call;
 import com.urbanmove.incidents.infrastructure.in.http.Tokens;
+import com.urbanmove.incidents.unit.IncidentSamples;
 import java.net.http.HttpResponse;
 import java.util.List;
 import java.util.Optional;
@@ -34,7 +34,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 /** Cada respuesta que declara el contrato de `/incidents`, provocada por HTTP y validada contra él. */
-class IncidentsResponsesTest extends ApiScenario {
+class IncidentsContractTest extends ApiScenario {
 
     private static final Incident INCIDENT = inProgress(new Queued(IncidentSamples.T0));
     private static final String ANYONE = Tokens.of("usr-0007", "user", "maintenance", "admin");

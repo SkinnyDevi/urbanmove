@@ -1,9 +1,18 @@
 package com.urbanmove.incidents.unit;
 
+import com.urbanmove.incidents.architecture.model.access.UserId;
+import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.InProgress;
 import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.Open;
+import com.urbanmove.incidents.architecture.model.incident.Handling.Assigned;
+import com.urbanmove.incidents.architecture.model.incident.Handling.Unassigned;
+import com.urbanmove.incidents.architecture.model.incident.Handling;
+import com.urbanmove.incidents.architecture.model.incident.Incident.Rejected;
+import com.urbanmove.incidents.architecture.model.incident.Incident.Resolved;
 import com.urbanmove.incidents.architecture.model.incident.Incident;
 import com.urbanmove.incidents.architecture.model.incident.IncidentFilter;
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
+import com.urbanmove.incidents.architecture.model.incident.IncidentPage;
+import com.urbanmove.incidents.architecture.model.incident.IncidentReport;
 import com.urbanmove.incidents.architecture.model.incident.PageRequest;
 import com.urbanmove.incidents.architecture.model.relay.Pending;
 import com.urbanmove.incidents.architecture.ports.out.Lookup;
@@ -156,5 +165,85 @@ class InMemoryIncidentStore implements IdempotencyStore, IncidentReader, Inciden
 
     private static <T> Lookup<T> lookup(T value) {
         return value == null ? new Lookup.NotFound<>() : new Lookup.Found<>(value);
+    }
+
+    /** Listado en memoria con el orden y la paginación de los índices; el cursor es el último id devuelto. */
+    private record InMemoryListing(List<Incident> snapshot) {
+
+        private static final Comparator<Incident> NEWEST_FIRST = Comparator
+                .comparing(InMemoryListing::reportedMillisecond)
+                .thenComparing(InMemoryListing::idOf)
+                .reversed();
+
+        ListResult list(IncidentFilter filter, PageRequest page) {
+            List<Incident> sorted = snapshot.stream().sorted(NEWEST_FIRST).toList();
+            if (page.cursor().isEmpty()) {
+                return pageOf(sorted, filter, page.limit().value());
+            }
+            int last = sorted.stream().map(InMemoryListing::idOf).toList().indexOf(page.cursor().get());
+            return last < 0
+                    ? new ListResult.InvalidCursor()
+                    : pageOf(sorted.subList(last + 1, sorted.size()), filter, page.limit().value());
+        }
+
+        static String idOf(Incident incident) {
+            return incident.report().incidentId().value();
+        }
+
+        private static Instant reportedMillisecond(Incident incident) {
+            return incident.report().reportedAt().truncatedTo(ChronoUnit.MILLIS);
+        }
+
+        private static ListResult pageOf(List<Incident> candidates, IncidentFilter filter, int limit) {
+            List<Incident> matching = candidates.stream().filter(new FilterMatch(filter)::accepts).toList();
+            if (matching.size() <= limit) {
+                return new ListResult.Listed(new IncidentPage(matching, Optional.empty()));
+            }
+            List<Incident> items = matching.subList(0, limit);
+            return new ListResult.Listed(new IncidentPage(items, Optional.of(idOf(items.getLast()))));
+        }
+    }
+
+    /** Aplica todos los filtros del listado, como hará la consulta real. */
+    private record FilterMatch(IncidentFilter filter) {
+
+        boolean accepts(Incident incident) {
+            IncidentReport report = incident.report();
+            return (filter.states().isEmpty() || filter.states().contains(stateOf(incident)))
+                    && matches(filter.type(), report.type())
+                    && matches(filter.vehicleId(), report.vehicle().vehicleId())
+                    && matches(filter.zoneId(), report.vehicle().zoneId())
+                    && matches(filter.userId(), report.userId())
+                    && (filter.technicianId().isEmpty() || filter.technicianId().equals(technicianOf(incident)));
+        }
+
+        private static <T> boolean matches(Optional<T> wanted, T actual) {
+            return wanted.isEmpty() || wanted.get().equals(actual);
+        }
+
+        private static IncidentFilter.State stateOf(Incident incident) {
+            return switch (incident) {
+                case Open ignored -> IncidentFilter.State.OPEN;
+                case InProgress ignored -> IncidentFilter.State.IN_PROGRESS;
+                case Resolved ignored -> IncidentFilter.State.RESOLVED;
+                case Rejected ignored -> IncidentFilter.State.REJECTED;
+            };
+        }
+
+        private static Optional<UserId> technicianOf(Incident incident) {
+            return switch (incident) {
+                case Open ignored -> Optional.empty();
+                case InProgress inProgress -> Optional.of(inProgress.assigned().technicianId());
+                case Resolved resolved -> Optional.of(resolved.assigned().technicianId());
+                case Rejected rejected -> technicianIn(rejected.handling());
+            };
+        }
+
+        private static Optional<UserId> technicianIn(Handling handling) {
+            return switch (handling) {
+                case Unassigned ignored -> Optional.empty();
+                case Assigned assigned -> Optional.of(assigned.technicianId());
+            };
+        }
     }
 }

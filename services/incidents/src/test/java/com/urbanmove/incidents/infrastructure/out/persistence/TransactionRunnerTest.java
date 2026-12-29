@@ -1,13 +1,13 @@
 package com.urbanmove.incidents.infrastructure.out.persistence;
 
-import static com.urbanmove.incidents.IncidentSamples.INCIDENT_ID;
-import static com.urbanmove.incidents.IncidentSamples.T0;
-import static com.urbanmove.incidents.IncidentSamples.open;
 import static com.urbanmove.incidents.infrastructure.out.persistence.FakeDynamoDb.CONDITION;
 import static com.urbanmove.incidents.infrastructure.out.persistence.FakeDynamoDb.CONFLICT;
 import static com.urbanmove.incidents.infrastructure.out.persistence.FakeDynamoDb.NONE;
 import static com.urbanmove.incidents.infrastructure.out.persistence.FakeDynamoDb.canceled;
 import static com.urbanmove.incidents.infrastructure.out.persistence.FakeDynamoDb.inProgress;
+import static com.urbanmove.incidents.unit.IncidentSamples.INCIDENT_ID;
+import static com.urbanmove.incidents.unit.IncidentSamples.T0;
+import static com.urbanmove.incidents.unit.IncidentSamples.open;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;

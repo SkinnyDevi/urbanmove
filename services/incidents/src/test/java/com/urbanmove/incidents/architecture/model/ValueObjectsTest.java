@@ -1,10 +1,10 @@
 package com.urbanmove.incidents.architecture.model;
 
-import static com.urbanmove.incidents.IncidentSamples.ADMIN;
-import static com.urbanmove.incidents.IncidentSamples.OTHER_USER;
-import static com.urbanmove.incidents.IncidentSamples.TECHNICIAN;
-import static com.urbanmove.incidents.IncidentSamples.USER;
-import static com.urbanmove.incidents.IncidentSamples.human;
+import static com.urbanmove.incidents.unit.IncidentSamples.ADMIN;
+import static com.urbanmove.incidents.unit.IncidentSamples.OTHER_USER;
+import static com.urbanmove.incidents.unit.IncidentSamples.TECHNICIAN;
+import static com.urbanmove.incidents.unit.IncidentSamples.USER;
+import static com.urbanmove.incidents.unit.IncidentSamples.human;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;

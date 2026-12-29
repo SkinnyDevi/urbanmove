@@ -1,22 +1,22 @@
 package com.urbanmove.incidents.infrastructure.in.scheduling;
 
-import static com.urbanmove.incidents.IncidentSamples.CORRELATION_ID;
-import static com.urbanmove.incidents.IncidentSamples.ERROR;
-import static com.urbanmove.incidents.IncidentSamples.INCIDENT_ID;
-import static com.urbanmove.incidents.IncidentSamples.ORDER_ID;
-import static com.urbanmove.incidents.IncidentSamples.T0;
+import static com.urbanmove.incidents.unit.IncidentSamples.CORRELATION_ID;
+import static com.urbanmove.incidents.unit.IncidentSamples.ERROR;
+import static com.urbanmove.incidents.unit.IncidentSamples.INCIDENT_ID;
+import static com.urbanmove.incidents.unit.IncidentSamples.ORDER_ID;
+import static com.urbanmove.incidents.unit.IncidentSamples.T0;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.spi.ILoggingEvent;
-import com.urbanmove.incidents.CapturedLogs;
 import com.urbanmove.incidents.architecture.TransitionTable;
 import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.DeliveryResult.OrderObtained;
 import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.DeliveryResult.PermanentFailure;
 import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.DeliveryResult.TransientFailure;
 import com.urbanmove.incidents.architecture.ports.in.relay.RelayOutcome;
+import com.urbanmove.incidents.infrastructure.logging.CapturedLogs;
 import java.util.Map;
 import java.util.TreeSet;
 import java.util.stream.Collectors;

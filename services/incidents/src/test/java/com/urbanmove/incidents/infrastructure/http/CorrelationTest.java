@@ -1,6 +1,6 @@
 package com.urbanmove.incidents.infrastructure.http;
 
-import static com.urbanmove.incidents.IncidentSamples.CORRELATION_ID;
+import static com.urbanmove.incidents.unit.IncidentSamples.CORRELATION_ID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;

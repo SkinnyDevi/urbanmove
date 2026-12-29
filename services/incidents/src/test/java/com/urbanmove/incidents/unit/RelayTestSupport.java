@@ -1,9 +1,9 @@
 package com.urbanmove.incidents.unit;
 
-import static com.urbanmove.incidents.IncidentSamples.ADMIN;
-import static com.urbanmove.incidents.IncidentSamples.INCIDENT_ID;
-import static com.urbanmove.incidents.IncidentSamples.POLICY;
-import static com.urbanmove.incidents.IncidentSamples.T0;
+import static com.urbanmove.incidents.unit.IncidentSamples.ADMIN;
+import static com.urbanmove.incidents.unit.IncidentSamples.INCIDENT_ID;
+import static com.urbanmove.incidents.unit.IncidentSamples.POLICY;
+import static com.urbanmove.incidents.unit.IncidentSamples.T0;
 
 import com.urbanmove.incidents.architecture.model.incident.Incident;
 import com.urbanmove.incidents.architecture.model.incident.IncidentAction;

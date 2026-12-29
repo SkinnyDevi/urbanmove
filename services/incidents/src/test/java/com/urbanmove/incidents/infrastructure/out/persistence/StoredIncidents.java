@@ -1,15 +1,15 @@
 package com.urbanmove.incidents.infrastructure.out.persistence;
 
-import static com.urbanmove.incidents.IncidentSamples.CORRELATION_ID;
-import static com.urbanmove.incidents.IncidentSamples.ERROR;
-import static com.urbanmove.incidents.IncidentSamples.INCIDENT_ID;
-import static com.urbanmove.incidents.IncidentSamples.ORDER_ID;
-import static com.urbanmove.incidents.IncidentSamples.REASON;
-import static com.urbanmove.incidents.IncidentSamples.RESOLUTION;
-import static com.urbanmove.incidents.IncidentSamples.T0;
-import static com.urbanmove.incidents.IncidentSamples.TECHNICIAN;
-import static com.urbanmove.incidents.IncidentSamples.USER;
-import static com.urbanmove.incidents.IncidentSamples.VEHICLE;
+import static com.urbanmove.incidents.unit.IncidentSamples.CORRELATION_ID;
+import static com.urbanmove.incidents.unit.IncidentSamples.ERROR;
+import static com.urbanmove.incidents.unit.IncidentSamples.INCIDENT_ID;
+import static com.urbanmove.incidents.unit.IncidentSamples.ORDER_ID;
+import static com.urbanmove.incidents.unit.IncidentSamples.REASON;
+import static com.urbanmove.incidents.unit.IncidentSamples.RESOLUTION;
+import static com.urbanmove.incidents.unit.IncidentSamples.T0;
+import static com.urbanmove.incidents.unit.IncidentSamples.TECHNICIAN;
+import static com.urbanmove.incidents.unit.IncidentSamples.USER;
+import static com.urbanmove.incidents.unit.IncidentSamples.VEHICLE;
 
 import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.InProgress;
 import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.Open;

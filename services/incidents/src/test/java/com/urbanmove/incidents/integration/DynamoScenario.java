@@ -1,13 +1,14 @@
 package com.urbanmove.incidents.integration;
 
-import static com.urbanmove.incidents.IncidentSamples.ADMIN;
-import static com.urbanmove.incidents.IncidentSamples.CORRELATION_ID;
-import static com.urbanmove.incidents.IncidentSamples.INCIDENT_ID;
-import static com.urbanmove.incidents.IncidentSamples.POLICY;
-import static com.urbanmove.incidents.IncidentSamples.T0;
-import static com.urbanmove.incidents.IncidentSamples.USER;
-import static com.urbanmove.incidents.IncidentSamples.VEHICLE;
+import static com.urbanmove.incidents.unit.IncidentSamples.ADMIN;
+import static com.urbanmove.incidents.unit.IncidentSamples.CORRELATION_ID;
+import static com.urbanmove.incidents.unit.IncidentSamples.INCIDENT_ID;
+import static com.urbanmove.incidents.unit.IncidentSamples.POLICY;
+import static com.urbanmove.incidents.unit.IncidentSamples.T0;
+import static com.urbanmove.incidents.unit.IncidentSamples.USER;
+import static com.urbanmove.incidents.unit.IncidentSamples.VEHICLE;
 
+import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.Open;
 import com.urbanmove.incidents.architecture.model.incident.Incident;
 import com.urbanmove.incidents.architecture.model.incident.IncidentAction;
 import com.urbanmove.incidents.architecture.model.incident.IncidentDescription;
@@ -18,15 +19,19 @@ import com.urbanmove.incidents.architecture.ports.in.relay.RelayOutcome;
 import com.urbanmove.incidents.architecture.ports.in.relay.RelayPendingIncidents;
 import com.urbanmove.incidents.architecture.ports.out.availability.VehicleCatalog;
 import com.urbanmove.incidents.architecture.ports.out.maintenance.MaintenanceOrders;
+import com.urbanmove.incidents.architecture.ports.out.persistence.IdempotencyStore.IdempotencyRecord;
 import com.urbanmove.incidents.architecture.ports.out.persistence.IncidentWriter;
 import com.urbanmove.incidents.architecture.ports.out.persistence.RelayQueue;
 import com.urbanmove.incidents.architecture.usecases.action.PerformIncidentActionUseCase;
 import com.urbanmove.incidents.architecture.usecases.incident.ReportIncidentUseCase;
 import com.urbanmove.incidents.architecture.usecases.relay.RelayPendingIncidentsUseCase;
-import com.urbanmove.incidents.persistence.PersistencePorts;
+import com.urbanmove.incidents.integration.LocalStack.TestTable;
 import com.urbanmove.incidents.unit.FakeMaintenance;
 import com.urbanmove.incidents.unit.MutableClock;
+import com.urbanmove.incidents.unit.PersistencePorts;
+import com.urbanmove.incidents.unit.Rivals;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -85,5 +90,32 @@ abstract class DynamoScenario {
 
     Incident stored() {
         return ports.stored(INCIDENT_ID);
+    }
+
+    /** Escrituras reales precedidas, una a una, por lo que otro proceso escribe justo antes. */
+    record InterruptedWrites(PersistencePorts real, Rivals rivals) implements IncidentWriter, RelayQueue {
+
+        @Override
+        public CreateResult create(Open incident, IdempotencyRecord idempotency) {
+            rivals.runNext();
+            return real.writer().create(incident, idempotency);
+        }
+
+        @Override
+        public UpdateResult update(Incident incident, long expectedVersion, IdempotencyRecord idempotency) {
+            rivals.runNext();
+            return real.writer().update(incident, expectedVersion, idempotency);
+        }
+
+        @Override
+        public List<Incident> findDue(Instant now, int limit) {
+            return real.queue().findDue(now, limit);
+        }
+
+        @Override
+        public SaveResult save(Incident incident, long expectedVersion) {
+            rivals.runNext();
+            return real.queue().save(incident, expectedVersion);
+        }
     }
 }

@@ -1,12 +1,12 @@
 package com.urbanmove.incidents.architecture.model.relay;
 
-import static com.urbanmove.incidents.IncidentSamples.ERROR;
-import static com.urbanmove.incidents.IncidentSamples.ORDER_ID;
-import static com.urbanmove.incidents.IncidentSamples.POLICY;
-import static com.urbanmove.incidents.IncidentSamples.REASON;
-import static com.urbanmove.incidents.IncidentSamples.T0;
-import static com.urbanmove.incidents.IncidentSamples.report;
-import static com.urbanmove.incidents.IncidentSamples.resolved;
+import static com.urbanmove.incidents.unit.IncidentSamples.ERROR;
+import static com.urbanmove.incidents.unit.IncidentSamples.ORDER_ID;
+import static com.urbanmove.incidents.unit.IncidentSamples.POLICY;
+import static com.urbanmove.incidents.unit.IncidentSamples.REASON;
+import static com.urbanmove.incidents.unit.IncidentSamples.T0;
+import static com.urbanmove.incidents.unit.IncidentSamples.report;
+import static com.urbanmove.incidents.unit.IncidentSamples.resolved;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;

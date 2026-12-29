@@ -1,9 +1,9 @@
 package com.urbanmove.incidents.architecture.model.incident;
 
-import static com.urbanmove.incidents.IncidentSamples.POLICY;
-import static com.urbanmove.incidents.IncidentSamples.T0;
-import static com.urbanmove.incidents.IncidentSamples.VEHICLE;
-import static com.urbanmove.incidents.IncidentSamples.report;
+import static com.urbanmove.incidents.unit.IncidentSamples.POLICY;
+import static com.urbanmove.incidents.unit.IncidentSamples.T0;
+import static com.urbanmove.incidents.unit.IncidentSamples.VEHICLE;
+import static com.urbanmove.incidents.unit.IncidentSamples.report;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 

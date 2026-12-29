@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.urbanmove.incidents.CapturedLogs;
+import com.urbanmove.incidents.infrastructure.logging.CapturedLogs;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;

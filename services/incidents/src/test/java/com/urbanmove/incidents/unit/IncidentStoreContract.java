@@ -1,12 +1,12 @@
-package com.urbanmove.incidents.persistence;
+package com.urbanmove.incidents.unit;
 
-import static com.urbanmove.incidents.IncidentSamples.ERROR;
-import static com.urbanmove.incidents.IncidentSamples.INCIDENT_ID;
-import static com.urbanmove.incidents.IncidentSamples.ORDER_ID;
-import static com.urbanmove.incidents.IncidentSamples.T0;
-import static com.urbanmove.incidents.IncidentSamples.inProgress;
-import static com.urbanmove.incidents.IncidentSamples.open;
-import static com.urbanmove.incidents.persistence.PersistencePorts.newKeyFor;
+import static com.urbanmove.incidents.unit.IncidentSamples.ERROR;
+import static com.urbanmove.incidents.unit.IncidentSamples.INCIDENT_ID;
+import static com.urbanmove.incidents.unit.IncidentSamples.ORDER_ID;
+import static com.urbanmove.incidents.unit.IncidentSamples.T0;
+import static com.urbanmove.incidents.unit.IncidentSamples.inProgress;
+import static com.urbanmove.incidents.unit.IncidentSamples.open;
+import static com.urbanmove.incidents.unit.PersistencePorts.newKeyFor;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 

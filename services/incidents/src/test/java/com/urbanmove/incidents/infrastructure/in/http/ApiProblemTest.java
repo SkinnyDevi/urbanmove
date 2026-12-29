@@ -1,23 +1,21 @@
 package com.urbanmove.incidents.infrastructure.in.http;
 
-import static com.urbanmove.incidents.IncidentSamples.CORRELATION_ID;
-import static com.urbanmove.incidents.IncidentSamples.ERROR;
-import static com.urbanmove.incidents.IncidentSamples.INCIDENT_ID;
-import static com.urbanmove.incidents.IncidentSamples.ORDER_ID;
-import static com.urbanmove.incidents.IncidentSamples.T0;
-import static com.urbanmove.incidents.IncidentSamples.inProgress;
-import static com.urbanmove.incidents.IncidentSamples.open;
-import static com.urbanmove.incidents.IncidentSamples.rejected;
-import static com.urbanmove.incidents.IncidentSamples.report;
-import static com.urbanmove.incidents.IncidentSamples.resolved;
 import static com.urbanmove.incidents.architecture.model.incident.IncidentType.WithoutOrder.MISSING_VEHICLE;
+import static com.urbanmove.incidents.unit.IncidentSamples.CORRELATION_ID;
+import static com.urbanmove.incidents.unit.IncidentSamples.ERROR;
+import static com.urbanmove.incidents.unit.IncidentSamples.INCIDENT_ID;
+import static com.urbanmove.incidents.unit.IncidentSamples.ORDER_ID;
+import static com.urbanmove.incidents.unit.IncidentSamples.T0;
+import static com.urbanmove.incidents.unit.IncidentSamples.inProgress;
+import static com.urbanmove.incidents.unit.IncidentSamples.open;
+import static com.urbanmove.incidents.unit.IncidentSamples.rejected;
+import static com.urbanmove.incidents.unit.IncidentSamples.report;
+import static com.urbanmove.incidents.unit.IncidentSamples.resolved;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.urbanmove.incidents.CapturedLogs;
-import com.urbanmove.incidents.IncidentSamples;
 import com.urbanmove.incidents.architecture.model.TransitionResult;
 import com.urbanmove.incidents.architecture.model.incident.ActionRejection;
 import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.Open;
@@ -33,6 +31,8 @@ import com.urbanmove.incidents.architecture.ports.in.incident.GetIncident;
 import com.urbanmove.incidents.architecture.ports.in.incident.ReportIncident;
 import com.urbanmove.incidents.infrastructure.http.RawHttp;
 import com.urbanmove.incidents.infrastructure.in.http.Call.Operations;
+import com.urbanmove.incidents.infrastructure.logging.CapturedLogs;
+import com.urbanmove.incidents.unit.IncidentSamples;
 import io.javalin.http.HttpStatus;
 import java.net.http.HttpResponse;
 import java.util.List;
@@ -150,6 +150,26 @@ class ApiProblemTest extends ApiScenario {
                 List.of("Idempotency-Key", "incidentId", "body", "reason"),
                 problem.path("errors").findValuesAsText("field"));
         assertFalse(problem.path("errors").toString().contains(secret));
+    }
+
+    /** Todo mal a la vez; la query va en otro orden que el de los errores. */
+    private static Stream<Arguments> invalidRequests() {
+        Call report = new Call(
+                "POST", "/incidents", Map.of(), "{\"description\": \"\", \"type\": \"x\", \"vehicleId\": \"x\"}");
+        Call list = Call.get("/incidents?cursor=a&cursor=b&limit=0&technicianId=x&userId=x&zoneId=X&vehicleId=x"
+                + "&type=x&status=x&unknown=x");
+        return Stream.of(
+                arguments(report, List.of("Idempotency-Key", "vehicleId", "type", "description")),
+                arguments(list, List.of(
+                        "query", "status", "type", "vehicleId", "zoneId", "userId", "technicianId", "limit",
+                        "cursor")));
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidRequests")
+    void theValidationErrorsKeepTheirOrder(Call call, List<String> fields) {
+        JsonNode problem = assertProblem(400, "/problems/validation", send(call.as(ANYONE)));
+        assertEquals(fields, problem.path("errors").findValuesAsText("field"));
     }
 
     /** Errores del protocolo HTTP, que no decide ninguna operación. */

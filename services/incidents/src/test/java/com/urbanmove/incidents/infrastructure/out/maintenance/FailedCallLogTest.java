@@ -1,6 +1,6 @@
 package com.urbanmove.incidents.infrastructure.out.maintenance;
 
-import static com.urbanmove.incidents.IncidentSamples.CORRELATION_ID;
+import static com.urbanmove.incidents.unit.IncidentSamples.CORRELATION_ID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -8,13 +8,13 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.spi.ILoggingEvent;
-import com.urbanmove.incidents.CapturedLogs;
 import com.urbanmove.incidents.contract.MaintenanceReplies;
 import com.urbanmove.incidents.infrastructure.http.BrokenServer.Ending;
 import com.urbanmove.incidents.infrastructure.http.BrokenServer;
 import com.urbanmove.incidents.infrastructure.http.ServiceUrl;
 import com.urbanmove.incidents.infrastructure.http.StubServer.StubReply;
 import com.urbanmove.incidents.infrastructure.http.StubServer;
+import com.urbanmove.incidents.infrastructure.logging.CapturedLogs;
 import com.urbanmove.incidents.infrastructure.out.maintenance.HttpMaintenanceOrdersTest.MaintenanceAdapter;
 import java.time.Clock;
 import java.time.Duration;

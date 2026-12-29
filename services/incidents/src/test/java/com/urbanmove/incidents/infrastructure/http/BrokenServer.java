@@ -1,6 +1,5 @@
 package com.urbanmove.incidents.infrastructure.http;
 
-import com.urbanmove.incidents.infrastructure.http.ServiceUrl;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;

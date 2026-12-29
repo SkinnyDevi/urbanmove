@@ -1,4 +1,4 @@
-package com.urbanmove.incidents;
+package com.urbanmove.incidents.infrastructure.in.scheduling;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
