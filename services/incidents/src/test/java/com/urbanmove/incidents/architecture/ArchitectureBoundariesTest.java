@@ -1,6 +1,7 @@
 package com.urbanmove.incidents.architecture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompilationUnitTree;
@@ -28,6 +29,8 @@ import javax.lang.model.element.Name;
 import javax.tools.JavaCompiler;
 import javax.tools.ToolProvider;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** Test JUnit puro de fronteras arquitectónicas del servicio incidents (ADR-008 D1, D2 y D6). */
 final class ArchitectureBoundariesTest {
@@ -35,6 +38,17 @@ final class ArchitectureBoundariesTest {
     private static final Path SERVICE_ROOT = Path.of("src/main/java/com/urbanmove/incidents");
     private static final String ARCHITECTURE = "com.urbanmove.incidents.architecture.";
     private static final String INFRASTRUCTURE = "com.urbanmove.incidents.infrastructure.";
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "architecture/model", "architecture/ports/in", "architecture/ports/out", "architecture/usecases"
+    })
+    void coreFoldersExistAndContainCode(String folder) throws IOException {
+        long types = parse(folder).stream()
+                .mapToLong(unit -> unit.getTypeDecls().size())
+                .sum();
+        assertTrue(types > 0, folder + " must exist and contain code (ADR-008 D1)");
+    }
 
     @Test
     void architectureUsesOnlyJavaAndItsOwnPackage() throws IOException {
