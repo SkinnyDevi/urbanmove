@@ -166,6 +166,21 @@ Qué hace con cada mensaje:
 | API HTTP Javalin 7, validación acumulada RFC 7807, `TokenVerifier` y `RideResponse` (`ActiveRide` / `FinishedRide`) | `infrastructure/in/http/` |
 | Health check operativo en paralelo ($\le 2\text{ s}$; `dynamodb` crítico, `sns`, `reservations`, `availability` y `zones` no críticos) y composición manual | `infrastructure/health/`, `infrastructure/config/RidesApplication.java` |
 
+## incidents: incidencias y relé a maintenance (bloque A)
+
+`incidents` (puerto local `8095`, contrato [`docs/contracts/openapi/incidents.yaml`](../docs/contracts/openapi/incidents.yaml), arquitectura [`docs/architecture/incidents.md`](../docs/architecture/incidents.md)) guarda las incidencias de los usuarios (`OPEN → IN_PROGRESS → RESOLVED`, o `REJECTED` desde las dos primeras) y pide la orden a `maintenance` en segundo plano, sin que el usuario espere. No publica ni consume eventos y rechaza los tokens de servicio (`svc-*`) con `403`. Sigue la estructura hexagonal de referencia ([ADR-008](../docs/adr/ADR-008-estructura-hexagonal-de-referencia.md)), verificada automáticamente por `ArchitectureBoundariesTest`.
+
+| Pieza | Dónde está |
+|---|---|
+| Jerarquías selladas `Incident` (`Open`, `InProgress`, `Resolved`, `Rejected`) y `MaintenanceRelay` (`Pending`, `Linked`, `Failed`, `NotApplicable`), con un estado por fichero, y `RetryPolicy` del relé (5 intentos, espera exponencial con jitter completo) | `architecture/model/{incident,relay}/` |
+| Casos de uso: reportar, consultar y listar, acciones del técnico y envío de los relés pendientes | `architecture/usecases/{incident,action,relay}/` |
+| Tabla única `urbanmove-incidents` (`INCIDENT#`, `RELAY#`, `IDEMPOTENCY#` con TTL 24 h, `gsi1` por estado y para el relé, `gsi2` por usuario) y transacciones que guardan juntas la incidencia, su relé y la clave de idempotencia | `infrastructure/out/persistence/` |
+| Consulta síncrona del vehículo en `availability` (hasta 3 llamadas de 3 s en un plazo total de 5 s, con el JWT del usuario) | `infrastructure/out/availability/` |
+| Apertura de la orden en `maintenance` con `Idempotency-Key` fija por incidencia y token `svc-incidents`; un `409 active-order-exists` enlaza la orden existente | `infrastructure/out/maintenance/`, `infrastructure/security/ServiceTokenIssuer.java` |
+| Barrido de los relés vencidos cada 5 s | `infrastructure/in/scheduling/RelayScheduler.java` |
+| API HTTP Javalin 7, validación acumulada RFC 7807 y `TokenVerifier` | `infrastructure/in/http/` |
+| Health check en paralelo ($\le 2\text{ s}$; `dynamodb` crítico, `availability` y `maintenance` no críticos) y composición manual | `infrastructure/health/`, `infrastructure/config/IncidentsApplication.java` |
+
 ## Arrancar en local
 
 Desde la raíz del repo:
@@ -183,8 +198,10 @@ curl localhost:8091/health      # identity
 curl localhost:8092/health      # profiles
 curl localhost:8093/health      # reservations
 curl localhost:8094/health      # rides
+curl localhost:8095/health      # incidents
 bash infra/local/smoke/user-flow.sh          # flujo de usuario de principio a fin
 bash infra/local/smoke/reservation-flow.sh   # flujo de reservas y expiración automática
+bash infra/local/smoke/incident-flow.sh      # incidencias y relé a maintenance (para y arranca maintenance)
 ```
 
 LocalStack crea al arrancar el tópico `urbanmove-domain-events` y una cola por consumidor, con su DLQ y su filtro por `eventType` (`infra/local/localstack/init-aws.sh`). Para ver los mensajes que recibe una cola:

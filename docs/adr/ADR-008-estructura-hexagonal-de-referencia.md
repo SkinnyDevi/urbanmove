@@ -1,7 +1,7 @@
-# ADR-008 · Estructura hexagonal de referencia (`identity`, `profiles`, `reservations` y `reservation-expiration`)
+# ADR-008 · Estructura hexagonal de referencia (`identity`, `profiles`, `reservations`, `incidents` y `reservation-expiration`)
 
-- **Estado:** **propuesto**. Se aplica ya a `identity`, `profiles`, `reservations` y la Lambda `reservation-expiration`. Las desviaciones de [`AGENTS.md`](../../AGENTS.md) y de [`convenciones.md`](../convenciones.md) son **conscientes** y se recogen en [Desviaciones](#desviaciones-respecto-a-agentsmd-y-convencionesmd). Hay un punto pendiente de confirmar con el profesor (D4).
-- **Ámbito:** `services/identity`, `services/profiles`, `services/reservations` y `lambdas/reservation-expiration` (bloque A). Son el **ejemplo de referencia** hacia el que se refactorizará después el resto de servicios y Lambdas.
+- **Estado:** **propuesto**. Se aplica ya a `identity`, `profiles`, `reservations`, `incidents` y la Lambda `reservation-expiration`. Las desviaciones de [`AGENTS.md`](../../AGENTS.md) y de [`convenciones.md`](../convenciones.md) son **conscientes** y se recogen en [Desviaciones](#desviaciones-respecto-a-agentsmd-y-convencionesmd). Hay un punto pendiente de confirmar con el profesor (D4).
+- **Ámbito:** `services/identity`, `services/profiles`, `services/reservations`, `services/incidents` y `lambdas/reservation-expiration` (bloque A). Son el **ejemplo de referencia** hacia el que se refactorizará después el resto de servicios y Lambdas.
 - **Relacionados:** [`AGENTS.md`](../../AGENTS.md) §4 y §5.3, [`convenciones.md`](../convenciones.md) §1, §4 y §5, [ADR-003](ADR-003-pila-java-javalin.md) (sin framework de inyección) y [ADR-005](ADR-005-dynamodb-y-outbox.md) (bloqueo optimista).
 
 ## Contexto
@@ -142,6 +142,52 @@ infrastructure/
 ├── http/                 RequestContext, RequestContextHolder
 └── config/               ServiceConfig, ReservationsApplication
 ```
+
+**`incidents`:**
+
+```text
+architecture/
+├── model/
+│   ├── incident/         Incident (ActiveIncident: Open | InProgress; Resolved; Rejected), IncidentAction, ActionRejection,
+│   │                     Handling (Unassigned | Assigned), IncidentReport, IncidentType, IncidentId, RelayClaim,
+│   │                     MaintenanceOrderRequest, IncidentFilter, PageRequest, IncidentPage…
+│   ├── relay/            MaintenanceRelay (NotApplicable | Pending | Linked | Failed),
+│   │                     Pending (Queued | Sending | Waiting | Relaunched), RetryPolicy, ClaimResult, DeliveryResult…
+│   ├── vehicle/          VehicleId, VehicleType, ZoneId, ReportedVehicle
+│   ├── access/           Role, RoleSet, Permission, Caller (Human | Service), UserId, ServiceId
+│   ├── ParseResult.java
+│   └── TransitionResult.java
+├── ports/
+│   ├── in/
+│   │   ├── incident/     ReportIncident, GetIncident, ListIncidents
+│   │   ├── action/       PerformIncidentAction
+│   │   └── relay/        RelayPendingIncidents, RelayOutcome          # lo dispara un temporizador, no un usuario
+│   └── out/
+│       ├── Lookup.java
+│       ├── persistence/  IncidentReader, IncidentWriter, RelayQueue, IdempotencyStore
+│       ├── availability/ VehicleCatalog
+│       └── maintenance/  MaintenanceOrders, OpenOrderReply, ActiveOrderReply, MaintenanceFailure
+└── usecases/             incident/, action/, relay/
+
+infrastructure/
+├── in/
+│   ├── http/             IncidentsApi, AccessControl, TokenVerifier, handlers…
+│   └── scheduling/       RelayScheduler, SweepTiming, OutcomeLogEntry
+├── out/                  persistence/, availability/, maintenance/    # espejo 1-a-1 de ports/out
+├── health/               HealthHandler, TableCheck (crítico), ServiceCheck (availability y maintenance)
+├── aws/                  AwsClients, StartupWait
+├── logging/              JsonLogEncoder, CorrelationScope
+├── security/             JwtSecret, ServiceTokenIssuer
+├── http/                 TimedHttpClient, CorrelationFilter, CurrentRequest…
+└── config/               ServiceConfig, ServiceAssembly, IncidentsApplication
+```
+
+`incidents` se aparta del resto en dos puntos, aprobados por el responsable del bloque A:
+
+- **Cada estado en su fichero** (`Open.java`, `InProgress.java`…) en lugar de `record` anidados en la interfaz sellada como en D3. El límite de tamaño por fichero del servicio no deja sitio para una jerarquía entera. La garantía es la misma: `permits` cierra la jerarquía y los `switch` son exhaustivos.
+- **`RetryPolicy` en `architecture/model/relay`**, y no en `infrastructure` como en `reservation-expiration`. Allí repite una llamada técnica. En el relé, el número de intentos y las esperas deciden cuándo se da por fallido el envío y qué ve el usuario, así que son una regla de negocio. Los reintentos técnicos de `availability` siguen en su adaptador (`LookupRetries`).
+
+`infrastructure/in/scheduling/` es un adaptador de entrada más: un temporizador llama a `ports/in/relay` igual que `in/http` llama al resto de casos de uso.
 
 **`reservation-expiration` (Lambda):**
 
