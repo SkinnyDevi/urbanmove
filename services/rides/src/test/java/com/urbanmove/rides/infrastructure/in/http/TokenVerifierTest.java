@@ -69,6 +69,19 @@ final class TokenVerifierTest {
     }
 
     @Test
+    void rejectsTokenWithoutIssuedAtWith401() throws Exception {
+        JWTClaimsSet withoutIssuedAt = new JWTClaimsSet.Builder()
+                .subject("usr-0007")
+                .claim("roles", List.of("user"))
+                .expirationTime(Date.from(Instant.now().plusSeconds(300)))
+                .build();
+        String token = sign(withoutIssuedAt, SECRET);
+        assertEquals(
+                HttpStatus.UNAUTHORIZED,
+                assertThrows(ApiProblem.class, () -> verifier.verify("Bearer " + token)).status());
+    }
+
+    @Test
     void rejectsValidTokenWithZeroOfficialRolesWith403() throws Exception {
         String unknownRoleOnly = sign("usr-0007", List.of("guest"), Instant.now().plusSeconds(300), SECRET);
         ApiProblem unknownProblem =
@@ -95,6 +108,10 @@ final class TokenVerifierTest {
                 .issueTime(new Date())
                 .expirationTime(Date.from(expiresAt))
                 .build();
+        return sign(claims, secret);
+    }
+
+    private static String sign(JWTClaimsSet claims, String secret) throws Exception {
         SignedJWT jwt = new SignedJWT(new JWSHeader(JWSAlgorithm.HS256), claims);
         jwt.sign(new MACSigner(secret.getBytes(StandardCharsets.UTF_8)));
         return jwt.serialize();

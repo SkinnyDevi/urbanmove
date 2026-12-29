@@ -25,10 +25,21 @@ final class InMemoryRidesStore implements IdempotencyStore, RideReader, RideWrit
     private final Map<VehicleId, RideId> vehicleLocks = new HashMap<>();
     private final Map<UserId, RideId> userLocks = new HashMap<>();
     private final Map<UUID, IdempotencyRecord> idempotency = new HashMap<>();
-    private boolean forceVersionConflictOnce;
+    private Runnable concurrentWinner;
 
-    void forceVersionConflictOnce() {
-        this.forceVersionConflictOnce = true;
+    /** Simula que otra petición confirma `winner` justo antes y agota los reintentos de la siguiente escritura. */
+    void loseNextWriteTo(Runnable winner) {
+        this.concurrentWinner = winner;
+    }
+
+    private boolean losesToConcurrentWriter() {
+        if (concurrentWinner == null) {
+            return false;
+        }
+        Runnable winner = concurrentWinner;
+        concurrentWinner = null;
+        winner.run();
+        return true;
     }
 
     @Override
@@ -85,6 +96,9 @@ final class InMemoryRidesStore implements IdempotencyStore, RideReader, RideWrit
             IdempotencyRecord idempotencyRecord,
             List<EventDispatcher.OutgoingEvent> events,
             Instant now) {
+        if (losesToConcurrentWriter()) {
+            return new StartOutcome.ConcurrentConflict();
+        }
         if (idempotency.containsKey(idempotencyKey)) {
             return new StartOutcome.IdempotencyKeyConflict();
         }
@@ -109,12 +123,11 @@ final class InMemoryRidesStore implements IdempotencyStore, RideReader, RideWrit
             IdempotencyRecord idempotencyRecord,
             List<EventDispatcher.OutgoingEvent> events,
             Instant now) {
+        if (losesToConcurrentWriter()) {
+            return new FinishOutcome.ConcurrentConflict();
+        }
         if (idempotency.containsKey(idempotencyKey)) {
             return new FinishOutcome.IdempotencyKeyConflict();
-        }
-        if (forceVersionConflictOnce) {
-            forceVersionConflictOnce = false;
-            return new FinishOutcome.VersionConflict();
         }
         Ride existing = rides.get(ride.rideId());
         if (!(existing instanceof Ride.Active) || existing.version() != expectedVersion) {

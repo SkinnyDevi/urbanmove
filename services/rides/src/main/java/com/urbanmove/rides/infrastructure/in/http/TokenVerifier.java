@@ -30,7 +30,7 @@ public final class TokenVerifier {
         byte[] key = JwtSecretPolicy.validate(secret);
         processor.setJWSKeySelector(
                 new SingleKeyJWSKeySelector<>(JWSAlgorithm.HS256, new SecretKeySpec(key, "HmacSHA256")));
-        processor.setJWTClaimsSetVerifier(new DefaultJWTClaimsVerifier<>(null, Set.of("sub", "exp")));
+        processor.setJWTClaimsSetVerifier(new DefaultJWTClaimsVerifier<>(null, Set.of("sub", "exp", "iat")));
     }
 
     public Caller verify(String authorizationHeader) {

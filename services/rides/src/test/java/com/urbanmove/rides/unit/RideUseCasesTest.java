@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.urbanmove.rides.architecture.model.access.Caller;
 import com.urbanmove.rides.architecture.model.access.Role;
 import com.urbanmove.rides.architecture.model.access.RoleSet;
+import com.urbanmove.rides.architecture.model.access.ServiceId;
 import com.urbanmove.rides.architecture.model.ride.DistanceKm;
 import com.urbanmove.rides.architecture.model.ride.DomainEvent;
 import com.urbanmove.rides.architecture.model.ride.ReservationId;
@@ -45,6 +46,8 @@ final class RideUseCasesTest {
     private static final Caller.Human MAINT =
             new Caller.Human(new UserId("usr-maint"), RoleSet.of(Role.MAINTENANCE));
     private static final Caller.Human ADMIN = new Caller.Human(new UserId("usr-admin"), RoleSet.of(Role.ADMIN));
+    private static final Caller.Service SERVICE_ADMIN =
+            new Caller.Service(new ServiceId("svc-reservation-expiration"), RoleSet.of(Role.ADMIN));
     private static final VehicleId VEH_1 = new VehicleId("veh-0042");
     private static final VehicleId VEH_2 = new VehicleId("veh-0018");
     private static final ZoneId TAFIRA = new ZoneId("tafira");
@@ -338,5 +341,92 @@ final class RideUseCasesTest {
         assertEquals(2, all.page().items().size());
         assertEquals(r2.rideId(), all.page().items().get(0).rideId());
         assertTrue(all.page().nextCursor().isEmpty());
+    }
+
+    @Test
+    void startRereadsStateAfterExhaustedConflictInsteadOfReportingGenericConflict() {
+        // La misma petición (misma clave) ganó en paralelo -> se devuelve su viaje
+        UUID sharedKey = UUID.randomUUID();
+        StartRide.Command duplicated = new StartRide.Command(
+                USER_1, VEH_1, Optional.empty(), sharedKey, UUID.randomUUID());
+        store.loseNextWriteTo(() -> startRide.execute(duplicated));
+        var replay = assertInstanceOf(StartRide.Outcome.AlreadyStarted.class, startRide.execute(duplicated));
+
+        // Otro usuario intenta el mismo vehículo, que quedó en uso
+        store.loseNextWriteTo(() -> { });
+        var vehicleTaken = assertInstanceOf(
+                StartRide.Outcome.VehicleNotAvailable.class,
+                startRide.execute(new StartRide.Command(
+                        USER_2, VEH_1, Optional.empty(), UUID.randomUUID(), UUID.randomUUID())));
+        assertEquals(Optional.of(VehicleState.IN_USE), vehicleTaken.currentState());
+
+        // El mismo usuario intenta otro vehículo con un viaje ya activo
+        store.loseNextWriteTo(() -> { });
+        var userBusy = assertInstanceOf(
+                StartRide.Outcome.ActiveRideExists.class,
+                startRide.execute(new StartRide.Command(
+                        USER_1, VEH_2, Optional.empty(), UUID.randomUUID(), UUID.randomUUID())));
+        assertEquals(Optional.of(replay.ride().rideId()), userBusy.existingRideId());
+
+        // Sin causa identificable -> conflicto genérico reintentable
+        store.loseNextWriteTo(() -> { });
+        assertInstanceOf(
+                StartRide.Outcome.ConcurrentConflict.class,
+                startRide.execute(new StartRide.Command(
+                        USER_2, VEH_2, Optional.empty(), UUID.randomUUID(), UUID.randomUUID())));
+    }
+
+    @Test
+    void finishRereadsStateAfterExhaustedConflictInsteadOfReportingGenericConflict() {
+        Ride.Active ride = startFor(USER_1, VEH_1);
+
+        // Sin causa identificable -> conflicto genérico y el viaje sigue activo
+        store.loseNextWriteTo(() -> { });
+        assertInstanceOf(
+                FinishRide.Outcome.ConcurrentConflict.class, finishRide.execute(finishCommand(USER_1, ride)));
+
+        // La misma petición (misma clave) ganó en paralelo -> se devuelve el viaje finalizado
+        FinishRide.Command duplicated = finishCommand(USER_1, ride);
+        store.loseNextWriteTo(() -> finishRide.execute(duplicated));
+        assertInstanceOf(FinishRide.Outcome.AlreadyFinished.class, finishRide.execute(duplicated));
+
+        // Un admin lo cerró en paralelo con otra clave -> transición ilegal desde FINISHED
+        Ride.Active second = startFor(USER_1, VEH_1);
+        store.loseNextWriteTo(() -> finishRide.execute(finishCommand(ADMIN, second)));
+        var alreadyClosed = assertInstanceOf(
+                FinishRide.Outcome.InvalidStateTransition.class, finishRide.execute(finishCommand(USER_1, second)));
+        assertEquals("FINISHED", alreadyClosed.currentState());
+    }
+
+    @Test
+    void serviceTokensAreForbiddenEvenWithAdminRole() {
+        Ride.Active ride = startFor(USER_1, VEH_1);
+
+        assertInstanceOf(
+                GetRide.Outcome.Forbidden.class, getRide.execute(new GetRide.Query(SERVICE_ADMIN, ride.rideId())));
+        assertInstanceOf(
+                ListRides.Outcome.Forbidden.class,
+                listRides.execute(new ListRides.Query(
+                        SERVICE_ADMIN, Set.of(), Optional.empty(), Optional.empty(),
+                        Optional.empty(), Optional.empty(), 10, Optional.empty())));
+        assertInstanceOf(
+                FinishRide.Outcome.Forbidden.class, finishRide.execute(finishCommand(SERVICE_ADMIN, ride)));
+        assertInstanceOf(
+                Ride.Active.class,
+                assertInstanceOf(GetRide.Outcome.Found.class, getRide.execute(new GetRide.Query(USER_1, ride.rideId())))
+                        .ride());
+    }
+
+    private Ride.Active startFor(Caller.Human user, VehicleId vehicleId) {
+        return assertInstanceOf(
+                        StartRide.Outcome.Started.class,
+                        startRide.execute(new StartRide.Command(
+                                user, vehicleId, Optional.empty(), UUID.randomUUID(), UUID.randomUUID())))
+                .ride();
+    }
+
+    private static FinishRide.Command finishCommand(Caller caller, Ride ride) {
+        return new FinishRide.Command(
+                caller, ride.rideId(), MESA, Optional.empty(), UUID.randomUUID(), UUID.randomUUID());
     }
 }

@@ -28,7 +28,9 @@ import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 import software.amazon.awssdk.services.dynamodb.model.CancellationReason;
 import software.amazon.awssdk.services.dynamodb.model.TransactWriteItem;
+import software.amazon.awssdk.services.dynamodb.model.TransactWriteItemsRequest;
 import software.amazon.awssdk.services.dynamodb.model.TransactionCanceledException;
+import software.amazon.awssdk.services.dynamodb.model.TransactionInProgressException;
 
 /** Adaptador DynamoDB transaccional de `rides` (`TX-START` y `TX-FINISH`) con candados, idempotencia y outbox. */
 public final class DynamoRideWriter implements RideWriter {
@@ -99,12 +101,11 @@ public final class DynamoRideWriter implements RideWriter {
         try {
             executeTransaction(items);
             return new StartOutcome.Created();
+        } catch (TransactionInProgressException e) {
+            return new StartOutcome.ConcurrentConflict();
         } catch (TransactionCanceledException e) {
             List<CancellationReason> reasons = e.cancellationReasons();
-            if (hasTransactionConflict(reasons)) {
-                return new StartOutcome.ConcurrentConflict();
-            }
-            // Prioridad: idempotencia (3) -> candado vehículo (1) -> candado usuario (2)
+            // Cualquier ConditionalCheckFailed (idempotencia 3 -> vehículo 1 -> usuario 2) antes que TransactionConflict
             if (failed(reasons, 3)) {
                 return new StartOutcome.IdempotencyKeyConflict();
             }
@@ -113,6 +114,9 @@ public final class DynamoRideWriter implements RideWriter {
             }
             if (failed(reasons, 2)) {
                 return new StartOutcome.UserRideConflict();
+            }
+            if (hasReason(reasons, TRANSACTION_CONFLICT)) {
+                return new StartOutcome.ConcurrentConflict();
             }
             throw e;
         }
@@ -153,42 +157,66 @@ public final class DynamoRideWriter implements RideWriter {
         try {
             executeTransaction(items);
             return new FinishOutcome.Finished();
+        } catch (TransactionInProgressException e) {
+            return new FinishOutcome.ConcurrentConflict();
         } catch (TransactionCanceledException e) {
             List<CancellationReason> reasons = e.cancellationReasons();
-            if (hasTransactionConflict(reasons)) {
-                return new FinishOutcome.ConcurrentConflict();
-            }
+            // Cualquier ConditionalCheckFailed (idempotencia 3 -> versión 0 -> candados 1/2) antes que TransactionConflict
             if (failed(reasons, 3)) {
                 return new FinishOutcome.IdempotencyKeyConflict();
             }
             if (failed(reasons, 0)) {
                 return new FinishOutcome.VersionConflict();
             }
-            if (failed(reasons, 1) || failed(reasons, 2)) {
+            if (failed(reasons, 1) || failed(reasons, 2) || hasReason(reasons, TRANSACTION_CONFLICT)) {
                 return new FinishOutcome.ConcurrentConflict();
             }
             throw e;
         }
     }
 
+    /**
+     * Reintenta solo conflictos transitorios: `TransactionInProgress` con el mismo `clientRequestToken` (la petición
+     * original puede confirmarse) y `TransactionConflict` puro con un token nuevo (la anterior ya se canceló).
+     */
     private void executeTransaction(List<TransactWriteItem> items) {
-        for (int attempt = 0; ; attempt++) {
+        TransactWriteItemsRequest request = newTransaction(items);
+        for (int attempt = 1; ; attempt++) {
             try {
-                dynamo.transactWriteItems(r -> r.transactItems(items));
+                dynamo.transactWriteItems(request);
                 return;
-            } catch (TransactionCanceledException e) {
-                if (!hasTransactionConflict(e.cancellationReasons()) || attempt >= maxTxConflictRetries) {
+            } catch (TransactionInProgressException e) {
+                if (attempt > maxTxConflictRetries) {
                     throw e;
                 }
-                long delayMs = ThreadLocalRandom.current()
-                        .nextLong(MIN_CONFLICT_BACKOFF_MS, MAX_CONFLICT_BACKOFF_MS + 1L);
-                log.atInfo()
-                        .addKeyValue("attempt", attempt + 1)
-                        .addKeyValue("delayMs", delayMs)
-                        .log("Retrying DynamoDB transaction after TransactionConflict");
-                sleeper.accept(delayMs);
+                backOff(attempt, "DynamoDB transaction in progress, retrying with same clientRequestToken");
+            } catch (TransactionCanceledException e) {
+                List<CancellationReason> reasons = e.cancellationReasons();
+                boolean transientConflict =
+                        hasReason(reasons, TRANSACTION_CONFLICT) && !hasReason(reasons, CONDITIONAL_CHECK_FAILED);
+                if (!transientConflict || attempt > maxTxConflictRetries) {
+                    throw e;
+                }
+                backOff(attempt, "DynamoDB transaction conflict, retrying with new clientRequestToken");
+                request = newTransaction(items);
             }
         }
+    }
+
+    private static TransactWriteItemsRequest newTransaction(List<TransactWriteItem> items) {
+        return TransactWriteItemsRequest.builder()
+                .clientRequestToken(UUID.randomUUID().toString())
+                .transactItems(items)
+                .build();
+    }
+
+    private void backOff(int attempt, String message) {
+        long delayMs = ThreadLocalRandom.current().nextLong(MIN_CONFLICT_BACKOFF_MS, MAX_CONFLICT_BACKOFF_MS + 1L);
+        log.atWarn()
+                .addKeyValue("attempt", attempt)
+                .addKeyValue("retryInMs", delayMs)
+                .log(message);
+        sleeper.accept(delayMs);
     }
 
     private TransactWriteItem put(
@@ -246,16 +274,8 @@ public final class DynamoRideWriter implements RideWriter {
                 GSI1_SK, s(serialized.createdAt() + "#" + serialized.eventId()));
     }
 
-    private static boolean hasTransactionConflict(List<CancellationReason> reasons) {
-        if (reasons == null) {
-            return false;
-        }
-        for (CancellationReason reason : reasons) {
-            if (reason != null && TRANSACTION_CONFLICT.equals(reason.code())) {
-                return true;
-            }
-        }
-        return false;
+    private static boolean hasReason(List<CancellationReason> reasons, String code) {
+        return reasons != null && reasons.stream().anyMatch(reason -> code.equals(reason.code()));
     }
 
     private static boolean failed(List<CancellationReason> reasons, int index) {
@@ -270,6 +290,7 @@ public final class DynamoRideWriter implements RideWriter {
             Thread.sleep(millis);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while retrying DynamoDB transaction", e);
         }
     }
 }
