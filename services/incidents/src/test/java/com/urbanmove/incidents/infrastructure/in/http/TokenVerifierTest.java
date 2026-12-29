@@ -1,4 +1,4 @@
-package com.urbanmove.incidents.infrastructure.security;
+package com.urbanmove.incidents.infrastructure.in.http;
 
 import static com.urbanmove.incidents.IncidentSamples.T0;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -14,6 +14,7 @@ import com.urbanmove.incidents.architecture.model.access.Role;
 import com.urbanmove.incidents.architecture.model.access.RoleSet;
 import com.urbanmove.incidents.architecture.model.access.ServiceId;
 import com.urbanmove.incidents.architecture.model.access.UserId;
+import com.urbanmove.incidents.infrastructure.security.JwtSecret;
 import com.urbanmove.incidents.unit.MutableClock;
 import java.time.Duration;
 import java.util.Arrays;

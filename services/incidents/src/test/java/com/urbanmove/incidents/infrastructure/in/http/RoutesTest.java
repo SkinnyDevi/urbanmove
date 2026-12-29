@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import com.urbanmove.incidents.api.ScriptedUseCases;
 import com.urbanmove.incidents.api.Tokens;
 import com.urbanmove.incidents.infrastructure.http.CurrentRequest;
-import com.urbanmove.incidents.infrastructure.security.TokenVerifier;
 import io.javalin.Javalin;
 import java.time.Clock;
 import java.util.Set;

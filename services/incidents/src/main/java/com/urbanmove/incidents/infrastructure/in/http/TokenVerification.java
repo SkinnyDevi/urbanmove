@@ -1,9 +1,9 @@
-package com.urbanmove.incidents.infrastructure.security;
+package com.urbanmove.incidents.infrastructure.in.http;
 
 import com.urbanmove.incidents.architecture.model.access.Caller;
 
 /** Resultado de verificar un token. */
-public sealed interface TokenVerification {
+sealed interface TokenVerification {
 
     /** Token válido de alguien con al menos un rol oficial. */
     record Authenticated(Caller caller) implements TokenVerification {

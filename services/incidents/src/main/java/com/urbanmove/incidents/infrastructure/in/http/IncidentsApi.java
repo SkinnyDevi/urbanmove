@@ -7,7 +7,6 @@ import static com.urbanmove.incidents.architecture.model.access.Permission.VIEW_
 import static com.urbanmove.incidents.architecture.model.access.Permission.VIEW_OWN;
 
 import com.urbanmove.incidents.infrastructure.http.CurrentRequest;
-import com.urbanmove.incidents.infrastructure.security.TokenVerifier;
 import io.javalin.config.RoutesConfig;
 import io.javalin.http.Context;
 import io.javalin.http.Handler;

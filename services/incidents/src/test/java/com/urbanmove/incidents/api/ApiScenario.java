@@ -8,7 +8,7 @@ import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.urbanmove.incidents.infrastructure.http.CurrentRequest;
 import com.urbanmove.incidents.infrastructure.in.http.IncidentsApi;
 import com.urbanmove.incidents.infrastructure.in.http.IncidentsHttpServer;
-import com.urbanmove.incidents.infrastructure.security.TokenVerifier;
+import com.urbanmove.incidents.infrastructure.in.http.TokenVerifier;
 import io.javalin.http.Context;
 import java.net.http.HttpResponse;
 import java.time.Clock;

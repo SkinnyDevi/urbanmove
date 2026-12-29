@@ -1,4 +1,4 @@
-package com.urbanmove.incidents.infrastructure.security;
+package com.urbanmove.incidents.infrastructure.in.http;
 
 import com.nimbusds.jose.proc.SecurityContext;
 import com.nimbusds.jwt.proc.DefaultJWTClaimsVerifier;

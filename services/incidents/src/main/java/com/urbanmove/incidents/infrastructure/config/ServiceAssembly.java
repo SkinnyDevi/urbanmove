@@ -18,6 +18,7 @@ import com.urbanmove.incidents.infrastructure.health.ServiceCheck;
 import com.urbanmove.incidents.infrastructure.health.TableCheck;
 import com.urbanmove.incidents.infrastructure.http.CurrentRequest;
 import com.urbanmove.incidents.infrastructure.in.http.IncidentsApi;
+import com.urbanmove.incidents.infrastructure.in.http.TokenVerifier;
 import com.urbanmove.incidents.infrastructure.in.http.UseCases;
 import com.urbanmove.incidents.infrastructure.out.availability.HttpVehicleCatalog;
 import com.urbanmove.incidents.infrastructure.out.availability.LookupRetries;
@@ -27,7 +28,6 @@ import com.urbanmove.incidents.infrastructure.out.persistence.DynamoIncidentRead
 import com.urbanmove.incidents.infrastructure.out.persistence.DynamoIncidentWriter;
 import com.urbanmove.incidents.infrastructure.out.persistence.DynamoRelayQueue;
 import com.urbanmove.incidents.infrastructure.security.ServiceTokenIssuer;
-import com.urbanmove.incidents.infrastructure.security.TokenVerifier;
 import java.time.Clock;
 import java.util.List;
 import java.util.UUID;

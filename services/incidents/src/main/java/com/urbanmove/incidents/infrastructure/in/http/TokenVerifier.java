@@ -1,4 +1,4 @@
-package com.urbanmove.incidents.infrastructure.security;
+package com.urbanmove.incidents.infrastructure.in.http;
 
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;
@@ -13,6 +13,7 @@ import com.urbanmove.incidents.architecture.model.access.Role;
 import com.urbanmove.incidents.architecture.model.access.RoleSet;
 import com.urbanmove.incidents.architecture.model.access.ServiceId;
 import com.urbanmove.incidents.architecture.model.access.UserId;
+import com.urbanmove.incidents.infrastructure.security.JwtSecret;
 import java.text.ParseException;
 import java.time.Clock;
 import java.util.EnumSet;
@@ -34,7 +35,7 @@ public final class TokenVerifier {
         processor.setJWTClaimsSetVerifier(new CurrentClaimsVerifier(clock));
     }
 
-    public TokenVerification verify(BearerToken token) {
+    TokenVerification verify(BearerToken token) {
         try {
             JWTClaimsSet claims = processor.process(token.value(), null);
             return verificationOf(claims.getSubject(), officialRolesIn(claims));
