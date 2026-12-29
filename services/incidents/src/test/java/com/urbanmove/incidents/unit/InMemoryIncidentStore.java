@@ -3,7 +3,6 @@ package com.urbanmove.incidents.unit;
 import com.urbanmove.incidents.architecture.model.incident.Incident;
 import com.urbanmove.incidents.architecture.model.incident.IncidentFilter;
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
-import com.urbanmove.incidents.architecture.model.incident.IncidentPage;
 import com.urbanmove.incidents.architecture.model.incident.Open;
 import com.urbanmove.incidents.architecture.model.incident.PageRequest;
 import com.urbanmove.incidents.architecture.model.relay.Pending;
@@ -13,6 +12,7 @@ import com.urbanmove.incidents.architecture.ports.out.persistence.IncidentReader
 import com.urbanmove.incidents.architecture.ports.out.persistence.IncidentWriter;
 import com.urbanmove.incidents.architecture.ports.out.persistence.RelayQueue;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -73,15 +73,7 @@ class InMemoryIncidentStore implements IdempotencyStore, IncidentReader, Inciden
 
     @Override
     public synchronized ListResult list(IncidentFilter filter, PageRequest page) {
-        if (page.cursor().isPresent()) {
-            return new ListResult.InvalidCursor();
-        }
-        List<Incident> found = incidents.values().stream()
-                .filter(new FilterMatch(filter)::accepts)
-                .sorted(Comparator.comparing((Incident incident) -> incident.report().reportedAt()).reversed())
-                .limit(page.limit().value())
-                .toList();
-        return new ListResult.Listed(new IncidentPage(found, Optional.empty()));
+        return new InMemoryListing(List.copyOf(incidents.values())).list(filter, page);
     }
 
     @Override
@@ -91,9 +83,13 @@ class InMemoryIncidentStore implements IdempotencyStore, IncidentReader, Inciden
             if (hasTransientConflict()) {
                 return new TransientConflict();
             }
-            if (keys.putIfAbsent(idempotency.key(), idempotency) != null) {
+            if (keys.containsKey(idempotency.key())) {
                 return new KeyAlreadyUsed();
             }
+            if (incidents.containsKey(incident.report().incidentId())) {
+                throw new IllegalStateException("The incident already exists");
+            }
+            keys.put(idempotency.key(), idempotency);
             put(incident);
             return new IncidentWriter.Saved();
         }
@@ -122,7 +118,9 @@ class InMemoryIncidentStore implements IdempotencyStore, IncidentReader, Inciden
     public synchronized List<Incident> findDue(Instant now, int limit) {
         return incidents.values().stream()
                 .filter(incident -> incident.relay() instanceof Pending pending && !now.isBefore(pending.dueAt()))
-                .sorted(Comparator.comparing(incident -> ((Pending) incident.relay()).dueAt()))
+                .sorted(Comparator
+                        .comparing(InMemoryIncidentStore::dueMillisecond)
+                        .thenComparing(InMemoryListing::idOf))
                 .limit(limit)
                 .toList();
     }
@@ -147,7 +145,13 @@ class InMemoryIncidentStore implements IdempotencyStore, IncidentReader, Inciden
     }
 
     private boolean hasVersion(Incident incident, long expectedVersion) {
-        return incidents.get(incident.report().incidentId()).version() == expectedVersion;
+        return Optional.ofNullable(incidents.get(incident.report().incidentId()))
+                .filter(stored -> stored.version() == expectedVersion)
+                .isPresent();
+    }
+
+    private static Instant dueMillisecond(Incident incident) {
+        return ((Pending) incident.relay()).dueAt().truncatedTo(ChronoUnit.MILLIS);
     }
 
     private static <T> Lookup<T> lookup(T value) {

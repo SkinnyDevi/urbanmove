@@ -15,7 +15,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /** `maintenance` de prueba: una orden por clave de idempotencia, salvo que el test prepare otra respuesta. */
-class FakeMaintenance implements MaintenanceOrders {
+public class FakeMaintenance implements MaintenanceOrders {
 
     private final Map<UUID, MaintenanceOrderId> ordersByKey = new HashMap<>();
     private final Deque<OpenOrderReply> preparedReplies = new ArrayDeque<>();
@@ -24,7 +24,7 @@ class FakeMaintenance implements MaintenanceOrders {
     private ActiveOrderReply activeOrder = new ActiveOrderReply.NoActiveOrder();
     private Runnable beforeReplying = () -> { };
 
-    void replyWith(OpenOrderReply... replies) {
+    public void replyWith(OpenOrderReply... replies) {
         preparedReplies.addAll(List.of(replies));
     }
 
@@ -33,11 +33,11 @@ class FakeMaintenance implements MaintenanceOrders {
     }
 
     /** Ejecuta la acción una sola vez, con la orden ya creada y antes de responder. */
-    void beforeReplying(Runnable action) {
+    public void beforeReplying(Runnable action) {
         beforeReplying = action;
     }
 
-    List<MaintenanceOrderRequest> requests() {
+    public List<MaintenanceOrderRequest> requests() {
         return requests;
     }
 
@@ -45,7 +45,7 @@ class FakeMaintenance implements MaintenanceOrders {
         return correlationIds;
     }
 
-    int createdOrders() {
+    public int createdOrders() {
         return ordersByKey.size();
     }
 
