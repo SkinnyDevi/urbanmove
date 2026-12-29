@@ -14,6 +14,7 @@ import com.urbanmove.incidents.architecture.model.relay.RelayError;
 import com.urbanmove.incidents.architecture.model.relay.Sending;
 import com.urbanmove.incidents.architecture.model.relay.Waiting;
 import com.urbanmove.incidents.architecture.ports.in.relay.RelayOutcome;
+import com.urbanmove.incidents.architecture.ports.in.relay.UnexpectedRelayException;
 import com.urbanmove.incidents.architecture.ports.out.maintenance.MaintenanceOrders;
 import com.urbanmove.incidents.unit.Rivals;
 import com.urbanmove.incidents.infrastructure.http.TimedHttpClient;
@@ -49,7 +50,7 @@ class HttpRelayRacesTest extends HttpRelayScenario {
         rivals.add(() -> {
             throw new IllegalStateException("process crashed");
         });
-        assertThrows(IllegalStateException.class, () -> sweep(new InterruptedWrites(ports, rivals)));
+        assertThrows(UnexpectedRelayException.class, () -> sweep(new InterruptedWrites(ports, rivals)));
         assertEquals(new Sending(1, clock.instant().plus(LEASE), Optional.empty()), stored().relay());
         clock.advance(LEASE);
         sweep();

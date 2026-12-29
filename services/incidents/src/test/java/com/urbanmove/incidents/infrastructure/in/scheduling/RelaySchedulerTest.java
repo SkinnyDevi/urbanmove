@@ -1,5 +1,7 @@
 package com.urbanmove.incidents.infrastructure.in.scheduling;
 
+import static com.urbanmove.incidents.IncidentSamples.CORRELATION_ID;
+import static com.urbanmove.incidents.IncidentSamples.INCIDENT_ID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -9,9 +11,11 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.classic.spi.ThrowableProxy;
 import com.urbanmove.incidents.CapturedLogs;
+import com.urbanmove.incidents.architecture.ports.in.relay.UnexpectedRelayException;
 import com.urbanmove.incidents.infrastructure.in.scheduling.ScriptedRelays.Call;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AutoClose;
@@ -72,8 +76,32 @@ class RelaySchedulerTest {
         for (Throwable failure : List.of(exception, error)) {
             ILoggingEvent event = logs.next();
             assertEquals(Level.ERROR, event.getLevel());
-            assertSame(failure, ((ThrowableProxy) event.getThrowableProxy()).getThrowable());
+            assertSame(failure, causeOf(event));
         }
+    }
+
+    @Test
+    void aFailedRelayIsLoggedWithItsIncidentAndEndsOnlyItsSweep() throws Exception {
+        Throwable cause = new StackOverflowError();
+        ScriptedRelays relays = new ScriptedRelays(call -> {
+            if (call == 1) {
+                throw new UnexpectedRelayException(INCIDENT_ID, CORRELATION_ID, cause);
+            }
+            return false;
+        });
+        try (RelayScheduler ignored = RelayScheduler.start(relays, TIMING)) {
+            assertPausesBetween(relays.await(2));
+        }
+        ILoggingEvent event = logs.next();
+        assertEquals(Level.ERROR, event.getLevel());
+        assertEquals(Map.of("incidentId", "inc-0089"), CapturedLogs.fieldsOf(event));
+        assertEquals(CORRELATION_ID.toString(), event.getMDCPropertyMap().get("correlationId"));
+        assertSame(cause, causeOf(event));
+        assertEquals(1, logs.all().size());
+    }
+
+    private static Throwable causeOf(ILoggingEvent event) {
+        return ((ThrowableProxy) event.getThrowableProxy()).getThrowable();
     }
 
     @Test

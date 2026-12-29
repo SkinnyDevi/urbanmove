@@ -21,6 +21,7 @@ import com.urbanmove.incidents.architecture.model.relay.Queued;
 import com.urbanmove.incidents.architecture.model.relay.RelayError;
 import com.urbanmove.incidents.architecture.model.relay.Sending;
 import com.urbanmove.incidents.architecture.ports.in.relay.RelayOutcome;
+import com.urbanmove.incidents.architecture.ports.in.relay.UnexpectedRelayException;
 import com.urbanmove.incidents.architecture.ports.out.maintenance.MaintenanceFailure;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -146,7 +147,7 @@ class RelayRacesTest extends RelayTestSupport {
         maintenance.beforeReplying(() -> {
             throw new IllegalStateException("process crashed");
         });
-        assertThrows(IllegalStateException.class, this::sweep);
+        assertThrows(UnexpectedRelayException.class, this::sweep);
     }
 
     private static RelayOutcome linked(int attempts) {

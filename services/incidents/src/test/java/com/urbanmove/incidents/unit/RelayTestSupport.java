@@ -16,6 +16,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /** Escenario común del relé: almacén, `maintenance` y dos instancias del servicio con el mismo reloj. */
 abstract class RelayTestSupport {
@@ -46,6 +47,10 @@ abstract class RelayTestSupport {
     /** Barrido cuyos resultados se conservan aunque termine con una excepción. */
     void sweepInto(List<RelayOutcome> received, int limit) {
         relay.execute(limit, received::add);
+    }
+
+    void sweepWith(Consumer<RelayOutcome> receiver) {
+        relay.execute(10, receiver);
     }
 
     void sweepFromAnotherInstance() {

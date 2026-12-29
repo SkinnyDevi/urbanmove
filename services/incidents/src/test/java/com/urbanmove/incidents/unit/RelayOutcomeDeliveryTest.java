@@ -1,20 +1,34 @@
 package com.urbanmove.incidents.unit;
 
 import static com.urbanmove.incidents.IncidentSamples.CORRELATION_ID;
+import static com.urbanmove.incidents.IncidentSamples.POLICY;
 import static com.urbanmove.incidents.IncidentSamples.T0;
 import static com.urbanmove.incidents.IncidentSamples.open;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 
+import com.urbanmove.incidents.architecture.model.incident.Incident;
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
 import com.urbanmove.incidents.architecture.model.relay.Queued;
 import com.urbanmove.incidents.architecture.model.relay.RelayError;
 import com.urbanmove.incidents.architecture.ports.in.relay.RelayOutcome;
+import com.urbanmove.incidents.architecture.ports.in.relay.RelayPendingIncidents;
+import com.urbanmove.incidents.architecture.ports.in.relay.UnexpectedRelayException;
 import com.urbanmove.incidents.architecture.ports.out.maintenance.MaintenanceFailure;
+import com.urbanmove.incidents.architecture.ports.out.persistence.RelayQueue;
+import com.urbanmove.incidents.architecture.usecases.relay.RelayPendingIncidentsUseCase;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 /** Cada resultado se entrega en cuanto se guarda: un `FAILED` no vuelve a salir en otro barrido. */
 class RelayOutcomeDeliveryTest extends RelayTestSupport {
@@ -33,16 +47,43 @@ class RelayOutcomeDeliveryTest extends RelayTestSupport {
         maintenance.replyWith(new MaintenanceFailure.Refused("invalid token"));
     }
 
-    @Test
-    void aStoredFailureIsReceivedEvenIfTheNextRelayCrashes() {
-        duringTheSecondCall(() -> {
-            throw new IllegalStateException("unexpected");
-        });
-        assertEquals(
-                "unexpected",
-                assertThrows(IllegalStateException.class, () -> sweepInto(received, 10)).getMessage());
+    @ParameterizedTest
+    @MethodSource("unexpectedFailures")
+    void aStoredFailureIsReceivedEvenIfTheNextRelayCrashes(Runnable crash, Class<? extends Throwable> cause) {
+        duringTheSecondCall(crash);
+        var failure = assertThrows(UnexpectedRelayException.class, () -> sweepInto(received, 10));
+        assertEquals(SECOND, failure.incidentId());
+        assertEquals(CORRELATION_ID, failure.correlationId());
+        assertInstanceOf(cause, failure.getCause());
         assertEquals(List.of(FIRST_FAILED), received);
         assertEquals(List.of(), sweep());
+    }
+
+    private static Stream<Arguments> unexpectedFailures() {
+        Runnable exception = () -> {
+            throw new IllegalStateException("unexpected");
+        };
+        Runnable error = () -> {
+            throw new StackOverflowError();
+        };
+        return Stream.of(
+                arguments(exception, IllegalStateException.class), arguments(error, StackOverflowError.class));
+    }
+
+    @Test
+    void whatTheReceiverThrowsIsNotAFailureOfTheRelay() {
+        RuntimeException thrown = new IllegalStateException("receiver");
+        assertSame(thrown, assertThrows(RuntimeException.class, () -> sweepWith(outcome -> {
+            throw thrown;
+        })));
+    }
+
+    @Test
+    void aFailureReadingTheQueueBelongsToNoRelay() {
+        RuntimeException thrown = new IllegalStateException("queue");
+        RelayPendingIncidents relays =
+                new RelayPendingIncidentsUseCase(new BrokenQueue(thrown), store, maintenance, POLICY, clock);
+        assertSame(thrown, assertThrows(RuntimeException.class, () -> relays.execute(10, received::add)));
     }
 
     @Test
@@ -56,5 +97,19 @@ class RelayOutcomeDeliveryTest extends RelayTestSupport {
 
     private void duringTheSecondCall(Runnable action) {
         maintenance.beforeReplying(() -> maintenance.beforeReplying(action));
+    }
+
+    /** Cola que falla al leerla. */
+    private record BrokenQueue(RuntimeException failure) implements RelayQueue {
+
+        @Override
+        public List<Incident> findDue(Instant now, int limit) {
+            throw failure;
+        }
+
+        @Override
+        public SaveResult save(Incident incident, long expectedVersion) {
+            throw new AssertionError("Nothing should be saved");
+        }
     }
 }

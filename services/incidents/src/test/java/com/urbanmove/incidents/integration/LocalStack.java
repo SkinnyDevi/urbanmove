@@ -11,24 +11,25 @@ import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 
 /** DynamoDB de LocalStack, compartido por todos los tests de integración. */
-interface LocalStack {
+public interface LocalStack {
 
     int PORT = 4566;
-    DynamoDbClient DYNAMO = connectTo(startContainer());
+    URI ENDPOINT = startContainer();
+    DynamoDbClient DYNAMO = connect();
 
-    private static GenericContainer<?> startContainer() {
+    private static URI startContainer() {
         GenericContainer<?> container = new GenericContainer<>("localstack/localstack:4.14.0")
                 .withEnv("SERVICES", "dynamodb")
                 .withExposedPorts(PORT)
                 .waitingFor(Wait.forLogMessage(".*Ready\\.\\n", 1).withStartupTimeout(Duration.ofMinutes(2)));
         container.start();
-        return container;
+        return URI.create("http://" + container.getHost() + ":" + container.getMappedPort(PORT));
     }
 
     /** Con los mismos timeouts que usan los demás servicios: 2 s por intento y 3 s por llamada. */
-    private static DynamoDbClient connectTo(GenericContainer<?> container) {
+    private static DynamoDbClient connect() {
         return DynamoDbClient.builder()
-                .endpointOverride(URI.create("http://" + container.getHost() + ":" + container.getMappedPort(PORT)))
+                .endpointOverride(ENDPOINT)
                 .credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create("test", "test")))
                 .region(Region.US_EAST_1)
                 .httpClient(UrlConnectionHttpClient.create())

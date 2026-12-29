@@ -6,6 +6,7 @@ import com.urbanmove.incidents.architecture.model.incident.RelayClaim;
 import com.urbanmove.incidents.architecture.model.relay.RetryPolicy;
 import com.urbanmove.incidents.architecture.ports.in.relay.RelayOutcome;
 import com.urbanmove.incidents.architecture.ports.in.relay.RelayPendingIncidents;
+import com.urbanmove.incidents.architecture.ports.in.relay.UnexpectedRelayException;
 import com.urbanmove.incidents.architecture.ports.out.maintenance.MaintenanceOrders;
 import com.urbanmove.incidents.architecture.ports.out.persistence.IncidentReader;
 import com.urbanmove.incidents.architecture.ports.out.persistence.RelayQueue;
@@ -34,7 +35,16 @@ public final class RelayPendingIncidentsUseCase implements RelayPendingIncidents
     @Override
     public void execute(int limit, Consumer<RelayOutcome> onOutcome) {
         for (Incident due : queue.findDue(clock.instant(), limit)) {
-            onOutcome.accept(relay(due));
+            onOutcome.accept(relayIdentifyingFailures(due));
+        }
+    }
+
+    private RelayOutcome relayIdentifyingFailures(Incident due) {
+        try {
+            return relay(due);
+        } catch (RuntimeException | Error unexpected) {
+            throw new UnexpectedRelayException(
+                    due.report().incidentId(), due.report().correlationId(), unexpected);
         }
     }
 

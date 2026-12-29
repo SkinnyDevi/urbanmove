@@ -17,4 +17,8 @@ record IndexPartition(SecondaryIndex index, String value) {
     static IndexPartition ofPendingRelays() {
         return new IndexPartition(SecondaryIndex.GSI1, "RELAY");
     }
+
+    boolean canExist() {
+        return KeyLimit.PARTITION.admits(value);
+    }
 }

@@ -2,10 +2,12 @@ package com.urbanmove.incidents.infrastructure.out.availability;
 
 import static com.urbanmove.incidents.IncidentSamples.CORRELATION_ID;
 import static com.urbanmove.incidents.IncidentSamples.VEHICLE;
+import static com.urbanmove.incidents.contract.AvailabilityReplies.vehicle;
 import static com.urbanmove.incidents.contract.ServiceContract.AVAILABILITY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.urbanmove.incidents.architecture.ports.out.availability.VehicleCatalog.VehicleLookup;
+import com.urbanmove.incidents.contract.AvailabilityReplies;
 import com.urbanmove.incidents.http.ReceivedRequest;
 import com.urbanmove.incidents.http.StubReply;
 import com.urbanmove.incidents.http.StubServer;
@@ -25,7 +27,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 /** Significado de cada respuesta de `availability` y llamadas que provoca. */
 class HttpVehicleCatalogTest {
 
-    private static final String PATH = "/availability/vehicles/{vehicleId}";
     private static final VehicleLookup FOUND = new VehicleLookup.Found(VEHICLE.type(), VEHICLE.zoneId());
     private static final VehicleLookup UNAVAILABLE = new VehicleLookup.Unavailable();
     private static final StubReply OVERLOADED = StubReply.of(429, "");
@@ -55,7 +56,7 @@ class HttpVehicleCatalogTest {
 
     @Test
     void anUnknownVehicleIsNotFoundAtOnce() {
-        StubReply unknown = AVAILABILITY.reply("GET", PATH, 404, """
+        StubReply unknown = AVAILABILITY.reply("GET", AvailabilityReplies.VEHICLE, 404, """
                 {"type": "/problems/not-found", "title": "Not found", "status": 404,
                  "correlationId": "7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01"}
                 """);
@@ -112,12 +113,5 @@ class HttpVehicleCatalogTest {
         Supplier<RequestContext> user = () -> new RequestContext("Bearer user-token", CORRELATION_ID);
         return new HttpVehicleCatalog(new TimedHttpClient(TimedHttpClient.MAX_TIMEOUT), server.url(), retries, user)
                 .find(VEHICLE.vehicleId());
-    }
-
-    private static StubReply vehicle(String status) {
-        return AVAILABILITY.reply("GET", PATH, 200, """
-                {"vehicleId": "veh-0042", "vehicleType": "SCOOTER", "zoneId": "tafira", "status": "%s",
-                 "reservable": false, "updatedAt": "2026-11-15T10:29:00Z"}
-                """.formatted(status));
     }
 }

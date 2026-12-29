@@ -14,7 +14,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/** `maintenance` por HTTP: una orden por clave de idempotencia, salvo que el test prepare otra respuesta. */
+/** `maintenance` por HTTP, sano y con una orden por clave de idempotencia, salvo que el test prepare otra respuesta. */
 final class StubMaintenance implements AutoCloseable {
 
     private final Map<String, String> ordersByKey = new ConcurrentHashMap<>();
@@ -40,10 +40,11 @@ final class StubMaintenance implements AutoCloseable {
         return ordersByKey.size();
     }
 
-    /** Peticiones recibidas, después de comprobar que todas cumplen el contrato. */
+    /** Peticiones de órdenes recibidas, después de comprobar que todas cumplen el contrato. */
     List<ReceivedRequest> requests() {
-        server.requests().forEach(MAINTENANCE::assertAccepts);
-        return server.requests();
+        List<ReceivedRequest> requests = server.requests().stream().filter(request -> !isHealth(request)).toList();
+        requests.forEach(MAINTENANCE::assertAccepts);
+        return requests;
     }
 
     List<String> usedKeys() {
@@ -51,6 +52,14 @@ final class StubMaintenance implements AutoCloseable {
     }
 
     private StubReply answer(ReceivedRequest request) {
+        return isHealth(request) ? StubReply.of(200, "{}") : answerOrder(request);
+    }
+
+    private static boolean isHealth(ReceivedRequest request) {
+        return request.uri().getPath().equals("/health");
+    }
+
+    private StubReply answerOrder(ReceivedRequest request) {
         StubReply reply = preparedReplies.isEmpty() ? openOnce(request) : preparedReplies.remove();
         if (!beforeReplies.isEmpty()) {
             beforeReplies.remove().run();

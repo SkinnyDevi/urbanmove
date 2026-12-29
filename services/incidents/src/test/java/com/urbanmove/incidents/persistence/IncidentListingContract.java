@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.urbanmove.incidents.architecture.model.access.UserId;
 import com.urbanmove.incidents.architecture.model.incident.Incident;
 import com.urbanmove.incidents.architecture.model.incident.IncidentFilter;
 import com.urbanmove.incidents.architecture.model.incident.IncidentFilter.State;
@@ -85,6 +86,14 @@ public abstract class IncidentListingContract {
         assertEquals(List.of(attended), allPages(Filters.technician(TECHNICIAN.userId()), 1));
         assertEquals(List.of(attended), allPages(Filters.states(State.RESOLVED), 1));
         assertEquals(List.of(), allPages(Filters.vehicle("veh-2").reportedBy(OTHER_USER.userId()), 1));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {2_043, 2_044, 100_000})
+    void aUserIdOfAnyLengthJustHasNoIncidents(int length) {
+        seed(ListedIncident.at("inc-1", T0).open());
+        IncidentFilter filter = Filters.NONE.reportedBy(new UserId("usr-" + "a".repeat(length - 4)));
+        assertEquals(new IncidentPage(List.of(), Optional.empty()), page(filter, 1, FIRST));
     }
 
     @Test

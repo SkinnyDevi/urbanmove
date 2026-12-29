@@ -13,7 +13,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /** Una sola llamada HTTP por petición, con un tiempo máximo que incluye el cuerpo. */
-public final class TimedHttpClient {
+public final class TimedHttpClient implements AutoCloseable {
 
     public static final Duration MAX_TIMEOUT = Duration.ofSeconds(3);
 
@@ -62,6 +62,12 @@ public final class TimedHttpClient {
         } catch (ExecutionException failed) {
             return new HttpReply.NoReply(causesOf(failed));
         }
+    }
+
+    /** Abandona las llamadas en curso y cierra todas las conexiones. */
+    @Override
+    public void close() {
+        http.shutdownNow();
     }
 
     /** Cancelar un intercambio pendiente cierra su conexión. */

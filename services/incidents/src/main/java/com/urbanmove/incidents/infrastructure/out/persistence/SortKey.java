@@ -14,12 +14,11 @@ record SortKey(Instant instant, IncidentId incidentId) implements Comparable<Sor
             DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC);
     private static final char SEPARATOR = '#';
     private static final char AFTER_SEPARATOR = SEPARATOR + 1;
-    private static final int MAX_LENGTH = 1024;
 
     SortKey {
         instant = instant.truncatedTo(ChronoUnit.MILLIS);
-        if (textOf(instant, incidentId).length() > MAX_LENGTH) {
-            throw new IllegalArgumentException("sort key must not exceed " + MAX_LENGTH + " bytes");
+        if (!KeyLimit.SORT.admits(textOf(instant, incidentId))) {
+            throw new IllegalArgumentException("sort key is too long");
         }
     }
 

@@ -1,6 +1,8 @@
 package com.urbanmove.incidents.infrastructure.in.scheduling;
 
 import com.urbanmove.incidents.architecture.ports.in.relay.RelayPendingIncidents;
+import com.urbanmove.incidents.architecture.ports.in.relay.UnexpectedRelayException;
+import com.urbanmove.incidents.infrastructure.logging.CorrelationScope;
 import java.util.Objects;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -58,8 +60,19 @@ public final class RelayScheduler implements AutoCloseable {
     private void sweepSafely() {
         try {
             sweep();
+        } catch (UnexpectedRelayException failure) {
+            logFailureOf(failure);
         } catch (Throwable unexpected) {
             log.atError().setCause(unexpected).log("Maintenance relay sweep failed unexpectedly");
+        }
+    }
+
+    private static void logFailureOf(UnexpectedRelayException failure) {
+        try (CorrelationScope ignored = CorrelationScope.open(failure.correlationId())) {
+            log.atError()
+                    .setCause(failure.getCause())
+                    .addKeyValue("incidentId", failure.incidentId().value())
+                    .log("Maintenance relay failed unexpectedly");
         }
     }
 

@@ -1,0 +1,147 @@
+package com.urbanmove.incidents.infrastructure.in.http;
+
+import static com.urbanmove.incidents.IncidentSamples.ERROR;
+import static com.urbanmove.incidents.IncidentSamples.INCIDENT_ID;
+import static com.urbanmove.incidents.IncidentSamples.ORDER_ID;
+import static com.urbanmove.incidents.IncidentSamples.T0;
+import static com.urbanmove.incidents.IncidentSamples.inProgress;
+import static com.urbanmove.incidents.IncidentSamples.open;
+import static com.urbanmove.incidents.IncidentSamples.rejected;
+import static com.urbanmove.incidents.IncidentSamples.report;
+import static com.urbanmove.incidents.IncidentSamples.resolved;
+import static com.urbanmove.incidents.architecture.model.incident.IncidentType.WithoutOrder.MISSING_VEHICLE;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.urbanmove.incidents.IncidentSamples;
+import com.urbanmove.incidents.api.ApiScenario;
+import com.urbanmove.incidents.api.Call;
+import com.urbanmove.incidents.api.Operations;
+import com.urbanmove.incidents.api.Tokens;
+import com.urbanmove.incidents.architecture.model.TransitionResult;
+import com.urbanmove.incidents.architecture.model.incident.ActionRejection;
+import com.urbanmove.incidents.architecture.model.incident.Incident;
+import com.urbanmove.incidents.architecture.model.incident.IncidentAction;
+import com.urbanmove.incidents.architecture.model.incident.Open;
+import com.urbanmove.incidents.architecture.model.relay.Failed;
+import com.urbanmove.incidents.architecture.model.relay.Linked;
+import com.urbanmove.incidents.architecture.model.relay.NotApplicable;
+import com.urbanmove.incidents.architecture.model.relay.Queued;
+import com.urbanmove.incidents.architecture.model.vehicle.VehicleId;
+import com.urbanmove.incidents.architecture.ports.in.action.PerformIncidentAction;
+import com.urbanmove.incidents.architecture.ports.in.incident.GetIncident;
+import com.urbanmove.incidents.architecture.ports.in.incident.ReportIncident;
+import java.net.http.HttpResponse;
+import java.util.List;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+
+/** Textos y campos de los errores previstos, como en los ejemplos del contrato. */
+class ProblemDetailsTest extends ApiScenario {
+
+    private static final String ANYONE = Tokens.of("usr-0007", "user", "maintenance", "admin");
+
+    private static Stream<Arguments> details() {
+        String keyReused = "/problems/idempotency-key-reused, Idempotency key reused, ";
+        String unavailable = "/problems/dependency-unavailable, Dependency unavailable, ";
+        return Stream.of(
+                arguments(Operations.REPORT, new ReportIncident.Outcome.VehicleNotFound(new VehicleId("veh-9999")),
+                        "/problems/not-found, Not found, Vehicle veh-9999 was not found in availability."),
+                arguments(Operations.REPORT, new ReportIncident.Outcome.IdempotencyKeyReused(),
+                        keyReused + "Idempotency-Key was already used for a different operation or payload."),
+                arguments(Operations.REPORT, new ReportIncident.Outcome.AvailabilityUnavailable(), unavailable
+                        + "Dependency availability did not respond after retries; "
+                        + "retry with the same Idempotency-Key."),
+                arguments(Operations.REPORT, new ReportIncident.Outcome.ConcurrentConflict(), unavailable
+                        + "The incident could not be stored because of concurrent writes; "
+                        + "retry with the same Idempotency-Key."),
+                arguments(Operations.GET, new GetIncident.Outcome.NotFound(INCIDENT_ID),
+                        "/problems/not-found, Not found, Incident inc-0089 was not found."),
+                arguments(Operations.GET, new GetIncident.Outcome.Forbidden(),
+                        "/problems/forbidden, Forbidden, The caller is not allowed to perform this operation."),
+                arguments(Operations.START, new PerformIncidentAction.Outcome.IdempotencyKeyReused(),
+                        keyReused + "Idempotency-Key was already used for a different operation."),
+                arguments(Operations.START, new PerformIncidentAction.Outcome.ConcurrentConflict(),
+                        "/problems/concurrent-update, Concurrent update, "
+                                + "Incident inc-0089 was modified concurrently; reload and retry."));
+    }
+
+    @ParameterizedTest
+    @MethodSource("details")
+    void eachFailureHasTheTextOfTheContract(Call operation, Object outcome, String expected) {
+        useCases.answerWith(outcome);
+        JsonNode problem = json(send(operation.as(ANYONE)).body());
+        assertEquals(expected, String.join(
+                ", ", problem.path("type").asText(), problem.path("title").asText(), problem.path("detail").asText()));
+        assertEquals(operation.path(), problem.path("instance").asText());
+        assertEquals(6, problem.size(), problem::toString);
+    }
+
+    @Test
+    void onlyTheConflictOfWritesSaysWhenToRetry() {
+        useCases.answerWith(new ReportIncident.Outcome.ConcurrentConflict());
+        assertEquals(List.of("1"), send(Operations.REPORT.as(ANYONE)).headers().allValues("Retry-After"));
+        useCases.answerWith(new ReportIncident.Outcome.AvailabilityUnavailable());
+        assertEquals(List.of(), send(Operations.REPORT.as(ANYONE)).headers().allValues("Retry-After"));
+    }
+
+    /** Las transiciones ilegales salen del propio modelo, para no inventar combinaciones. */
+    private static Stream<Arguments> illegalActions() {
+        Incident linked = open(new Linked(IncidentSamples.ORDER_ID, 1));
+        String retry = "Cannot perform action 'RETRY_RELAY' on ";
+        return Stream.of(
+                arguments(linked, new IncidentAction.Resolve(IncidentSamples.RESOLUTION), "OPEN", "RESOLVE",
+                        "Cannot perform action 'RESOLVE' on incident inc-0089 in state OPEN."),
+                arguments(inProgress(new Queued(T0)), new IncidentAction.Start(), "IN_PROGRESS", "START",
+                        "Cannot perform action 'START' on incident inc-0089 in state IN_PROGRESS."),
+                arguments(resolved(new Failed(5, ERROR)), new IncidentAction.Reject(IncidentSamples.REASON),
+                        "RESOLVED", "REJECT", "Cannot perform action 'REJECT' on incident inc-0089 in state RESOLVED."),
+                arguments(resolved(new Linked(ORDER_ID, 1)), new IncidentAction.RetryRelay(), "RESOLVED", "RETRY_RELAY",
+                        retry + "closed incident inc-0089 in state RESOLVED."),
+                arguments(rejected(new Failed(5, ERROR)), new IncidentAction.RetryRelay(), "REJECTED", "RETRY_RELAY",
+                        retry + "closed incident inc-0089 in state REJECTED."),
+                arguments(linked, new IncidentAction.RetryRelay(), "LINKED", "RETRY_RELAY",
+                        retry + "incident inc-0089 while maintenanceRelayStatus is LINKED."),
+                arguments(open(new Queued(T0)), new IncidentAction.RetryRelay(), "PENDING", "RETRY_RELAY",
+                        retry + "incident inc-0089 while maintenanceRelayStatus is PENDING."),
+                arguments(new Open(report(MISSING_VEHICLE), new NotApplicable(), 1), new IncidentAction.RetryRelay(),
+                        "NOT_APPLICABLE", "RETRY_RELAY",
+                        retry + "incident inc-0089 while maintenanceRelayStatus is NOT_APPLICABLE."));
+    }
+
+    @ParameterizedTest
+    @MethodSource("illegalActions")
+    void anIllegalActionSaysWhichStatePreventsIt(
+            Incident current, IncidentAction action, String state, String name, String detail) {
+        var rejected = (TransitionResult.Rejected<Incident, ActionRejection>)
+                current.perform(action, IncidentSamples.ADMIN.userId(), T0);
+        useCases.answerWith(new PerformIncidentAction.Outcome.InvalidTransition(current, rejected.rejection()));
+        JsonNode problem =
+                assertProblem(409, "/problems/invalid-state-transition", send(Operations.START.as(ANYONE)));
+        assertEquals(state, problem.path("currentState").asText());
+        assertEquals(name, problem.path("action").asText());
+        assertEquals(detail, problem.path("detail").asText());
+        assertEquals("Invalid state transition", problem.path("title").asText());
+    }
+
+    @Test
+    void aFormatErrorNeverRepeatsWhatWasSent() {
+        String secret = "my-private-text";
+        String body = "{\"" + secret + "\": 1, \"reason\": [\"" + secret + "\"]}";
+        Call call = Call.post("/incidents/" + secret + "/reject", body)
+                .with("Idempotency-Key", secret)
+                .as(ANYONE);
+        HttpResponse<String> response = send(call);
+        JsonNode problem = assertProblem(400, "/problems/validation", response);
+        assertEquals("Request validation failed.", problem.path("detail").asText());
+        assertEquals(
+                List.of("Idempotency-Key", "incidentId", "body", "reason"),
+                problem.path("errors").findValuesAsText("field"));
+        assertFalse(problem.path("errors").toString().contains(secret));
+    }
+}

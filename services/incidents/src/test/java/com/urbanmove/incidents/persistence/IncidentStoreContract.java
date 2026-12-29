@@ -27,6 +27,8 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** Comportamiento que toda persistencia debe cumplir al guardar y leer por clave. */
 public abstract class IncidentStoreContract {
@@ -49,6 +51,13 @@ public abstract class IncidentStoreContract {
     void unknownIncidentsAndKeysAreNotFound() {
         assertEquals(new Lookup.NotFound<>(), ports.reader().findById(INCIDENT_ID));
         assertEquals(new Lookup.NotFound<>(), ports.keys().find(UUID.randomUUID()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {2_038, 2_039, 100_000})
+    void anIdOfAnyLengthIsJustUnknown(int length) {
+        IncidentId longId = new IncidentId("inc-" + "a".repeat(length - 4));
+        assertEquals(new Lookup.NotFound<>(), ports.reader().findById(longId));
     }
 
     @Test

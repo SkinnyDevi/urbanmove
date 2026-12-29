@@ -21,4 +21,8 @@ record ItemKey(String value) {
     static ItemKey ofIdempotency(UUID key) {
         return new ItemKey(IDEMPOTENCY + key);
     }
+
+    boolean canExist() {
+        return KeyLimit.PARTITION.admits(value);
+    }
 }

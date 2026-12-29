@@ -18,6 +18,7 @@ import com.urbanmove.incidents.architecture.model.relay.Queued;
 import com.urbanmove.incidents.architecture.model.relay.Sending;
 import com.urbanmove.incidents.architecture.ports.in.action.PerformIncidentAction;
 import com.urbanmove.incidents.architecture.ports.in.relay.RelayOutcome;
+import com.urbanmove.incidents.architecture.ports.in.relay.UnexpectedRelayException;
 import com.urbanmove.incidents.unit.Rivals;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -83,7 +84,7 @@ class DynamoRelayRacesTest extends DynamoScenario {
         maintenance.beforeReplying(() -> {
             throw new IllegalStateException("process crashed");
         });
-        assertThrows(IllegalStateException.class, this::sweep);
+        assertThrows(UnexpectedRelayException.class, this::sweep);
         assertEquals(new Sending(1, clock.instant().plus(LEASE), Optional.empty()), stored().relay());
         assertEquals(List.of(), sweep());
         clock.advance(LEASE);

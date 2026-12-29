@@ -19,15 +19,22 @@ final class ItemReader {
         this.table = Objects.requireNonNull(table, "table");
     }
 
+    /** Una clave que DynamoDB no admite no puede estar guardada, así que ni se pregunta. */
     Lookup<Item> find(ItemKey key) {
+        if (!key.canExist()) {
+            return new Lookup.NotFound<>();
+        }
         Map<String, AttributeValue> primaryKey = Item.of(key).values();
         GetItemResponse response = dynamo.getItem(
                 request -> request.tableName(table).key(primaryKey).consistentRead(true));
         return response.hasItem() ? new Lookup.Found<>(new Item(response.item())) : new Lookup.NotFound<>();
     }
 
-    /** Recorre los resultados pidiendo cada lote solo cuando hace falta. */
+    /** Recorre los resultados pidiendo cada lote solo cuando hace falta; ninguno si la partición no puede existir. */
     Stream<Item> query(IndexQuery query) {
+        if (!query.partition().canExist()) {
+            return Stream.empty();
+        }
         return dynamo.queryPaginator(query.toRequest(table)).items().stream().map(Item::new);
     }
 }
