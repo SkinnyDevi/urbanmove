@@ -2,7 +2,7 @@ package com.urbanmove.incidents.contract;
 
 import static com.urbanmove.incidents.contract.ServiceContract.AVAILABILITY;
 
-import com.urbanmove.incidents.http.StubReply;
+import com.urbanmove.incidents.infrastructure.http.StubServer.StubReply;
 
 /** Respuestas de `availability` que cumplen su contrato. */
 public interface AvailabilityReplies {

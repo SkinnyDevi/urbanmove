@@ -14,7 +14,7 @@ import com.urbanmove.incidents.api.Call;
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
 import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.Linked;
 import com.urbanmove.incidents.architecture.model.relay.Pending.Queued;
-import com.urbanmove.incidents.http.ListeningPort;
+import com.urbanmove.incidents.infrastructure.http.ListeningPort;
 import com.urbanmove.incidents.persistence.PersistencePorts;
 import java.time.Clock;
 import java.time.Duration;

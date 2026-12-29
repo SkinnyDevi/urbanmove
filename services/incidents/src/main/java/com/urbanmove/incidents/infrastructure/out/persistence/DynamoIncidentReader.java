@@ -1,16 +1,29 @@
 package com.urbanmove.incidents.infrastructure.out.persistence;
 
 import com.urbanmove.incidents.architecture.model.ParseResult;
+import com.urbanmove.incidents.architecture.model.access.UserId;
 import com.urbanmove.incidents.architecture.model.incident.Incident;
 import com.urbanmove.incidents.architecture.model.incident.IncidentFilter;
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
 import com.urbanmove.incidents.architecture.model.incident.IncidentPage;
+import com.urbanmove.incidents.architecture.model.incident.IncidentType;
 import com.urbanmove.incidents.architecture.model.incident.PageRequest;
+import com.urbanmove.incidents.architecture.model.vehicle.VehicleId;
+import com.urbanmove.incidents.architecture.model.vehicle.ZoneId;
 import com.urbanmove.incidents.architecture.ports.out.Lookup;
 import com.urbanmove.incidents.architecture.ports.out.persistence.IncidentReader;
+import com.urbanmove.incidents.infrastructure.out.persistence.Item.Attribute;
+import com.urbanmove.incidents.infrastructure.out.persistence.ItemReader.IndexPartition;
+import com.urbanmove.incidents.infrastructure.out.persistence.ItemReader.IndexQuery;
+import com.urbanmove.incidents.infrastructure.out.persistence.SortKey.ListCursor;
+import java.util.Comparator;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.PriorityQueue;
+import java.util.stream.Stream;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 
 /** Adaptador DynamoDB de lectura de incidencias, por id y en listados paginados. */
@@ -64,5 +77,77 @@ public final class DynamoIncidentReader implements IncidentReader {
 
     private Iterator<Incident> incidentsIn(IndexQuery query) {
         return items.query(query).map(item -> new IncidentItem(item).toIncident()).iterator();
+    }
+
+    /** Particiones que hay que consultar para unos filtros y condición que aplica DynamoDB en ellas. */
+    private record IncidentSearch(IncidentFilter filter) {
+
+        List<IndexPartition> partitions() {
+            return filter.userId()
+                    .map(userId -> List.of(IndexPartition.ofReporter(userId)))
+                    .orElseGet(this::statePartitions);
+        }
+
+        Expression condition() {
+            Expression details = Expression.equalIfPresent(Attribute.TYPE, filter.type().map(IncidentType::name))
+                    .and(Expression.equalIfPresent(Attribute.VEHICLE_ID, filter.vehicleId().map(VehicleId::value)))
+                    .and(Expression.equalIfPresent(Attribute.ZONE_ID, filter.zoneId().map(ZoneId::value)))
+                    .and(Expression.equalIfPresent(Attribute.TECHNICIAN_ID, filter.technicianId().map(UserId::value)));
+            return filter.userId().isPresent() ? details.and(requestedStates()) : details;
+        }
+
+        private Expression requestedStates() {
+            return Expression.anyOf(Attribute.STATUS, filter.states().stream().map(Enum::name).toList());
+        }
+
+        /** En el orden del ciclo de vida, para no perder una incidencia que avanza entre dos consultas. */
+        private List<IndexPartition> statePartitions() {
+            return Stream.of(IncidentFilter.State.values())
+                    .filter(state -> filter.states().isEmpty() || filter.states().contains(state))
+                    .map(IndexPartition::ofState)
+                    .toList();
+        }
+    }
+
+    /** Mezcla por fecha de varias particiones, cada una con las incidencias más recientes primero. */
+    private record IncidentMerge(List<Iterator<Incident>> partitions) {
+
+        /** Una incidencia repetida en dos particiones porque cambió de estado sale una vez, con su última versión. */
+        List<Incident> first(int count) {
+            PriorityQueue<Head> heads = new PriorityQueue<>();
+            partitions.forEach(partition -> addNext(partition, heads));
+            Map<IncidentId, Incident> merged = new LinkedHashMap<>();
+            while (!heads.isEmpty()) {
+                Head newest = heads.poll();
+                merged.putIfAbsent(newest.incident().report().incidentId(), newest.incident());
+                if (merged.size() == count) {
+                    break;
+                }
+                addNext(newest.rest(), heads);
+            }
+            return List.copyOf(merged.values());
+        }
+
+        private static void addNext(Iterator<Incident> partition, PriorityQueue<Head> heads) {
+            if (partition.hasNext()) {
+                heads.add(new Head(partition.next(), partition));
+            }
+        }
+
+        /** Siguiente incidencia de una partición y las que quedan detrás. */
+        private record Head(Incident incident, Iterator<Incident> rest) implements Comparable<Head> {
+
+            private static final Comparator<Head> NEWEST_FIRST =
+                    Comparator.comparing(Head::position).thenComparing(head -> head.incident().version()).reversed();
+
+            private SortKey position() {
+                return SortKey.of(incident.report());
+            }
+
+            @Override
+            public int compareTo(Head other) {
+                return NEWEST_FIRST.compare(this, other);
+            }
+        }
     }
 }

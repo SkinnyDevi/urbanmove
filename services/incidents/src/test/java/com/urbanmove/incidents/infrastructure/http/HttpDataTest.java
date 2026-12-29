@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.urbanmove.incidents.architecture.model.vehicle.ZoneId;
+import com.urbanmove.incidents.infrastructure.http.CurrentRequest.RequestContext;
 import java.net.URI;
 import java.util.List;
 import java.util.Optional;

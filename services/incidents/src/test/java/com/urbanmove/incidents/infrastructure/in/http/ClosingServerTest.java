@@ -9,7 +9,7 @@ import com.urbanmove.incidents.ObservedThread;
 import com.urbanmove.incidents.api.ApiScenario;
 import com.urbanmove.incidents.api.Operations;
 import com.urbanmove.incidents.architecture.ports.in.incident.ReportIncident;
-import com.urbanmove.incidents.http.ListeningPort;
+import com.urbanmove.incidents.infrastructure.http.ListeningPort;
 import java.io.IOException;
 import java.net.Socket;
 import java.net.http.HttpResponse;

@@ -1,5 +1,6 @@
 package com.urbanmove.incidents.infrastructure.out.persistence;
 
+import com.urbanmove.incidents.infrastructure.out.persistence.Item.Attribute;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;

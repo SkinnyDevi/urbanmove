@@ -7,7 +7,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.urbanmove.incidents.CapturedLogs;
 import com.urbanmove.incidents.api.ApiScenario;
 import com.urbanmove.incidents.api.Call;
-import com.urbanmove.incidents.http.RawHttp;
+import com.urbanmove.incidents.infrastructure.http.RawHttp;
 import io.javalin.http.HttpStatus;
 import java.net.http.HttpResponse;
 import java.util.List;

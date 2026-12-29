@@ -1,14 +1,19 @@
 package com.urbanmove.incidents.infrastructure.out.availability;
 
+import com.urbanmove.incidents.architecture.model.ParseResult;
 import com.urbanmove.incidents.architecture.model.vehicle.VehicleId;
+import com.urbanmove.incidents.architecture.model.vehicle.VehicleType;
+import com.urbanmove.incidents.architecture.model.vehicle.ZoneId;
 import com.urbanmove.incidents.architecture.ports.out.availability.VehicleCatalog;
-import com.urbanmove.incidents.infrastructure.http.HttpReply;
-import com.urbanmove.incidents.infrastructure.http.RequestContext;
+import com.urbanmove.incidents.infrastructure.http.CurrentRequest.RequestContext;
+import com.urbanmove.incidents.infrastructure.http.JsonObject;
 import com.urbanmove.incidents.infrastructure.http.ServiceUrl;
+import com.urbanmove.incidents.infrastructure.http.TimedHttpClient.HttpReply;
 import com.urbanmove.incidents.infrastructure.http.TimedHttpClient;
 import java.net.http.HttpRequest;
 import java.time.Duration;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -81,6 +86,60 @@ public final class HttpVehicleCatalog implements VehicleCatalog {
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             return false;
+        }
+    }
+
+    /** Respuesta de `availability` sobre un vehículo; su estado no importa para reportar una incidencia. */
+    private record VehicleResponse(HttpReply reply) {
+
+        private static final int OK = 200;
+        private static final int NOT_FOUND = 404;
+
+        VehicleLookup toLookup() {
+            return switch (reply) {
+                case HttpReply.Received(int status, String body) when status == OK -> JsonObject.parse(body)
+                        .flatMap(VehicleResponse::vehicleIn)
+                        .orElseGet(VehicleLookup.Unavailable::new);
+                case HttpReply.Received(int status, String ignored) when status == NOT_FOUND ->
+                        new VehicleLookup.NotFound();
+                case HttpReply.Received ignored -> new VehicleLookup.Unavailable();
+                case HttpReply.NoReply ignored -> new VehicleLookup.Unavailable();
+            };
+        }
+
+        boolean isTransientFailure() {
+            return switch (reply) {
+                case HttpReply.NoReply ignored -> true;
+                case HttpReply.Received received ->
+                        received.isRequestTimeout() || received.isOverload() || received.isServerError();
+            };
+        }
+
+        private static Optional<VehicleLookup> vehicleIn(JsonObject vehicle) {
+            return vehicle.value("vehicleType", VehicleResponse::vehicleType)
+                    .flatMap(type -> vehicle.value("zoneId", ZoneId::parse)
+                            .map(zoneId -> new VehicleLookup.Found(type, zoneId)));
+        }
+
+        private static ParseResult<VehicleType> vehicleType(String raw) {
+            for (VehicleType type : VehicleType.values()) {
+                if (type.name().equals(raw)) {
+                    return new ParseResult.Valid<>(type);
+                }
+            }
+            return new ParseResult.Invalid<>("must be a known vehicle type");
+        }
+    }
+
+    /** Límite de tiempo de una consulta, sobre un reloj que no retrocede. */
+    private record Deadline(long endNanos) {
+
+        static Deadline after(Duration duration) {
+            return new Deadline(System.nanoTime() + duration.toNanos());
+        }
+
+        Duration remaining() {
+            return Duration.ofNanos(endNanos - System.nanoTime());
         }
     }
 }

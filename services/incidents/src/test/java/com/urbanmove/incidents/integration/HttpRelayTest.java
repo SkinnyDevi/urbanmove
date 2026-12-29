@@ -15,7 +15,7 @@ import com.urbanmove.incidents.architecture.model.relay.Pending.Waiting;
 import com.urbanmove.incidents.architecture.model.relay.RelayError;
 import com.urbanmove.incidents.architecture.ports.in.relay.RelayOutcome;
 import com.urbanmove.incidents.contract.MaintenanceReplies;
-import com.urbanmove.incidents.http.StubReply;
+import com.urbanmove.incidents.infrastructure.http.StubServer.StubReply;
 import com.urbanmove.incidents.infrastructure.in.scheduling.RelayScheduler;
 import java.time.Duration;
 import java.util.List;

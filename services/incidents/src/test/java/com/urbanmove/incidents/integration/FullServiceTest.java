@@ -18,7 +18,7 @@ import com.urbanmove.incidents.api.Call;
 import com.urbanmove.incidents.api.Tokens;
 import com.urbanmove.incidents.contract.MaintenanceReplies;
 import com.urbanmove.incidents.contract.ServiceContract;
-import com.urbanmove.incidents.http.ReceivedRequest;
+import com.urbanmove.incidents.infrastructure.http.StubServer.ReceivedRequest;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 

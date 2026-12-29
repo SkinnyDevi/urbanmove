@@ -48,6 +48,12 @@ public final class TimedHttpClient implements AutoCloseable {
         return sendWithin(available.compareTo(timeout) < 0 ? available : timeout, request);
     }
 
+    /** Abandona las llamadas en curso y cierra todas las conexiones. */
+    @Override
+    public void close() {
+        http.shutdownNow();
+    }
+
     private HttpReply sendWithin(Duration limit, HttpRequest request) {
         CompletableFuture<HttpResponse<String>> exchange =
                 http.sendAsync(request, HttpResponse.BodyHandlers.ofString());
@@ -62,12 +68,6 @@ public final class TimedHttpClient implements AutoCloseable {
         } catch (ExecutionException failed) {
             return new HttpReply.NoReply(causesOf(failed));
         }
-    }
-
-    /** Abandona las llamadas en curso y cierra todas las conexiones. */
-    @Override
-    public void close() {
-        http.shutdownNow();
     }
 
     /** Cancelar un intercambio pendiente cierra su conexión. */
@@ -86,5 +86,46 @@ public final class TimedHttpClient implements AutoCloseable {
     /** El JDK repite por su cuenta un GET si el servidor corta sin responder, y solo se evita con esta propiedad. */
     private static void sendEachRequestOnlyOnce() {
         System.setProperty("jdk.httpclient.redirects.retrylimit", "1");
+    }
+
+    /** Resultado sellado de una llamada HTTP. */
+    public sealed interface HttpReply {
+
+        /** Resumen para los logs, sin el cuerpo. */
+        String summary();
+
+        /** Respuesta completa. */
+        record Received(int status, String body) implements HttpReply {
+
+            private static final int REQUEST_TIMEOUT = 408;
+            private static final int TOO_MANY_REQUESTS = 429;
+            private static final int FIRST_SERVER_ERROR = 500;
+
+            public boolean isRequestTimeout() {
+                return status == REQUEST_TIMEOUT;
+            }
+
+            public boolean isOverload() {
+                return status == TOO_MANY_REQUESTS;
+            }
+
+            public boolean isServerError() {
+                return status >= FIRST_SERVER_ERROR;
+            }
+
+            @Override
+            public String summary() {
+                return "HTTP " + status;
+            }
+        }
+
+        /** No llegó una respuesta completa a tiempo. */
+        record NoReply(String reason) implements HttpReply {
+
+            @Override
+            public String summary() {
+                return reason;
+            }
+        }
     }
 }

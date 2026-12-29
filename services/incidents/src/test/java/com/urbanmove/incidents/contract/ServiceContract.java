@@ -5,8 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.urbanmove.incidents.http.ReceivedRequest;
-import com.urbanmove.incidents.http.StubReply;
+import com.urbanmove.incidents.infrastructure.http.StubServer.ReceivedRequest;
+import com.urbanmove.incidents.infrastructure.http.StubServer.StubReply;
 import io.swagger.v3.core.util.Json31;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;

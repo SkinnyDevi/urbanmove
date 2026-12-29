@@ -13,9 +13,10 @@ import com.urbanmove.incidents.architecture.usecases.incident.GetIncidentUseCase
 import com.urbanmove.incidents.architecture.usecases.incident.ListIncidentsUseCase;
 import com.urbanmove.incidents.architecture.usecases.incident.ReportIncidentUseCase;
 import com.urbanmove.incidents.architecture.usecases.relay.RelayPendingIncidentsUseCase;
-import com.urbanmove.incidents.infrastructure.health.HealthHandler;
-import com.urbanmove.incidents.infrastructure.health.ServiceCheck;
-import com.urbanmove.incidents.infrastructure.health.TableCheck;
+import com.urbanmove.incidents.infrastructure.config.IncidentsApplication.Connections;
+import com.urbanmove.incidents.infrastructure.health.DynamoDbHealthCheck;
+import com.urbanmove.incidents.infrastructure.health.HealthCheckHandler;
+import com.urbanmove.incidents.infrastructure.health.HttpServiceHealthCheck;
 import com.urbanmove.incidents.infrastructure.http.CurrentRequest;
 import com.urbanmove.incidents.infrastructure.in.http.IncidentsApi;
 import com.urbanmove.incidents.infrastructure.in.http.TokenVerifier;
@@ -74,10 +75,10 @@ record ServiceAssembly(ServiceConfig config, Connections connections, CurrentReq
         return new DynamoIncidentReader(connections.dynamo(), config.table());
     }
 
-    private HealthHandler health() {
-        return new HealthHandler(SERVICE_NAME, List.of(
-                new TableCheck(connections.dynamo(), config.table()),
-                new ServiceCheck("availability", connections.http(), config.availability()),
-                new ServiceCheck("maintenance", connections.http(), config.maintenance())));
+    private HealthCheckHandler health() {
+        return new HealthCheckHandler(SERVICE_NAME, List.of(
+                new DynamoDbHealthCheck(connections.dynamo(), config.table()),
+                new HttpServiceHealthCheck("availability", connections.http(), config.availability()),
+                new HttpServiceHealthCheck("maintenance", connections.http(), config.maintenance())));
     }
 }

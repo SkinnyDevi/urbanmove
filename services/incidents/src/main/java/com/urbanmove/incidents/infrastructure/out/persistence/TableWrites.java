@@ -5,6 +5,8 @@ import com.urbanmove.incidents.architecture.model.incident.Incident;
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
 import com.urbanmove.incidents.architecture.model.relay.Pending;
 import com.urbanmove.incidents.architecture.ports.out.persistence.IdempotencyStore.IdempotencyRecord;
+import com.urbanmove.incidents.infrastructure.out.persistence.DynamoIdempotencyStore.IdempotencyItem;
+import com.urbanmove.incidents.infrastructure.out.persistence.Item.Attribute;
 import java.time.Instant;
 import software.amazon.awssdk.services.dynamodb.model.Delete;
 import software.amazon.awssdk.services.dynamodb.model.Put;
@@ -62,5 +64,17 @@ record TableWrites(String table) {
 
     private static GuardedWrite unconditional(TransactWriteItem request) {
         return new GuardedWrite(GuardedWrite.Guard.UNCONDITIONAL, request);
+    }
+
+    /** Escritura dentro de una transacción y la condición que la protege. */
+    record GuardedWrite(Guard guard, TransactWriteItem request) {
+
+        /** Condición de una escritura; si fallan varias, cuenta la que se declara antes. */
+        enum Guard {
+            UNUSED_KEY,
+            NEW_INCIDENT,
+            EXPECTED_VERSION,
+            UNCONDITIONAL
+        }
     }
 }

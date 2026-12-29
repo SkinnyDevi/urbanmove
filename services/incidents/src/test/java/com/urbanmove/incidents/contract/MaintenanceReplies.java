@@ -2,7 +2,7 @@ package com.urbanmove.incidents.contract;
 
 import static com.urbanmove.incidents.contract.ServiceContract.MAINTENANCE;
 
-import com.urbanmove.incidents.http.StubReply;
+import com.urbanmove.incidents.infrastructure.http.StubServer.StubReply;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 

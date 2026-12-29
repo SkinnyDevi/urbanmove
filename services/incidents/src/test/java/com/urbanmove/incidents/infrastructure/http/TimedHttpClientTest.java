@@ -5,25 +5,39 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.urbanmove.incidents.http.BrokenServer;
-import com.urbanmove.incidents.http.BrokenServer.Ending;
-import com.urbanmove.incidents.http.StubReply;
-import com.urbanmove.incidents.http.StubServer;
+import com.urbanmove.incidents.infrastructure.http.BrokenServer.Ending;
+import com.urbanmove.incidents.infrastructure.http.StubServer.StubReply;
+import com.urbanmove.incidents.infrastructure.http.TimedHttpClient.HttpReply;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.SocketTimeoutException;
+import java.net.URI;
 import java.net.http.HttpRequest;
+import java.nio.channels.SocketChannel;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-/** Una llamada HTTP: resultado, tiempo máximo y cierre de la conexión. */
+/** Una llamada HTTP: resultado, tiempo máximo y cierre de la conexión y del cliente, la única salida HTTP. */
 @Timeout(20)
 class TimedHttpClientTest {
 
     private static final Duration SHORT = Duration.ofMillis(500);
     private static final String HALF_BODY = "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhalf";
+    private static final int RETRANSMISSION_MILLIS = 2_500;
 
     private final TimedHttpClient patient = new TimedHttpClient(TimedHttpClient.MAX_TIMEOUT);
     private final TimedHttpClient hasty = new TimedHttpClient(SHORT);
@@ -115,11 +129,82 @@ class TimedHttpClientTest {
         }
     }
 
+    /** Una conexión que no se llegó a establecer tampoco queda abierta después del tiempo máximo. */
+    @Test
+    void aServerThatAcceptsTooLateReceivesNothing() throws Exception {
+        try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            List<SocketChannel> others = fillQueueOf(server);
+            URI url = URI.create("http://127.0.0.1:" + server.getLocalPort() + "/");
+            TimedHttpClient client = new TimedHttpClient(Duration.ofMillis(200));
+            assertInstanceOf(HttpReply.NoReply.class, client.send(HttpRequest.newBuilder(url).build()));
+            for (SocketChannel ignored : others) {
+                server.accept().close();
+            }
+            server.setSoTimeout(RETRANSMISSION_MILLIS);
+            assertThrows(SocketTimeoutException.class, server::accept);
+        }
+    }
+
+    /** Cerrar el cliente abandona lo que esté en curso y no permite nada más. */
+    @Test
+    void closingAbandonsTheCallInProgressAndClosesItsConnection() throws Exception {
+        CountDownLatch received = new CountDownLatch(1);
+        try (BrokenServer server = new BrokenServer("", Ending.SILENCE, received::countDown)) {
+            HttpRequest request = HttpRequest.newBuilder(server.url().base()).build();
+            CompletableFuture<HttpReply> reply = CompletableFuture.supplyAsync(() -> patient.send(request));
+            assertTrue(received.await(10, TimeUnit.SECONDS));
+            long start = System.nanoTime();
+            patient.close();
+            assertInstanceOf(HttpReply.NoReply.class, reply.get(10, TimeUnit.SECONDS));
+            assertTrue(System.nanoTime() - start < Duration.ofSeconds(1).toNanos());
+            assertTrue(server.clientClosed(1));
+            assertInstanceOf(HttpReply.NoReply.class, patient.send(request));
+            assertEquals(1, server.requests());
+        }
+    }
+
+    /** Otro cliente podría fijar antes la propiedad que evita las repeticiones. */
+    @Test
+    void noOtherClassUsesTheHttpClientOfTheJdk() throws IOException {
+        try (Stream<Path> files = Files.walk(Path.of("src/main/java"))) {
+            List<String> users = files.filter(Files::isRegularFile)
+                    .filter(TimedHttpClientTest::usesHttpClient)
+                    .map(file -> file.getFileName().toString())
+                    .toList();
+            assertEquals(List.of("TimedHttpClient.java"), users);
+        }
+    }
+
     private static HttpRequest get(ServiceUrl url) {
         return HttpRequest.newBuilder(url.at("/")).build();
     }
 
     private static HttpRequest post(ServiceUrl url) {
         return HttpRequest.newBuilder(url.at("/")).POST(HttpRequest.BodyPublishers.ofString("{}")).build();
+    }
+
+    /** Conexiones aceptadas por el sistema hasta que la siguiente se queda esperando. */
+    private static List<SocketChannel> fillQueueOf(ServerSocket server) throws IOException {
+        List<SocketChannel> connected = new ArrayList<>();
+        while (true) {
+            SocketChannel channel = SocketChannel.open();
+            try {
+                channel.socket().connect(new InetSocketAddress(server.getInetAddress(), server.getLocalPort()), 200);
+                connected.add(channel);
+            } catch (SocketTimeoutException full) {
+                channel.close();
+                return connected;
+            }
+        }
+    }
+
+    private static boolean usesHttpClient(Path file) {
+        try {
+            String source = Files.readString(file);
+            return source.contains("java.net.http.HttpClient") || source.contains("java.net.http.*")
+                    || source.contains("java.net.HttpURLConnection") || source.contains(".openConnection(");
+        } catch (IOException unreadable) {
+            throw new IllegalStateException("Cannot read " + file, unreadable);
+        }
     }
 }

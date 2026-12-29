@@ -23,7 +23,7 @@ import com.urbanmove.incidents.architecture.model.vehicle.VehicleId;
 import com.urbanmove.incidents.architecture.ports.in.action.PerformIncidentAction;
 import com.urbanmove.incidents.architecture.ports.in.incident.GetIncident;
 import com.urbanmove.incidents.architecture.ports.in.incident.ReportIncident;
-import com.urbanmove.incidents.http.RawHttp;
+import com.urbanmove.incidents.infrastructure.http.RawHttp;
 import java.net.http.HttpResponse;
 import java.util.List;
 import java.util.Optional;

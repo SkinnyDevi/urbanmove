@@ -1,13 +1,16 @@
 package com.urbanmove.incidents.infrastructure.out.maintenance;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectWriter;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.urbanmove.incidents.architecture.model.incident.MaintenanceOrderRequest;
 import com.urbanmove.incidents.architecture.model.vehicle.VehicleId;
 import com.urbanmove.incidents.architecture.ports.out.maintenance.ActiveOrderReply;
 import com.urbanmove.incidents.architecture.ports.out.maintenance.MaintenanceFailure;
 import com.urbanmove.incidents.architecture.ports.out.maintenance.MaintenanceOrders;
 import com.urbanmove.incidents.architecture.ports.out.maintenance.OpenOrderReply;
-import com.urbanmove.incidents.infrastructure.http.HttpReply;
 import com.urbanmove.incidents.infrastructure.http.ServiceUrl;
+import com.urbanmove.incidents.infrastructure.http.TimedHttpClient.HttpReply;
 import com.urbanmove.incidents.infrastructure.http.TimedHttpClient;
 import com.urbanmove.incidents.infrastructure.logging.CorrelationScope;
 import com.urbanmove.incidents.infrastructure.security.ServiceTokenIssuer;
@@ -70,14 +73,14 @@ public final class HttpMaintenanceOrders implements MaintenanceOrders {
 
     private static OpenOrderReply toOpenOrderReply(HttpReply reply) {
         return switch (reply) {
-            case HttpReply.Received received -> new OpenOrderResponse(received).toReply();
+            case HttpReply.Received received -> new MaintenanceReply(received).toOpenOrderReply();
             case HttpReply.NoReply ignored -> new MaintenanceFailure.Unreachable();
         };
     }
 
     private static ActiveOrderReply toActiveOrderReply(HttpReply reply) {
         return switch (reply) {
-            case HttpReply.Received received -> new ActiveOrderResponse(received).toReply();
+            case HttpReply.Received received -> new MaintenanceReply(received).toActiveOrderReply();
             case HttpReply.NoReply ignored -> new MaintenanceFailure.Unreachable();
         };
     }
@@ -88,6 +91,29 @@ public final class HttpMaintenanceOrders implements MaintenanceOrders {
                     .addKeyValue("operation", operation)
                     .addKeyValue("reply", reply.summary())
                     .log("maintenance call failed");
+        }
+    }
+
+    /** Cuerpo `OpenOrderRequest` de `maintenance`, con los nombres de campo de su contrato. */
+    private record OpenOrderBody(String vehicleId, String vehicleType, String reason, String zoneId, String notes) {
+
+        private static final ObjectWriter WRITER = JsonMapper.builder().build().writer();
+
+        static OpenOrderBody of(MaintenanceOrderRequest request) {
+            return new OpenOrderBody(
+                    request.vehicle().vehicleId().value(),
+                    request.vehicle().type().name(),
+                    request.reason().name(),
+                    request.vehicle().zoneId().value(),
+                    request.notes());
+        }
+
+        String toJson() {
+            try {
+                return WRITER.writeValueAsString(this);
+            } catch (JsonProcessingException failure) {
+                throw new IllegalStateException("Cannot write the maintenance order request", failure);
+            }
         }
     }
 }

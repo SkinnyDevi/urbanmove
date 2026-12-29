@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.urbanmove.incidents.api.AwsCredentials;
-import com.urbanmove.incidents.http.BrokenServer;
+import com.urbanmove.incidents.infrastructure.http.BrokenServer;
 import java.net.URI;
 import java.time.Duration;
 import java.util.Optional;

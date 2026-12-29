@@ -1,10 +1,13 @@
 package com.urbanmove.incidents.infrastructure.out.persistence;
 
+import com.urbanmove.incidents.infrastructure.out.persistence.TableWrites.GuardedWrite;
 import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.stream.IntStream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
@@ -69,6 +72,67 @@ final class TransactionRunner {
         if (attempt < MAX_ATTEMPTS) {
             pause.sleep(Duration.ofMillis(
                     ThreadLocalRandom.current().nextLong(MIN_PAUSE.toMillis(), MAX_PAUSE.toMillis() + 1)));
+        }
+    }
+
+    /** Resultado sellado de una transacción. */
+    sealed interface TransactionResult {
+
+        /** Todo guardado. */
+        record Committed() implements TransactionResult {
+        }
+
+        /** No se cumplió una condición y no se ha guardado nada. */
+        record GuardFailed(GuardedWrite.Guard guard, TransactionCanceledException cause) implements TransactionResult {
+        }
+
+        /** Otras transacciones simultáneas la impidieron en todos los intentos. */
+        record Contended() implements TransactionResult {
+        }
+    }
+
+    /** Cancelación de una transacción, con el motivo de cada escritura en el mismo orden. */
+    private record Cancellation(List<GuardedWrite> writes, TransactionCanceledException cause) {
+
+        private static final String NO_REASON = "None";
+        private static final String CONDITION_FAILED = "ConditionalCheckFailed";
+        private static final String CONFLICT = "TransactionConflict";
+
+        Optional<GuardedWrite.Guard> failedGuard() {
+            List<String> codes = codes();
+            return IntStream.range(0, Math.min(writes.size(), codes.size()))
+                    .filter(position -> codes.get(position).equals(CONDITION_FAILED))
+                    .mapToObj(position -> writes.get(position).guard())
+                    .min(GuardedWrite.Guard::compareTo);
+        }
+
+        /** Ningún otro motivo la impidió, así que se puede repetir. */
+        boolean isPureConflict() {
+            List<String> codes = codes();
+            return codes.contains(CONFLICT)
+                    && codes.stream().allMatch(code -> code.equals(CONFLICT) || code.equals(NO_REASON));
+        }
+
+        private List<String> codes() {
+            return cause.cancellationReasons().stream()
+                    .map(reason -> Objects.requireNonNullElse(reason.code(), NO_REASON))
+                    .toList();
+        }
+    }
+
+    /** Espera entre dos intentos de una transacción. */
+    @FunctionalInterface
+    interface RetryPause {
+
+        void sleep(Duration duration);
+
+        static void sleepThread(Duration duration) {
+            try {
+                Thread.sleep(duration);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Interrupted while waiting to retry a transaction", interrupted);
+            }
         }
     }
 }

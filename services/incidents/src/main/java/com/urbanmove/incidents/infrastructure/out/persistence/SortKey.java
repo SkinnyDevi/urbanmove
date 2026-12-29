@@ -1,11 +1,16 @@
 package com.urbanmove.incidents.infrastructure.out.persistence;
 
+import com.urbanmove.incidents.architecture.model.ParseResult;
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
 import com.urbanmove.incidents.architecture.model.incident.IncidentReport;
+import com.urbanmove.incidents.infrastructure.out.persistence.ItemKey.KeyLimit;
+import java.nio.charset.StandardCharsets;
+import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
+import java.util.Base64;
 
 /** Posición en un índice: instante en ms e incidencia, con el mismo orden como texto que en DynamoDB. */
 record SortKey(Instant instant, IncidentId incidentId) implements Comparable<SortKey> {
@@ -51,5 +56,28 @@ record SortKey(Instant instant, IncidentId incidentId) implements Comparable<Sor
 
     private static String textOf(Instant instant, IncidentId incidentId) {
         return FIXED_UTC.format(instant) + SEPARATOR + incidentId.value();
+    }
+
+    /** Cursor opaco del listado: la posición de la última incidencia devuelta. */
+    record ListCursor(SortKey position) {
+
+        String encode() {
+            return Base64.getUrlEncoder()
+                    .withoutPadding()
+                    .encodeToString(position.text().getBytes(StandardCharsets.UTF_8));
+        }
+
+        /** Solo acepta el texto exacto que produce `encode`. */
+        static ParseResult<ListCursor> decode(String raw) {
+            try {
+                byte[] text = Base64.getUrlDecoder().decode(raw);
+                ListCursor cursor = new ListCursor(SortKey.parse(new String(text, StandardCharsets.UTF_8)));
+                return cursor.encode().equals(raw)
+                        ? new ParseResult.Valid<>(cursor)
+                        : new ParseResult.Invalid<>("cursor is not in canonical form");
+            } catch (IllegalArgumentException | DateTimeException malformed) {
+                return new ParseResult.Invalid<>("malformed cursor: " + malformed.getMessage());
+            }
+        }
     }
 }

@@ -2,8 +2,8 @@ package com.urbanmove.incidents.infrastructure.in.http;
 
 import com.urbanmove.incidents.architecture.model.access.Caller;
 import com.urbanmove.incidents.infrastructure.http.CorrelationFilter;
+import com.urbanmove.incidents.infrastructure.http.CurrentRequest.RequestContext;
 import com.urbanmove.incidents.infrastructure.http.CurrentRequest;
-import com.urbanmove.incidents.infrastructure.http.RequestContext;
 import io.javalin.http.Context;
 import io.javalin.http.Handler;
 import java.util.Objects;
