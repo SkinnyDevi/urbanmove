@@ -167,16 +167,16 @@ public final class HttpAvailabilityCatalog implements AvailabilityCatalog {
         CompletableFuture<HttpResponse<String>> future =
                 http.sendAsync(request, HttpResponse.BodyHandlers.ofString());
         try {
-            return future.orTimeout(attemptTimeout.toNanos(), TimeUnit.NANOSECONDS).get();
+            return future.get(attemptTimeout.toNanos(), TimeUnit.NANOSECONDS);
+        } catch (TimeoutException e) {
+            // Solo cancelar un intercambio aún pendiente cierra la conexión (orTimeout lo daría por completado).
+            future.cancel(true);
+            throw new HttpTimeoutException("request timed out after " + attemptTimeout.toMillis() + " ms");
         } catch (InterruptedException e) {
             future.cancel(true);
             throw e;
         } catch (ExecutionException e) {
-            future.cancel(true);
             Throwable cause = e.getCause();
-            if (cause instanceof TimeoutException) {
-                throw new HttpTimeoutException("request timed out after " + attemptTimeout.toMillis() + " ms");
-            }
             if (cause instanceof IOException io) {
                 throw io;
             }
