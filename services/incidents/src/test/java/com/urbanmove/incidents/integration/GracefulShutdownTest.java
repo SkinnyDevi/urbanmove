@@ -1,7 +1,7 @@
 package com.urbanmove.incidents.integration;
 
-import static com.urbanmove.incidents.api.ApiScenario.USER_TOKEN;
-import static com.urbanmove.incidents.api.ApiScenario.VALID_REPORT;
+import static com.urbanmove.incidents.infrastructure.in.http.ApiScenario.USER_TOKEN;
+import static com.urbanmove.incidents.infrastructure.in.http.ApiScenario.VALID_REPORT;
 import static com.urbanmove.incidents.integration.HttpRelayScenario.awaitOpen;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -10,11 +10,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ch.qos.logback.classic.Level;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.urbanmove.incidents.api.Call;
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
 import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.Linked;
 import com.urbanmove.incidents.architecture.model.relay.Pending.Queued;
 import com.urbanmove.incidents.infrastructure.http.ListeningPort;
+import com.urbanmove.incidents.infrastructure.in.http.Call;
 import com.urbanmove.incidents.persistence.PersistencePorts;
 import java.time.Clock;
 import java.time.Duration;

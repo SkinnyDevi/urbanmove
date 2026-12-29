@@ -3,18 +3,17 @@ package com.urbanmove.incidents.infrastructure.in.http;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.urbanmove.incidents.api.ApiScenario;
-import com.urbanmove.incidents.api.Call;
 import com.urbanmove.incidents.architecture.model.access.UserId;
-import com.urbanmove.incidents.architecture.model.incident.IncidentFilter;
 import com.urbanmove.incidents.architecture.model.incident.IncidentFilter.State;
+import com.urbanmove.incidents.architecture.model.incident.IncidentFilter;
 import com.urbanmove.incidents.architecture.model.incident.IncidentPage;
 import com.urbanmove.incidents.architecture.model.incident.IncidentType;
-import com.urbanmove.incidents.architecture.model.incident.PageRequest;
 import com.urbanmove.incidents.architecture.model.incident.PageRequest.Limit;
+import com.urbanmove.incidents.architecture.model.incident.PageRequest;
 import com.urbanmove.incidents.architecture.model.vehicle.VehicleId;
 import com.urbanmove.incidents.architecture.model.vehicle.ZoneId;
 import com.urbanmove.incidents.architecture.ports.in.incident.ListIncidents;
+import com.urbanmove.incidents.infrastructure.in.http.Parsed.FieldError;
 import com.urbanmove.incidents.persistence.Filters;
 import java.util.ArrayList;
 import java.util.List;
@@ -28,7 +27,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /** Query de `GET /incidents` tal como llega por HTTP. */
-class ListQueryTest extends ApiScenario {
+class QueryParserTest extends ApiScenario {
 
     @BeforeEach
     void listNothing() {
@@ -92,9 +91,9 @@ class ListQueryTest extends ApiScenario {
     /** Javalin entrega sin valores un parámetro mal codificado, como `limit=%zz`. */
     @Test
     void anUnreadableValueIsNotTakenForAnAbsentOne() {
-        QueryParameters query = new QueryParameters(Map.of("limit", List.of(), "status", List.of()));
-        assertEquals(List.of("limit"), PageQuery.parse(query).errors().stream().map(FieldError::field).toList());
-        assertEquals(List.of("status"), FilterQuery.parse(query).errors().stream().map(FieldError::field).toList());
+        QueryParser query = new QueryParser(Map.of("limit", List.of(), "status", List.of()));
+        assertEquals(List.of("limit"), query.page().errors().stream().map(FieldError::field).toList());
+        assertEquals(List.of("status"), query.filter().errors().stream().map(FieldError::field).toList());
     }
 
     @Test

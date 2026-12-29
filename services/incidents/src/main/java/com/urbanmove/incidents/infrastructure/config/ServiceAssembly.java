@@ -18,9 +18,9 @@ import com.urbanmove.incidents.infrastructure.health.DynamoDbHealthCheck;
 import com.urbanmove.incidents.infrastructure.health.HealthCheckHandler;
 import com.urbanmove.incidents.infrastructure.health.HttpServiceHealthCheck;
 import com.urbanmove.incidents.infrastructure.http.CurrentRequest;
-import com.urbanmove.incidents.infrastructure.in.http.IncidentsApi;
+import com.urbanmove.incidents.infrastructure.in.http.IncidentsHttpApi.UseCases;
+import com.urbanmove.incidents.infrastructure.in.http.IncidentsHttpApi;
 import com.urbanmove.incidents.infrastructure.in.http.TokenVerifier;
-import com.urbanmove.incidents.infrastructure.in.http.UseCases;
 import com.urbanmove.incidents.infrastructure.out.availability.HttpVehicleCatalog;
 import com.urbanmove.incidents.infrastructure.out.availability.LookupRetries;
 import com.urbanmove.incidents.infrastructure.out.maintenance.HttpMaintenanceOrders;
@@ -39,8 +39,8 @@ record ServiceAssembly(ServiceConfig config, Connections connections, CurrentReq
 
     private static final String SERVICE_NAME = "incidents-service";
 
-    IncidentsApi api() {
-        return new IncidentsApi(
+    IncidentsHttpApi api() {
+        return new IncidentsHttpApi(
                 useCases(), new TokenVerifier(config.jwtSecret(), clock), currentRequest, health());
     }
 

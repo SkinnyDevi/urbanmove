@@ -1,10 +1,10 @@
 package com.urbanmove.incidents.integration;
 
 import static com.urbanmove.incidents.IncidentSamples.CORRELATION_ID;
-import static com.urbanmove.incidents.api.ApiScenario.ADMIN_TOKEN;
-import static com.urbanmove.incidents.api.ApiScenario.TECHNICIAN_TOKEN;
-import static com.urbanmove.incidents.api.ApiScenario.USER_TOKEN;
-import static com.urbanmove.incidents.api.ApiScenario.VALID_REPORT;
+import static com.urbanmove.incidents.infrastructure.in.http.ApiScenario.ADMIN_TOKEN;
+import static com.urbanmove.incidents.infrastructure.in.http.ApiScenario.TECHNICIAN_TOKEN;
+import static com.urbanmove.incidents.infrastructure.in.http.ApiScenario.USER_TOKEN;
+import static com.urbanmove.incidents.infrastructure.in.http.ApiScenario.VALID_REPORT;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -14,11 +14,11 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.nimbusds.jwt.SignedJWT;
 import com.urbanmove.incidents.CapturedLogs;
-import com.urbanmove.incidents.api.Call;
-import com.urbanmove.incidents.api.Tokens;
 import com.urbanmove.incidents.contract.MaintenanceReplies;
 import com.urbanmove.incidents.contract.ServiceContract;
 import com.urbanmove.incidents.infrastructure.http.StubServer.ReceivedRequest;
+import com.urbanmove.incidents.infrastructure.in.http.Call;
+import com.urbanmove.incidents.infrastructure.in.http.Tokens;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 

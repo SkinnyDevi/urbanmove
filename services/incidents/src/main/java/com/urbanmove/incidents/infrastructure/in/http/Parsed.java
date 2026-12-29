@@ -50,4 +50,8 @@ sealed interface Parsed<T> {
             return new Invalid<>(errors);
         }
     }
+
+    /** Dato de la petición que no cumple el contrato, sin repetir lo que se envió. */
+    record FieldError(String field, String message) {
+    }
 }

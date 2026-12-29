@@ -1,18 +1,23 @@
-package com.urbanmove.incidents.api;
+package com.urbanmove.incidents.infrastructure.in.http;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.json.JsonMapper;
+import com.urbanmove.incidents.architecture.ports.in.action.PerformIncidentAction;
+import com.urbanmove.incidents.architecture.ports.in.incident.GetIncident;
+import com.urbanmove.incidents.architecture.ports.in.incident.ListIncidents;
+import com.urbanmove.incidents.architecture.ports.in.incident.ReportIncident;
 import com.urbanmove.incidents.infrastructure.http.CurrentRequest;
-import com.urbanmove.incidents.infrastructure.in.http.IncidentsApi;
-import com.urbanmove.incidents.infrastructure.in.http.IncidentsHttpServer;
-import com.urbanmove.incidents.infrastructure.in.http.TokenVerifier;
+import com.urbanmove.incidents.infrastructure.in.http.IncidentsHttpApi.UseCases;
 import io.javalin.http.Context;
 import java.net.http.HttpResponse;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.AutoClose;
 
 /** La API completa por HTTP, con casos de uso preparados por cada test. */
@@ -36,8 +41,8 @@ public abstract class ApiScenario {
         return Duration.ofSeconds(5);
     }
 
-    private IncidentsApi api() {
-        return new IncidentsApi(
+    private IncidentsHttpApi api() {
+        return new IncidentsHttpApi(
                 useCases.asUseCases(),
                 new TokenVerifier(Tokens.SECRET, Clock.systemUTC()),
                 currentRequest,
@@ -70,6 +75,42 @@ public abstract class ApiScenario {
             return JSON.readTree(text);
         } catch (JsonProcessingException malformed) {
             throw new AssertionError("Not a JSON document: " + text, malformed);
+        }
+    }
+
+    /** Casos de uso que apuntan lo que reciben y devuelven lo que prepara cada test. */
+    protected static final class ScriptedUseCases {
+
+        private final List<Object> received = new CopyOnWriteArrayList<>();
+        private volatile UnaryOperator<Object> outcome = input -> {
+            throw new AssertionError("No use case should run");
+        };
+
+        public void answerWith(Object newOutcome) {
+            run(input -> newOutcome);
+        }
+
+        /** Convierte cada comando o consulta en su resultado, en el hilo de la petición. */
+        public void run(UnaryOperator<Object> work) {
+            outcome = work;
+        }
+
+        /** Comandos y consultas recibidos, en orden. */
+        public List<Object> received() {
+            return received;
+        }
+
+        public UseCases asUseCases() {
+            return new UseCases(
+                    command -> (ReportIncident.Outcome) outcomeOf(command),
+                    query -> (GetIncident.Outcome) outcomeOf(query),
+                    query -> (ListIncidents.Outcome) outcomeOf(query),
+                    command -> (PerformIncidentAction.Outcome) outcomeOf(command));
+        }
+
+        private Object outcomeOf(Object input) {
+            received.add(input);
+            return outcome.apply(input);
         }
     }
 }

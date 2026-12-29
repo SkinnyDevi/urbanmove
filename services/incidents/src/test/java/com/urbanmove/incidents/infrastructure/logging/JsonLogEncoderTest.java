@@ -1,6 +1,6 @@
 package com.urbanmove.incidents.infrastructure.logging;
 
-import static com.urbanmove.incidents.api.ApiScenario.json;
+import static com.urbanmove.incidents.infrastructure.in.http.ApiScenario.json;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 

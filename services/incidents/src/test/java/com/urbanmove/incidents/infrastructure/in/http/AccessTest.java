@@ -1,15 +1,18 @@
 package com.urbanmove.incidents.infrastructure.in.http;
 
+import static com.urbanmove.incidents.contract.ServiceContract.INCIDENTS;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.nimbusds.jose.JWSAlgorithm;
-import com.urbanmove.incidents.api.ApiScenario;
-import com.urbanmove.incidents.api.Call;
-import com.urbanmove.incidents.api.Operations;
-import com.urbanmove.incidents.api.Tokens;
+import com.urbanmove.incidents.infrastructure.in.http.Call.Operations;
+import io.javalin.Javalin;
+import java.time.Clock;
 import java.util.Date;
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -100,5 +103,27 @@ class AccessTest extends ApiScenario {
     void healthIsPublicAlsoWithABrokenToken() {
         assertEquals(200, send(Call.get("/health")).statusCode());
         assertEquals(200, send(Call.get("/health").as("broken")).statusCode());
+    }
+
+    /** Las rutas registradas son exactamente las operaciones del contrato. */
+    @Test
+    void everyRouteIsInTheContractAndEveryOperationHasARoute() {
+        IncidentsHttpApi api = new IncidentsHttpApi(
+                useCases.asUseCases(),
+                new TokenVerifier(Tokens.SECRET, Clock.systemUTC()),
+                currentRequest,
+                ctx -> { });
+        Set<String> routes = Javalin.create(config -> api.registerIn(config.routes))
+                .unsafe
+                .internalRouter
+                .allHttpHandlers()
+                .stream()
+                .filter(route -> route.endpoint.method.isHttpMethod())
+                .map(route -> route.endpoint.method.name() + " " + route.endpoint.path)
+                .collect(Collectors.toCollection(TreeSet::new));
+        Set<String> operations = INCIDENTS.responses().stream()
+                .map(response -> response.substring(0, response.lastIndexOf(' ')))
+                .collect(Collectors.toCollection(TreeSet::new));
+        assertEquals(operations, routes);
     }
 }

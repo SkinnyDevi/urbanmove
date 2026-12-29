@@ -1,9 +1,9 @@
 package com.urbanmove.incidents.integration;
 
-import static com.urbanmove.incidents.api.ApiScenario.TECHNICIAN_TOKEN;
-import static com.urbanmove.incidents.api.ApiScenario.USER_TOKEN;
-import static com.urbanmove.incidents.api.ApiScenario.VALID_REPORT;
-import static com.urbanmove.incidents.api.ApiScenario.json;
+import static com.urbanmove.incidents.infrastructure.in.http.ApiScenario.TECHNICIAN_TOKEN;
+import static com.urbanmove.incidents.infrastructure.in.http.ApiScenario.USER_TOKEN;
+import static com.urbanmove.incidents.infrastructure.in.http.ApiScenario.VALID_REPORT;
+import static com.urbanmove.incidents.infrastructure.in.http.ApiScenario.json;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -11,14 +11,14 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.urbanmove.incidents.CapturedLogs;
 import com.urbanmove.incidents.IncidentSamples;
 import com.urbanmove.incidents.api.AwsCredentials;
-import com.urbanmove.incidents.api.Call;
-import com.urbanmove.incidents.api.Tokens;
 import com.urbanmove.incidents.contract.AvailabilityReplies;
 import com.urbanmove.incidents.infrastructure.config.IncidentsApplication;
 import com.urbanmove.incidents.infrastructure.config.ServiceConfig;
 import com.urbanmove.incidents.infrastructure.http.StubServer.ReceivedRequest;
 import com.urbanmove.incidents.infrastructure.http.StubServer.StubReply;
 import com.urbanmove.incidents.infrastructure.http.StubServer;
+import com.urbanmove.incidents.infrastructure.in.http.Call;
+import com.urbanmove.incidents.infrastructure.in.http.Tokens;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Queue;

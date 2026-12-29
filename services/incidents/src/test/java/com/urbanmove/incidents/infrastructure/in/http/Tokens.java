@@ -1,4 +1,4 @@
-package com.urbanmove.incidents.api;
+package com.urbanmove.incidents.infrastructure.in.http;
 
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;

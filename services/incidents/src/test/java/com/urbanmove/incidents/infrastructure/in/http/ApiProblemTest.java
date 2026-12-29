@@ -1,5 +1,6 @@
 package com.urbanmove.incidents.infrastructure.in.http;
 
+import static com.urbanmove.incidents.IncidentSamples.CORRELATION_ID;
 import static com.urbanmove.incidents.IncidentSamples.ERROR;
 import static com.urbanmove.incidents.IncidentSamples.INCIDENT_ID;
 import static com.urbanmove.incidents.IncidentSamples.ORDER_ID;
@@ -15,11 +16,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.urbanmove.incidents.CapturedLogs;
 import com.urbanmove.incidents.IncidentSamples;
-import com.urbanmove.incidents.api.ApiScenario;
-import com.urbanmove.incidents.api.Call;
-import com.urbanmove.incidents.api.Operations;
-import com.urbanmove.incidents.api.Tokens;
 import com.urbanmove.incidents.architecture.model.TransitionResult;
 import com.urbanmove.incidents.architecture.model.incident.ActionRejection;
 import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.Open;
@@ -33,16 +31,25 @@ import com.urbanmove.incidents.architecture.model.vehicle.VehicleId;
 import com.urbanmove.incidents.architecture.ports.in.action.PerformIncidentAction;
 import com.urbanmove.incidents.architecture.ports.in.incident.GetIncident;
 import com.urbanmove.incidents.architecture.ports.in.incident.ReportIncident;
+import com.urbanmove.incidents.infrastructure.http.RawHttp;
+import com.urbanmove.incidents.infrastructure.in.http.Call.Operations;
+import io.javalin.http.HttpStatus;
 import java.net.http.HttpResponse;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.AutoClose;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** Textos y campos de los errores previstos, como en los ejemplos del contrato. */
-class ProblemDetailsTest extends ApiScenario {
+class ApiProblemTest extends ApiScenario {
 
     private static final String ANYONE = Tokens.of("usr-0007", "user", "maintenance", "admin");
 
@@ -143,5 +150,91 @@ class ProblemDetailsTest extends ApiScenario {
                 List.of("Idempotency-Key", "incidentId", "body", "reason"),
                 problem.path("errors").findValuesAsText("field"));
         assertFalse(problem.path("errors").toString().contains(secret));
+    }
+
+    /** Errores del protocolo HTTP, que no decide ninguna operación. */
+    @Nested
+    class ProtocolErrors {
+
+        private static final String CLOSE = "Host: x\r\nConnection: close\r\n";
+
+        @AutoClose
+        private final CapturedLogs logs = CapturedLogs.of(IncidentsHttpApi.class.getPackage());
+
+        @ParameterizedTest
+        @ValueSource(strings = {"/", "/incident", "/incidents/inc-1/start/now", "/health/live"})
+        void anUnknownPathIsNotFound(String path) {
+            JsonNode problem = assertProblem(404, "/problems/not-found", send(Call.get(path)));
+            assertEquals("Not found", problem.path("title").asText());
+            assertEquals(path, problem.path("instance").asText());
+        }
+
+        @ParameterizedTest
+        @CsvSource({
+            "PUT, /incidents, 'GET, POST'",
+            "DELETE, /incidents/inc-1, GET",
+            "GET, /incidents/inc-1/start, POST",
+            "POST, /health, GET",
+            "OPTIONS, /incidents, 'GET, POST'"
+        })
+        void aKnownPathWithAnotherMethodIsNotAllowed(String method, String path, String allowed) {
+            HttpResponse<String> response = send(new Call(method, path, Map.of(), ""));
+            assertProblem(405, "/problems/method-not-allowed", response);
+            assertEquals(List.of(allowed), response.headers().allValues("Allow"));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"/health", "/incidents", "/incidents/inc-1"})
+        void headIsNotAnsweredAsIfItHadWorked(String path) {
+            HttpResponse<String> response = send(new Call("HEAD", path, Map.of(), ""));
+            assertEquals(405, response.statusCode());
+            assertEquals(List.of("GET"), response.headers().allValues("Allow"));
+        }
+
+        @Test
+        void aBodyThatIsTooLargeIsRejectedWithoutReadingIt() {
+            Call call = Call.post("/incidents", " ".repeat(1_000_001)).as(USER_TOKEN);
+            assertProblem(413, "/problems/content-too-large", send(call));
+        }
+
+        @ParameterizedTest
+        @CsvSource({
+            "GET /incidents/%zz HTTP/1.1, 400, /problems/bad-request",
+            "GET /incidents HTTP/9.9, 505, /problems/http-version-not-supported",
+            "GARBAGE, 400, /problems/bad-request"
+        })
+        void aRequestThatDoesNotReachTheApiGetsAProblemToo(String line, int status, String type) throws Exception {
+            RawHttp reply = RawHttp.exchange(server.port(), line + "\r\n" + CLOSE + "\r\n");
+            JsonNode problem = json(reply.body());
+            assertEquals(status + " " + type, reply.status() + " " + problem.path("type").asText());
+            assertEquals("application/problem+json", reply.header("Content-Type").orElse(""));
+            String correlationId = reply.header("X-Correlation-Id").orElseThrow();
+            assertEquals(correlationId, UUID.fromString(correlationId).toString());
+            assertEquals(correlationId, problem.path("correlationId").asText());
+        }
+
+        /** Si Jetty no llega a leer las cabeceras, como con `%zz`, no hay ninguno que devolver. */
+        @ParameterizedTest
+        @ValueSource(strings = {"GET /incidents/%C3 HTTP/1.1", "GET /incidents/{a} HTTP/1.1", "OPTIONS * HTTP/1.1"})
+        void aRequestThatDoesNotReachTheApiKeepsItsCorrelationId(String line) throws Exception {
+            RawHttp reply = RawHttp.exchange(
+                    server.port(), line + "\r\nX-Correlation-Id: " + CORRELATION_ID + "\r\n" + CLOSE + "\r\n");
+            assertEquals(CORRELATION_ID.toString(), reply.header("X-Correlation-Id").orElseThrow());
+            assertEquals(CORRELATION_ID.toString(), json(reply.body()).path("correlationId").asText());
+        }
+
+        @Test
+        void anUnreadableBodyIsAnErrorOfTheClient() throws Exception {
+            RawHttp reply = RawHttp.exchange(server.port(), "POST /incidents HTTP/1.1\r\n" + CLOSE
+                    + "Authorization: Bearer " + USER_TOKEN + "\r\nTransfer-Encoding: chunked\r\n\r\nZZ\r\nabc\r\n");
+            assertEquals(400, reply.status());
+            assertEquals("/problems/bad-request", json(reply.body()).path("type").asText());
+            assertEquals(List.of(), logs.all());
+        }
+
+        @Test
+        void aServerErrorAlwaysHasItsOwnType() {
+            assertEquals(ApiProblem.internal(), ApiProblem.protocol(HttpStatus.INTERNAL_SERVER_ERROR));
+        }
     }
 }

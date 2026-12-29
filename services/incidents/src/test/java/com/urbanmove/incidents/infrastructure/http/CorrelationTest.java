@@ -8,12 +8,12 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-import com.urbanmove.incidents.api.ApiScenario;
-import com.urbanmove.incidents.api.Call;
-import com.urbanmove.incidents.api.Operations;
-import com.urbanmove.incidents.api.Tokens;
 import com.urbanmove.incidents.architecture.ports.in.incident.ReportIncident;
 import com.urbanmove.incidents.infrastructure.http.CurrentRequest.RequestContext;
+import com.urbanmove.incidents.infrastructure.in.http.ApiScenario;
+import com.urbanmove.incidents.infrastructure.in.http.Call.Operations;
+import com.urbanmove.incidents.infrastructure.in.http.Call;
+import com.urbanmove.incidents.infrastructure.in.http.Tokens;
 import io.javalin.http.Context;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;

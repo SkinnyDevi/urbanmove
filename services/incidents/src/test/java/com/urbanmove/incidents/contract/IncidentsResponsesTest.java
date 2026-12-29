@@ -8,10 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.urbanmove.incidents.IncidentSamples;
-import com.urbanmove.incidents.api.ApiScenario;
-import com.urbanmove.incidents.api.Call;
-import com.urbanmove.incidents.api.Operations;
-import com.urbanmove.incidents.api.Tokens;
 import com.urbanmove.incidents.architecture.model.incident.ActionRejection;
 import com.urbanmove.incidents.architecture.model.incident.Incident;
 import com.urbanmove.incidents.architecture.model.incident.IncidentAction;
@@ -21,6 +17,10 @@ import com.urbanmove.incidents.architecture.ports.in.action.PerformIncidentActio
 import com.urbanmove.incidents.architecture.ports.in.incident.GetIncident;
 import com.urbanmove.incidents.architecture.ports.in.incident.ListIncidents;
 import com.urbanmove.incidents.architecture.ports.in.incident.ReportIncident;
+import com.urbanmove.incidents.infrastructure.in.http.ApiScenario;
+import com.urbanmove.incidents.infrastructure.in.http.Call.Operations;
+import com.urbanmove.incidents.infrastructure.in.http.Call;
+import com.urbanmove.incidents.infrastructure.in.http.Tokens;
 import java.net.http.HttpResponse;
 import java.util.List;
 import java.util.Optional;

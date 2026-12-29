@@ -1,11 +1,14 @@
 package com.urbanmove.incidents.infrastructure.in.http;
 
+import com.urbanmove.incidents.architecture.model.incident.ActionRejection;
 import com.urbanmove.incidents.architecture.model.incident.Incident;
 import com.urbanmove.incidents.architecture.model.incident.IncidentAction;
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
 import com.urbanmove.incidents.architecture.model.incident.RejectionReason;
 import com.urbanmove.incidents.architecture.model.incident.Resolution;
 import com.urbanmove.incidents.architecture.ports.in.action.PerformIncidentAction;
+import com.urbanmove.incidents.infrastructure.in.http.IncidentResponse.IncidentStatus;
+import com.urbanmove.incidents.infrastructure.in.http.IncidentResponse.RelayStatus;
 import java.util.Objects;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -22,27 +25,27 @@ final class ActionHandlers {
         this.useCase = Objects.requireNonNull(useCase, "useCase");
     }
 
-    Answer start(ApiRequest request) {
+    Answer start(RequestParser request) {
         return perform(request, new Parsed.Valid<>(new IncidentAction.Start()));
     }
 
-    Answer resolve(ApiRequest request) {
+    Answer resolve(RequestParser request) {
         return perform(request, request.body()
                 .then(body -> body.onlyText("resolution", Resolution::parse))
                 .then(resolution -> new Parsed.Valid<>(new IncidentAction.Resolve(resolution))));
     }
 
-    Answer reject(ApiRequest request) {
+    Answer reject(RequestParser request) {
         return perform(request, request.body()
                 .then(body -> body.onlyText("reason", RejectionReason::parse))
                 .then(reason -> new Parsed.Valid<>(new IncidentAction.Reject(reason))));
     }
 
-    Answer retryRelay(ApiRequest request) {
+    Answer retryRelay(RequestParser request) {
         return perform(request, new Parsed.Valid<>(new IncidentAction.RetryRelay()));
     }
 
-    private Answer perform(ApiRequest request, Parsed<IncidentAction> requested) {
+    private Answer perform(RequestParser request, Parsed<IncidentAction> requested) {
         Parsed<UUID> idempotencyKey = request.idempotencyKey();
         Parsed<IncidentId> incidentId = request.incidentId();
         if (idempotencyKey instanceof Parsed.Valid<UUID>(var key)
@@ -50,22 +53,22 @@ final class ActionHandlers {
                 && requested instanceof Parsed.Valid<IncidentAction>(var action)) {
             return perform(new PerformIncidentAction.Command(request.caller(), id, action, key));
         }
-        return Problem.validation(Parsed.errorsOf(idempotencyKey, incidentId, requested));
+        return ApiProblem.validation(Parsed.errorsOf(idempotencyKey, incidentId, requested));
     }
 
     private Answer perform(PerformIncidentAction.Command command) {
         return switch (useCase.execute(command)) {
             case PerformIncidentAction.Outcome.Applied(var incident) -> applied(incident, command.action());
             case PerformIncidentAction.Outcome.Replayed(var incident) ->
-                    Answer.Resource.ok(new IncidentBody(incident).toJson());
-            case PerformIncidentAction.Outcome.Forbidden ignored -> Problem.forbidden();
-            case PerformIncidentAction.Outcome.NotFound(var incidentId) -> Problem.incidentNotFound(incidentId);
+                    Answer.Resource.ok(new IncidentResponse(incident).toJson());
+            case PerformIncidentAction.Outcome.Forbidden ignored -> ApiProblem.forbidden();
+            case PerformIncidentAction.Outcome.NotFound(var incidentId) -> ApiProblem.incidentNotFound(incidentId);
             case PerformIncidentAction.Outcome.InvalidTransition(var current, var rejection) ->
                     new IllegalAction(current, rejection).toProblem();
             case PerformIncidentAction.Outcome.IdempotencyKeyReused ignored ->
-                    Problem.idempotencyKeyReused("Idempotency-Key was already used for a different operation.");
+                    ApiProblem.idempotencyKeyReused("Idempotency-Key was already used for a different operation.");
             case PerformIncidentAction.Outcome.ConcurrentConflict ignored ->
-                    Problem.concurrentUpdate(command.incidentId());
+                    ApiProblem.concurrentUpdate(command.incidentId());
         };
     }
 
@@ -74,6 +77,54 @@ final class ActionHandlers {
                 .addKeyValue("incidentId", incident.report().incidentId().value())
                 .addKeyValue("action", ActionName.of(action))
                 .log("Incident action applied");
-        return Answer.Resource.ok(new IncidentBody(incident).toJson());
+        return Answer.Resource.ok(new IncidentResponse(incident).toJson());
+    }
+
+    /** Acción sobre una incidencia tal como la publica el contrato. */
+    enum ActionName {
+        START,
+        RESOLVE,
+        REJECT,
+        RETRY_RELAY;
+
+        static ActionName of(IncidentAction action) {
+            return switch (action) {
+                case IncidentAction.Start ignored -> START;
+                case IncidentAction.Resolve ignored -> RESOLVE;
+                case IncidentAction.Reject ignored -> REJECT;
+                case IncidentAction.RetryRelay ignored -> RETRY_RELAY;
+            };
+        }
+    }
+
+    /** Acción que el estado de la incidencia o el de su relé no admite. */
+    private record IllegalAction(Incident current, ActionRejection rejection) {
+
+        ApiProblem toProblem() {
+            ActionName action = ActionName.of(rejection.action());
+            String attempt = "Cannot perform action '" + action + "' on ";
+            String incidentId = current.report().incidentId().value();
+            return switch (rejection.cause()) {
+                case INCIDENT_STATE -> {
+                    String state = IncidentStatus.of(current).name();
+                    yield ApiProblem.invalidTransition(
+                            attempt + nounFor(action) + incidentId + " in state " + state + ".", state, action.name());
+                }
+                case RELAY_STATE -> {
+                    String state = RelayStatus.of(current.relay()).name();
+                    yield ApiProblem.invalidTransition(
+                            attempt + "incident " + incidentId + " while maintenanceRelayStatus is " + state + ".",
+                            state, action.name());
+                }
+            };
+        }
+
+        /** Para relanzar un relé, el único estado de la incidencia que lo impide es estar cerrada. */
+        private static String nounFor(ActionName action) {
+            return switch (action) {
+                case START, RESOLVE, REJECT -> "incident ";
+                case RETRY_RELAY -> "closed incident ";
+            };
+        }
     }
 }

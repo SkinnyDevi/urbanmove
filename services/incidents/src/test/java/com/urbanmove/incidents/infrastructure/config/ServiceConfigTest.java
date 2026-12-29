@@ -5,8 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.urbanmove.incidents.api.Tokens;
 import com.urbanmove.incidents.infrastructure.http.ServiceUrl;
+import com.urbanmove.incidents.infrastructure.in.http.Tokens;
 import java.net.URI;
 import java.util.HashMap;
 import java.util.Map;

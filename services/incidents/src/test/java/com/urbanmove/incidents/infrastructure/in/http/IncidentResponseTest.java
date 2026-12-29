@@ -11,7 +11,7 @@ import static com.urbanmove.incidents.IncidentSamples.open;
 import static com.urbanmove.incidents.IncidentSamples.rejected;
 import static com.urbanmove.incidents.IncidentSamples.report;
 import static com.urbanmove.incidents.IncidentSamples.resolved;
-import static com.urbanmove.incidents.api.ApiScenario.json;
+import static com.urbanmove.incidents.infrastructure.in.http.ApiScenario.json;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
@@ -41,7 +41,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 /** Cuerpo publicado de cada estado de la incidencia y de su relé. */
-class IncidentBodyTest {
+class IncidentResponseTest {
 
     private static final String REPORTED = """
             {"incidentId": "inc-0089", "vehicleId": "veh-0042", "vehicleType": "SCOOTER", "zoneId": "tafira",
@@ -55,7 +55,7 @@ class IncidentBodyTest {
     @ParameterizedTest
     @MethodSource("states")
     void eachStatePublishesOnlyItsOwnData(Incident incident, String changes) {
-        assertEquals(expected(changes), new IncidentBody(incident).toJson());
+        assertEquals(expected(changes), new IncidentResponse(incident).toJson());
     }
 
     private static Stream<Arguments> states() {
@@ -78,7 +78,7 @@ class IncidentBodyTest {
     @ParameterizedTest
     @MethodSource("relays")
     void eachRelayPublishesItsStatusAttemptsAndError(Incident incident, String changes) {
-        assertEquals(expected(changes), new IncidentBody(incident).toJson());
+        assertEquals(expected(changes), new IncidentResponse(incident).toJson());
     }
 
     private static Stream<Arguments> relays() {
@@ -112,7 +112,7 @@ class IncidentBodyTest {
                         INCIDENT_ID, sample.vehicle(), sample.userId(), sample.type(), sample.description(),
                         Optional.empty(), T0.plusNanos(123_999_999), IncidentSamples.CORRELATION_ID),
                 new NotApplicable(), 1);
-        ObjectNode body = new IncidentBody(incident).toJson();
+        ObjectNode body = new IncidentResponse(incident).toJson();
         assertFalse(body.has("location"));
         assertEquals("MISSING_VEHICLE", body.path("type").asText());
         assertEquals("2026-11-15T10:30:00.123Z", body.path("reportedAt").asText());
@@ -121,11 +121,11 @@ class IncidentBodyTest {
     @Test
     void aPageHasItsItemsInOrderAndTheNextCursorOrNull() {
         List<Incident> incidents = List.of(open(new Queued(T0)), inProgress(new Queued(T0)));
-        ObjectNode page = new IncidentPageBody(new IncidentPage(incidents, Optional.of("next"))).toJson();
+        ObjectNode page = IncidentResponse.pageToJson(new IncidentPage(incidents, Optional.of("next")));
         assertEquals(2, page.path("items").size());
         assertEquals("OPEN", page.path("items").path(0).path("status").asText());
         assertEquals("next", page.path("nextCursor").asText());
-        ObjectNode last = new IncidentPageBody(new IncidentPage(List.of(), Optional.empty())).toJson();
+        ObjectNode last = IncidentResponse.pageToJson(new IncidentPage(List.of(), Optional.empty()));
         assertEquals("{\"items\":[],\"nextCursor\":null}", last.toString());
     }
 
