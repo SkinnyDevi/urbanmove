@@ -62,7 +62,8 @@ jobs:
             http://localhost:8091/health \
             http://localhost:8092/health \
             http://localhost:8093/health \
-            http://localhost:8094/health; do
+            http://localhost:8094/health \
+            http://localhost:8095/health; do
             echo "Checking $url"
             curl -sf --max-time 5 "$url"
             echo
@@ -90,6 +91,9 @@ jobs:
 
       - name: Verify end-to-end reservation flow (identity + availability + reservations + expiration Lambda)
         run: bash infra/local/smoke/reservation-flow.sh
+
+      - name: Verify end-to-end incident flow (identity + availability + incidents + maintenance relay)
+        run: bash infra/local/smoke/incident-flow.sh
 
       - name: Dump compose state and logs on failure
         if: failure()
