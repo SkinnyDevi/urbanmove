@@ -93,6 +93,9 @@ paths:
         misma transacción DynamoDB (`maintenanceRelayStatus: PENDING`) para abrir o enlazar una
         orden en `maintenance` en segundo plano; para `MISSING_VEHICLE` no se abre orden
         (`maintenanceRelayStatus: NOT_APPLICABLE`, `maintenanceOrderId: null`).
+        Si otras escrituras simultáneas impiden guardar la incidencia tras varios intentos, no se crea
+        nada y se devuelve `503` con `Retry-After`; no es un `409` porque el conflicto es temporal y no
+        depende de lo que pide el usuario.
       parameters:
         - $ref: './common.yaml#/components/parameters/CorrelationId'
         - $ref: './common.yaml#/components/parameters/IdempotencyKey'
@@ -706,20 +709,42 @@ components:
 
     DependencyUnavailable:
       description: >
-        El servicio `availability` no respondió a tiempo tras los reintentos configurados;
-        se puede repetir la petición con la misma `Idempotency-Key`.
+        La incidencia no se ha creado por un fallo temporal: `availability` no respondió a tiempo tras
+        los reintentos configurados, u otras escrituras simultáneas impidieron guardarla.
+        Se puede repetir la petición con la misma `Idempotency-Key`.
       headers:
         X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+        Retry-After:
+          required: false
+          description: >
+            Segundos que conviene esperar antes de repetir la petición. Siempre presente cuando el fallo
+            se debe a escrituras simultáneas.
+          schema:
+            type: integer
+            minimum: 1
+            examples: [1]
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/DependencyUnavailableProblem' }
-          example:
-            type: /problems/dependency-unavailable
-            title: Dependency unavailable
-            status: 503
-            detail: Dependency availability did not respond after retries; retry with the same Idempotency-Key.
-            instance: /incidents
-            correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+          examples:
+            availabilityUnavailable:
+              summary: El servicio availability no responde
+              value:
+                type: /problems/dependency-unavailable
+                title: Dependency unavailable
+                status: 503
+                detail: Dependency availability did not respond after retries; retry with the same Idempotency-Key.
+                instance: /incidents
+                correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+            concurrentWrites:
+              summary: Otras escrituras simultáneas impidieron guardar la incidencia (con Retry-After)
+              value:
+                type: /problems/dependency-unavailable
+                title: Dependency unavailable
+                status: 503
+                detail: The incident could not be stored because of concurrent writes; retry with the same Idempotency-Key.
+                instance: /incidents
+                correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
 
   schemas:
     IncidentId:
@@ -893,7 +918,8 @@ components:
 
     DependencyUnavailableProblem:
       description: >
-        503 cuando `availability` no respondió tras los reintentos configurados.
+        503 cuando `availability` no respondió tras los reintentos configurados o cuando otras
+        escrituras simultáneas impidieron guardar la incidencia.
         Se puede repetir la petición con la misma `Idempotency-Key`.
       allOf:
         - $ref: './common.yaml#/components/schemas/Problem'
