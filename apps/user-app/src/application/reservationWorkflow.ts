@@ -10,8 +10,8 @@ import { sleep } from './waiting';
 
 /** La hora estimada del servidor se corrige sobre la marcha: se vuelve a mirar cuánto queda al menos así de a menudo. */
 const EXPIRY_CHECK_MS = 30_000;
-/** Pausas entre consultas mientras una reserva con el tiempo agotado sigue ACTIVE; la última se repite. */
-const OVERDUE_PAUSES_MS = [1000, 2000, 4000, 8000, 15_000];
+/** Pausas entre consultas mientras una reserva con el tiempo agotado sigue ACTIVE, o no se puede saber; la última se repite. */
+const CHECK_PAUSES_MS = [1000, 2000, 4000, 8000, 15_000];
 
 /** Cómo ha dejado de estar activa. */
 export type Closure =
@@ -20,6 +20,9 @@ export type Closure =
   | { kind: 'ride-finished'; rideId: string }
   | { kind: 'expired' }
   | { kind: 'cancelled'; bySystem: boolean };
+
+/** Lo que se sabe al consultarla. */
+type Check = Closure | { kind: 'active' } | { kind: 'unknown' };
 
 export interface FollowOptions extends RequestOptions {
   /** Consulta ya, sin esperar a la hora de caducidad. */
@@ -56,32 +59,35 @@ export class ReservationWorkflow {
         return { kind: 'cancelled', bySystem: false };
       }
     } catch (error) {
-      const closure = isDoubtful(error) ? await this.closureOf(reservation, options) : null;
-      if (!closure) {
+      const check = isDoubtful(error) ? await this.check(reservation, options) : null;
+      if (!check || !isClosed(check)) {
         throw error;
       }
-      return closure;
+      return check;
     }
-    const closure = await this.closureOf(reservation, options);
-    if (!closure) {
+    const check = await this.check(reservation, options);
+    if (!isClosed(check)) {
       throw new UserFacingError('No se ha podido comprobar cómo está la reserva. Inténtalo de nuevo.');
     }
-    return closure;
+    return check;
   }
 
   /** Espera a que deje de estar activa. Que el tiempo llegue a cero solo es la señal para empezar a preguntar. */
   async whenClosed(reservation: ActiveReservation, { signal, checkNow = false }: FollowOptions = {}): Promise<Closure> {
     let isDue = checkNow;
-    for (let overdue = 0; ; ) {
-      const left = this.millisecondsLeft(reservation);
-      if (isDue || left === 0) {
-        const closure = await this.closureOf(reservation, { signal });
-        if (closure) {
-          return closure;
+    for (let asked = 0; ; ) {
+      if (isDue || this.millisecondsLeft(reservation) === 0) {
+        const check = await this.check(reservation, { signal });
+        if (isClosed(check)) {
+          return check;
         }
-        isDue = false;
+        // Si no se ha podido saber, puede que ya esté cerrada: no vale esperar a que se le acabe el tiempo.
+        isDue = check.kind === 'unknown';
       }
-      const pause = left > 0 ? Math.min(left, EXPIRY_CHECK_MS) : OVERDUE_PAUSES_MS[Math.min(overdue++, OVERDUE_PAUSES_MS.length - 1)];
+      const left = this.millisecondsLeft(reservation);
+      const isPressing = isDue || left === 0;
+      const pause = isPressing ? CHECK_PAUSES_MS[Math.min(asked, CHECK_PAUSES_MS.length - 1)] : Math.min(left, EXPIRY_CHECK_MS);
+      asked = isPressing ? asked + 1 : 0;
       await sleep(this.deps.scheduler, pause, signal);
     }
   }
@@ -100,14 +106,13 @@ export class ReservationWorkflow {
     return { kind: 'reserved', reservation };
   }
 
-  /** null mientras siga activa o no se pueda saber. */
-  private async closureOf({ reservationId, userId }: ActiveReservation, { signal }: RequestOptions): Promise<Closure | null> {
+  private async check({ reservationId, userId }: ActiveReservation, { signal }: RequestOptions): Promise<Check> {
     try {
       const reservation = await this.deps.reservations.byId(reservationId, { signal });
-      return isActiveReservation(reservation) ? null : await this.explain(reservation, userId, signal);
+      return isActiveReservation(reservation) ? { kind: 'active' } : await this.explain(reservation, userId, signal);
     } catch (error) {
       if (error instanceof ApiError && error.isTransient()) {
-        return null;
+        return { kind: 'unknown' };
       }
       throw error;
     }
@@ -127,4 +132,8 @@ export class ReservationWorkflow {
     }
     return closed.status === 'EXPIRED' ? { kind: 'expired' } : { kind: 'cancelled', bySystem: cancelledBySystem(closed) };
   }
+}
+
+function isClosed(check: Check): check is Closure {
+  return check.kind !== 'active' && check.kind !== 'unknown';
 }

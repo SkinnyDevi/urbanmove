@@ -23,6 +23,8 @@ function reservedWorld() {
   return world;
 }
 
+type World = ReturnType<typeof tripWorld>;
+
 describe('reserving', () => {
   it('creates it with an idempotency key and notes it', async () => {
     const { reservationWorkflow, reservations, trips } = tripWorld();
@@ -178,6 +180,29 @@ describe('following a reservation until it closes', () => {
     expect(trips.known()).toEqual({ kind: 'none' });
   });
 
+  it.each([
+    ['the reservation cannot be read', ({ reservations }: World) => reservations.byId.mockRejectedValueOnce(timeout())],
+    ['its ride cannot be read', ({ rides }: World) => rides.byId.mockRejectedValueOnce(timeout())],
+  ])('with time left, if %s, asks again soon instead of waiting for the time to be up', async (_name, fail) => {
+    const world = reservedWorld();
+    world.reservations.byId.mockResolvedValue(convertedReservation());
+    fail(world);
+
+    const closure = await after(world.time, 1000, world.reservationWorkflow.whenClosed(activeReservation(), { checkNow: true }));
+
+    expect(closure).toEqual({ kind: 'moved', trip: { kind: 'riding', ride: activeRide() } });
+  });
+
+  it('with time left, if it cannot tell whether a cancelled one left a ride, asks again soon', async () => {
+    const { reservationWorkflow, reservations, rides, time } = reservedWorld();
+    reservations.byId.mockResolvedValue(cancelledReservation());
+    rides.list.mockRejectedValueOnce(timeout());
+
+    const closure = await after(time, 1000, reservationWorkflow.whenClosed(activeReservation(), { checkNow: true }));
+
+    expect(closure).toEqual({ kind: 'cancelled', bySystem: false });
+  });
+
   it('converted leads to its ride, read by id because the list may not show it yet', async () => {
     const { reservationWorkflow, reservations, rides, trips } = reservedWorld();
     reservations.byId.mockResolvedValue(convertedReservation());
@@ -234,7 +259,7 @@ describe('following a reservation until it closes', () => {
 });
 
 describe('cancelling', () => {
-  const cancel = ({ reservationWorkflow }: ReturnType<typeof tripWorld>, reason?: string) =>
+  const cancel = ({ reservationWorkflow }: World, reason?: string) =>
     reservationWorkflow.cancel(activeReservation(), reason);
 
   it.each([['He cambiado de planes'], [undefined]])('cancels it with the reason %s', async (reason) => {
