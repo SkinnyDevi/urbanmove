@@ -1,5 +1,6 @@
 /** Pantallas del viaje y de llegada sobre la app real. */
 import { describe, expect, it } from 'vitest';
+import { when } from '../../../src/interfaces/ui/labels';
 import { hangingReply, headersOf, json, problem, settle } from '../../doubles';
 import { activeReservation, activeRide, CORRELATION_ID, finishedRide, page } from '../../fixtures';
 import { openApp, press, type App, type Services } from './tripApp';
@@ -19,16 +20,24 @@ const bodies = ({ sent }: App) => sent('finishRide').map(({ init }) => JSON.pars
 
 describe('a ride in progress', () => {
   it('shows the vehicle, where it started and a stopwatch that is not announced', async () => {
-    const { headings, main, clock, time } = await openRide();
+    const { facts, headings, main, clock, time } = await openRide();
     const timer = main().querySelector('[role="timer"]')!;
 
     expect(headings()).toEqual(['H1 Mi viaje', 'H2 Patinete veh-0042']);
     expect(timer.getAttribute('aria-label')).toBe('Tiempo de viaje');
-    expect(main().textContent).toContain('Campus de Tafira (ULPGC)');
+    expect(facts()).toEqual({ 'Zona de salida': 'Campus de Tafira (ULPGC)', Empezó: when('2026-12-01T08:40:00.000Z') });
     expect(clock()).toBe('20:00');
     expect([timer.getAttribute('aria-live'), timer.closest('[aria-live], [role="status"]')]).toEqual([null, null]);
     await time.advance(5000);
     expect(clock()).toBe('20:05');
+  });
+
+  it('says which field is required and how to write the distance', async () => {
+    const { labelled, main } = await openRide();
+
+    expect([labelled(ZONE).required, labelled(DISTANCE).required]).toEqual([true, false]);
+    const hint = main().querySelector(`#${labelled(DISTANCE).getAttribute('aria-describedby')}`);
+    expect(hint?.textContent).toBe('Aproximada, por ejemplo 6,4.');
   });
 
   it('shows neither rates nor an estimated cost', async () => {

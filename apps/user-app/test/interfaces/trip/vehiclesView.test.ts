@@ -60,6 +60,17 @@ describe('the list of vehicles', () => {
     expect(cards(app)).toEqual(['Patinete veh-0042', 'Patinete veh-0051']);
   });
 
+  it('the filters are a named group, and the zones are offered only once', async () => {
+    const { labelled, main } = await openApp();
+    expect(main().querySelector('[role="group"]')?.getAttribute('aria-label')).toBe('Filtros');
+
+    choose(labelled('Tipo'), 'BIKE');
+    await settle();
+
+    const offered = [...labelled('Zona').querySelectorAll('option')].map((option) => option.textContent);
+    expect(offered).toEqual(['Todas', 'Campus de Tafira (ULPGC)', 'Mesa y López']);
+  });
+
   it('says so when there is none', async () => {
     const { main } = await openApp({ services: { listVehicleAvailability: () => json(200, page([])) } });
 
@@ -79,7 +90,8 @@ describe('the list of vehicles', () => {
   it('works without the names of the zones, and asks for them again with the next list', async () => {
     const app = await openApp({ services: { listZones: () => problem(404, 'not-found') } });
     expect(app.main().querySelector('li.card dd')?.textContent).toBe('tafira');
-    expect(app.main().textContent).toContain('No se han podido cargar los nombres de las zonas.');
+    const notice = [...app.main().querySelectorAll('[role="status"]')].map((region) => region.textContent);
+    expect(notice).toContain('No se han podido cargar los nombres de las zonas.');
     app.services.listZones = () => json(200, { items: [{ ...vehicle(), zoneId: 'tafira', name: 'Tafira' }] });
 
     choose(app.labelled('Tipo'), 'SCOOTER');
@@ -163,7 +175,7 @@ describe('a trip that is found when the list is already there', () => {
 
 describe('reserving from the list', () => {
   it('a double click reserves once, with an idempotency key, and opens the reservation', async () => {
-    const { named, sent, address, root, services } = await openApp();
+    const { named, notices, sent, address, root, services } = await openApp();
     services.createReservation = () => json(201, activeReservation());
     services.getReservation = () => json(200, activeReservation());
     const button = named(RESERVE);
@@ -177,6 +189,8 @@ describe('reserving from the list', () => {
     expect(JSON.parse(String(call.init.body))).toEqual({ vehicleId: 'veh-0042' });
     expect(headersOf(call)['Idempotency-Key']).toBeTruthy();
     expect(address.read()).toBe('#/reserva');
+    // Es el vehículo que ha pedido: no hay nada que explicar.
+    expect(notices()).toEqual([]);
     expect(root.querySelector('nav')?.textContent).toContain('Mi reserva');
   });
 
@@ -237,6 +251,9 @@ describe('reserving from the list', () => {
     expect(app.status()).toBe('');
     expect(app.sent('listVehicleAvailability')).toHaveLength(1);
     expect(app.named(RESERVE)).toMatchObject({ disabled: false });
+    app.services.createReservation = hangingReply;
+    await press(app.named(RESERVE));
+    expect(app.notices()).toEqual([]);
   });
 });
 
@@ -322,6 +339,17 @@ describe('starting a ride from the list', () => {
     await time.advance(3000);
     expect(sent('startRide')).toHaveLength(1);
   });
+});
+
+it('leaving the list stops following the trip', async () => {
+  const { address, core, main } = await openApp();
+  const banner = main().querySelector('.trip-banner');
+  address.goTo('#/historial');
+  await settle();
+
+  core.activeTrip.record({ kind: 'riding', ride: activeRide() });
+
+  expect(banner?.textContent).toBe('');
 });
 
 it('leaving the list cancels its requests and leaves no timer', async () => {

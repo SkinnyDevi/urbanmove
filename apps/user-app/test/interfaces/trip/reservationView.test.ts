@@ -1,5 +1,6 @@
 /** Pantalla de la reserva sobre la app real: cuenta atrás, empezar, cancelar y cómo termina. */
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { when } from '../../../src/interfaces/ui/labels';
 import { hangingReply, headersOf, json, problem, settle } from '../../doubles';
 import {
   activeReservation,
@@ -27,11 +28,11 @@ const openReservation = (services: Partial<Services> = {}) =>
 
 describe('an active reservation', () => {
   it('shows the vehicle, the zone by its name and the time left by the clock of the server', async () => {
-    const { headings, main, clock, time } = await openReservation();
+    const { facts, headings, clock, time } = await openReservation();
 
     expect(headings()).toEqual(['H1 Mi reserva', 'H2 Patinete veh-0042']);
-    expect(main().textContent).toContain('Campus de Tafira (ULPGC)');
     expect(clock()).toBe('10:00');
+    expect(facts()).toEqual({ Zona: 'Campus de Tafira (ULPGC)', Caduca: when('2026-12-01T09:10:00.000Z') });
     await time.advance(61_000);
     expect(clock()).toBe('08:59');
   });
@@ -42,6 +43,8 @@ describe('an active reservation', () => {
 
     expect([timer.getAttribute('aria-live'), timer.closest('[aria-live], [role="status"]')]).toEqual([null, null]);
     expect(timer.getAttribute('aria-label')).toBe('Tiempo restante');
+    expect(timer.previousElementSibling?.getAttribute('aria-hidden')).toBe('true');
+    expect(main().querySelector('.trip-status')?.getAttribute('role')).toBe('status');
     expect(status()).toBe('');
     await time.advance(TEN_MINUTES - 300_000);
     expect(status()).toBe('Quedan 5 minutos de reserva.');
@@ -123,6 +126,18 @@ describe('an active reservation', () => {
     expect(document.activeElement).toBe(main().querySelector('.trip-panel'));
   });
 
+  it('closing does not take the focus from the navigation', async () => {
+    const { root, services, status, time } = await openReservation();
+    const link = root.querySelector<HTMLElement>('nav a')!;
+    link.focus();
+    services.getReservation = () => json(200, expiredReservation());
+
+    await time.advance(TEN_MINUTES);
+
+    expect(status()).toContain('ha caducado');
+    expect(document.activeElement).toBe(link);
+  });
+
   it('converted into a ride leads to it', async () => {
     const { address, services, time } = await openReservation();
     services.getReservation = () => json(200, convertedReservation());
@@ -183,7 +198,9 @@ describe('an active reservation', () => {
     services.getReservation = () => problem(403, 'forbidden');
     await time.advance(TEN_MINUTES);
     services.getReservation = hangingReply;
-    named('Volver a comprobar').focus();
+    const [button, panel] = [named('Volver a comprobar'), main().querySelector('.trip-panel')!];
+    expect(button.compareDocumentPosition(panel)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    button.focus();
 
     await press(named('Volver a comprobar'));
 
@@ -209,6 +226,20 @@ describe('coming back to the tab', () => {
     await settle();
 
     expect(status()).toBe('La reserva está cancelada.');
+  });
+
+  it('replaces the previous watch, so that the service is asked once, and offers nothing', async () => {
+    const { named, sent, time } = await openReservation();
+    visibility('hidden');
+    await time.advance(30_000);
+    visibility('visible');
+    await settle();
+    expect(named('Volver a comprobar')).toBeUndefined();
+    const asked = sent('getReservation').length;
+
+    await time.advance(TEN_MINUTES - 30_000);
+
+    expect(sent('getReservation')).toHaveLength(asked + 1);
   });
 
   it('leaving the screen stops watching the tab', async () => {
@@ -269,14 +300,18 @@ describe('starting the ride', () => {
   });
 
   it('a reservation that turns out to be still active says so, and only once', async () => {
-    const { named, status, services, time } = await openReservation();
+    const { main, named, status, services, time } = await openReservation();
     services.startRide = () => problem(409, 'invalid-state-transition', { currentState: 'EXPIRED', action: 'START_RIDE' });
 
     await press(named('Empezar viaje'));
     expect(status()).toBe('La reserva sigue activa.');
-    await time.advance(TEN_MINUTES + 1000);
-
+    await time.advance(TEN_MINUTES);
     expect(status()).toBe('Se ha agotado el tiempo. Estamos comprobando la reserva…');
+    const written = main().querySelector('.trip-status')?.firstChild;
+
+    await time.advance(10_000);
+
+    expect(main().querySelector('.trip-status')?.firstChild).toBe(written);
   });
 
   it('a start in doubt says so, and stops saying it when it is refused', async () => {
@@ -386,6 +421,37 @@ describe('cancelling', () => {
     expect(status()).toBe('La reserva sigue activa.');
     expect(document.activeElement).toBe(named('Cancelar reserva'));
   });
+});
+
+it.each([
+  ['Empezar viaje', 'startRide'],
+  ['Cancelar reserva', 'cancelReservation'],
+] as const)('leaving during «%s» cancels it', async (name, operation) => {
+  const { address, named, notices, sent } = await openReservation({ [operation]: hangingReply });
+  await press(named(name));
+
+  address.goTo('#/historial');
+  await settle();
+
+  expect(sent(operation).map(({ init }) => init.signal?.aborted)).toEqual([true]);
+  expect(notices()).toEqual([]);
+});
+
+it('a cancellation that ends when the watch has already seen the end does not close it again', async () => {
+  let answer: (response: Response) => void = () => undefined;
+  const { address, named, notices, status, services, time } = await openReservation({
+    getReservation: () => json(200, activeReservation({ expiresAt: '2026-12-01T09:00:01.000Z' })),
+    cancelReservation: () => new Promise<Response>((resolve) => (answer = resolve)),
+  });
+  await press(named('Cancelar reserva'));
+  services.getReservation = () => json(200, expiredReservation());
+  await time.advance(1000);
+  expect(status()).toContain('ha caducado');
+
+  answer(json(200, cancelledReservation()));
+  await settle();
+
+  expect([address.read(), notices()]).toEqual(['#/reserva', []]);
 });
 
 describe('without an active reservation', () => {

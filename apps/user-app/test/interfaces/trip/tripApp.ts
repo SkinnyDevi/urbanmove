@@ -138,6 +138,9 @@ export async function openApp({ at = '#/vehiculos', services: given = {}, reload
     },
     /** Encabezados en orden, con su nivel. */
     headings: () => [...main().querySelectorAll('h1, h2, h3, h4')].map(({ tagName, textContent }) => `${tagName} ${textContent}`),
+    /** Datos de la tarjeta, por su nombre. */
+    facts: () =>
+      Object.fromEntries([...main().querySelectorAll('dt')].map((name) => [name.textContent, name.nextElementSibling?.textContent])),
     status: () => main().querySelector('.trip-status')?.textContent,
     clock: () => main().querySelector('[role="timer"]')?.textContent,
     /** Esperas de la pantalla: la sesión tiene siempre la suya, que vigila la caducidad. */
