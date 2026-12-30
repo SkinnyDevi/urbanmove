@@ -43,7 +43,7 @@ class VehiclesView {
   readonly element: HTMLElement;
   /** Lo que se bloquea durante una acción. El aviso de progreso va fuera: un lector de pantalla no anuncia lo que está ocupado. */
   private readonly content: HTMLElement;
-  private readonly banner = h('div', {});
+  private readonly banner = h('div', { class: 'trip-banner' });
   private readonly status = h('p', { class: 'trip-status', role: 'status' });
   private readonly zone = field({ id: 'vehicles-zone', label: 'Zona', control: select([{ value: '', label: 'Todas' }], '') });
   private readonly type = field({

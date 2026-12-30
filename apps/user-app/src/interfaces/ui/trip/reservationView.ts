@@ -52,7 +52,7 @@ class ReservationPanel {
   });
   private readonly retry = h(
     'button',
-    { type: 'button', class: 'secondary', hidden: true, onclick: () => this.checkAgain() },
+    { type: 'button', class: 'secondary trip-check', hidden: true, onclick: () => this.checkAgain() },
     'Volver a comprobar',
   );
   /** Se aborta al salir y también cuando la reserva se cierra: el reloj y las consultas dejan de tener sentido. */
