@@ -129,7 +129,7 @@ describe('the signal of the screen', () => {
     await expect(closure.close(admin, { signal })).rejects.toThrow(UserFacingError);
     await closure.close(admin, { signal });
 
-    expect(log).toEqual(['trip?', 'admins first', 'admins p2', 'cancel res-0123', 'await ride', 'trip?', 'admins first', ...DELETION]);
+    expect(log).toEqual(['trip?', 'admins first', 'admins p2', 'cancel res-0123', 'await ride', 'trip?', 'trip?', 'admins first', ...DELETION]);
     expect([...signals]).toEqual([signal]);
   });
 });
@@ -181,8 +181,18 @@ describe('with an active reservation', () => {
     const { closure, log, isPending } = setUp({ trips: [RESERVED, FREE], cancels: [{ kind: 'no-longer-active', currentState }] });
 
     await expect(closure.close(user)).rejects.toThrow('Tu reserva acaba de terminar. Vuelve a intentarlo.');
-    expect(log).toEqual(['trip?', 'cancel res-0123', 'await ride']);
+    expect(log).toEqual(['trip?', 'cancel res-0123', 'await ride', 'trip?']);
     expect(isPending()).toBe(false);
+  });
+
+  it('if there is another reservation by then, cancels that one too', async () => {
+    const { closure, log } = setUp({
+      trips: [RESERVED, RESERVED, FREE],
+      cancels: [{ kind: 'no-longer-active', currentState: 'EXPIRED' }, CANCELLED],
+    });
+
+    expect(await closure.close(user)).toEqual({ kind: 'closed' });
+    expect(log.filter((step) => step === 'cancel res-0123')).toHaveLength(2);
   });
 
   it('and trying again, with the reservation gone, goes on', async () => {

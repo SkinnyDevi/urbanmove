@@ -187,6 +187,21 @@ describe('closing the account', () => {
     expect(deletions(app)).toEqual([]);
   });
 
+  it('is blocked at the first attempt by the ride the reservation became, even if it is never listed', async () => {
+    const app = await open({
+      'GET /reservations': [json(200, page([])), json(200, page([activeReservation()]))],
+      'GET /reservations/res-0123': [json(200, activeReservation()), json(200, convertedReservation())],
+      'POST /reservations/res-0123/cancel': [problem(409, 'invalid-state-transition', { currentState: 'CONVERTED', action: 'CANCEL' })],
+      'GET /rides/ride-0456': [json(200, activeRide())],
+    });
+
+    await confirm(app);
+    await app.time.advance(5000);
+
+    expect(app.alert()).toContain('Tienes un viaje en curso');
+    expect([deletions(app), app.notices()]).toEqual([[], []]);
+  });
+
   it('stops if the reservation has just ended and no ride appears; the second time it goes on', async () => {
     const app = await open({
       'GET /reservations': [json(200, page([])), json(200, page([activeReservation()]))],
