@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, CancelledError, UserFacingError } from '../../src/application/apiError';
 import { h, replaceChildren, select, type Props } from '../../src/interfaces/ui/dom';
-import { allValid, field, whileBusy } from '../../src/interfaces/ui/forms';
+import { allValid, field, submit, whileBusy } from '../../src/interfaces/ui/forms';
 import { duration, money, stopwatch, when } from '../../src/interfaces/ui/labels';
 import { Notifier } from '../../src/interfaces/ui/notifier';
 import { ManualTime } from '../doubles';
@@ -178,6 +178,91 @@ describe('form field', () => {
     expect(document.activeElement).toBe(email.control);
     expect(password.element.textContent).toContain('corta');
     expect(allValid([[name, null], [email, null], [password, null]])).toBe(true);
+  });
+});
+
+describe('checkbox field', () => {
+  it('is ticked by pressing its label, and has its hint and its error like any other field', () => {
+    const control = h('input', { type: 'checkbox' });
+    const terms = field({ id: 'notify', label: 'Recibir avisos', control, hint: 'Sobre tus viajes' });
+    document.body.append(terms.element);
+
+    terms.element.querySelector('label')?.click();
+    terms.showError('Marca la casilla');
+
+    expect(control.checked).toBe(true);
+    expect(control.getAttribute('aria-describedby')).toBe('notify-hint notify-error');
+  });
+
+  it('goes in the same line as its label, which other controls have above', () => {
+    const inLine = (type: string) =>
+      field({ id: 'a', label: 'A', control: h('input', { type }) }).element.querySelector('.check > input + label') !== null;
+
+    expect([inLine('checkbox'), inLine('text')]).toEqual([true, false]);
+  });
+});
+
+describe('sending a form', () => {
+  const rejection = (...names: string[]) =>
+    new ApiError({
+      status: 400,
+      problem: { kind: 'validation', errors: names.map((name) => ({ field: name, message: 'must not be blank' })) },
+      correlationId: CORRELATION_ID,
+    });
+
+  function registration() {
+    const [email, password] = ['email', 'password'].map((id) => field({ id, label: id, control: h('input', {}) }));
+    const form = h('form', {}, email.element, password.element, h('button', { type: 'submit' }, 'Enviar'));
+    const notified: unknown[] = [];
+    document.body.append(form);
+    form.querySelector('button')?.focus();
+    const send = (task: () => Promise<void>) =>
+      submit({ form, fields: { email, password }, notifier: { error: (error) => void notified.push(error) } }, task);
+    return { email, password, notified, send };
+  }
+
+  it('takes the errors of the service to their fields, in Spanish, and the focus to the first of them', async () => {
+    const { email, password, notified, send } = registration();
+
+    await send(() => Promise.reject(rejection('password', 'email')));
+
+    for (const { element, control } of [email, password]) {
+      expect(element.textContent).toContain('El servicio no ha aceptado este dato');
+      expect(element.textContent).not.toContain('must not be blank');
+      expect(control.getAttribute('aria-invalid')).toBe('true');
+    }
+    expect(document.activeElement).toBe(email.control);
+    expect(notified).toEqual([]);
+  });
+
+  it('also announces the rejection when some of the fields are not in the form', async () => {
+    const { email, notified, send } = registration();
+    const error = rejection('email', 'fullName');
+
+    await send(() => Promise.reject(error));
+
+    expect(email.control.getAttribute('aria-invalid')).toBe('true');
+    expect(notified).toEqual([error]);
+  });
+
+  it.each([rejection(), ApiError.network('c', 'timeout'), new CancelledError(), new TypeError('bug')])(
+    'leaves to the notifier any error without fields (%s)',
+    async (error) => {
+      const { notified, send } = registration();
+
+      await send(() => Promise.reject(error));
+
+      expect(notified).toEqual([error]);
+    },
+  );
+
+  it('sending again clears the errors of the previous attempt', async () => {
+    const { email, send } = registration();
+    await send(() => Promise.reject(rejection('email')));
+
+    await send(async () => undefined);
+
+    expect(email.control.getAttribute('aria-invalid')).toBe('false');
   });
 });
 

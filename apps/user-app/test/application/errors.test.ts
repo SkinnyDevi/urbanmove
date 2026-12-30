@@ -74,7 +74,8 @@ describe('what the user reads', () => {
   it('names in Spanish the fields to review, without the message of the service', () => {
     const errors = ['email', 'password', 'password', 'somethingInternal'].map((field) => ({ field, message: 'must not be blank' }));
 
-    expect(problemMessage({ kind: 'validation', errors })).toBe('Revisa estos datos: correo, contraseña.');
+    expect(problemMessage({ kind: 'validation', errors: errors.slice(0, 3) })).toBe('Revisa estos datos: correo, contraseña.');
+    expect(problemMessage({ kind: 'validation', errors })).toBe('Revisa estos datos: correo, contraseña y algún otro.');
     expect(problemMessage({ kind: 'validation', errors: [{ field: 'version', message: 'x' }] })).toMatch(/no son válidos/);
   });
 

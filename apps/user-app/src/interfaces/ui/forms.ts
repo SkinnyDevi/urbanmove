@@ -1,5 +1,7 @@
-/** Piezas comunes de los formularios: campo con su error accesible y bloqueo de los controles mientras se envía. */
+/** Piezas comunes de los formularios: campo con su error accesible, envío y bloqueo de los controles mientras dura. */
+import { ApiError } from '../../application/apiError';
 import { h } from './dom';
+import type { Notifier } from './notifier';
 
 export type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 
@@ -7,6 +9,7 @@ export interface FieldOptions {
   /** Único en la página: de él salen el `for` de la etiqueta y los id del error y la ayuda. */
   id: string;
   label: string;
+  /** Una casilla de verificación va en la misma línea que su etiqueta; los demás, debajo. */
   control: Control;
   hint?: string;
 }
@@ -30,7 +33,9 @@ export function field({ id, label, control, hint }: FieldOptions): Field {
   };
   control.id = id;
   showError(null);
-  return { element: h('div', { class: 'field' }, h('label', { for: id }, label), control, help, error), control, showError };
+  const name = h('label', { for: id }, label);
+  const line = control.type === 'checkbox' ? [h('div', { class: 'check' }, control, name)] : [name, control];
+  return { element: h('div', { class: 'field' }, ...line, help, error), control, showError };
 }
 
 /** Enseña a la vez todos los errores, lleva el foco al primero y dice si el formulario se puede enviar. */
@@ -39,6 +44,40 @@ export function allValid(checks: ReadonlyArray<readonly [Field, string | null]>)
   const firstInvalid = checks.find(([, problem]) => problem !== null);
   firstInvalid?.[0].control.focus();
   return firstInvalid === undefined;
+}
+
+export interface Submission {
+  form: HTMLElement;
+  /** Los campos por el nombre que tienen en el contrato, en el orden en que se ven. */
+  fields: Readonly<Record<string, Field>>;
+  notifier: Pick<Notifier, 'error'>;
+}
+
+/**
+ * Envía el formulario con sus controles bloqueados y enseña el error, si lo hay: los datos que rechaza el servicio, en sus
+ * campos; cualquier otra cosa, o si el servicio rechaza algo que no está en el formulario, en un aviso.
+ */
+export async function submit({ form, fields, notifier }: Submission, send: () => Promise<void>): Promise<void> {
+  Object.values(fields).forEach((sent) => sent.showError(null));
+  try {
+    await whileBusy(form, send);
+  } catch (error) {
+    if (!showInFields(error, fields)) {
+      notifier.error(error);
+    }
+  }
+}
+
+/** Devuelve true si todo lo rechazado tenía su campo. El mensaje del servicio está en inglés y no se enseña. */
+function showInFields(error: unknown, fields: Readonly<Record<string, Field>>): boolean {
+  if (!(error instanceof ApiError) || error.problem.kind !== 'validation') {
+    return false;
+  }
+  const names = new Set(error.problem.errors.map((rejected) => rejected.field));
+  const rejected = Object.entries(fields).filter(([name]) => names.has(name));
+  rejected.forEach(([, { showError }]) => showError('El servicio no ha aceptado este dato. Revísalo.'));
+  rejected[0]?.[1].control.focus();
+  return names.size > 0 && rejected.length === names.size;
 }
 
 /** Deshabilita los controles del contenedor mientras dura la tarea; una segunda llamada entretanto no hace nada. */

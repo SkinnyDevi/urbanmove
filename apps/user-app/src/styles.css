@@ -96,6 +96,8 @@ h1:focus { outline: none; }
 .card dt { color: var(--muted); }
 .card dd { margin: 0; overflow-wrap: anywhere; }
 .badge { font-size: 0.82rem; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); white-space: nowrap; }
+/* Aviso leve en una tarjeta, p. ej. batería baja */
+.badge-warn { color: var(--warn); border-color: currentColor; font-weight: 600; }
 .empty { color: var(--muted); }
 .loading-area { display: grid; gap: 8px; justify-items: start; }
 .loading-area > .list, .loading-area > div { width: 100%; }

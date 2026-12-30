@@ -103,8 +103,12 @@ export function problemMessage(problem: Problem): string {
   if (problem.kind !== 'validation') {
     return MESSAGES[problem.kind];
   }
-  const names = problem.errors.map(({ field }) => FIELD_NAMES[field]).filter((name) => name !== undefined);
-  return names.length > 0 ? `Revisa estos datos: ${[...new Set(names)].join(', ')}.` : MESSAGES.validation;
+  const names = new Set(problem.errors.map(({ field }) => FIELD_NAMES[field]));
+  const known = [...names].filter((name) => name !== undefined);
+  if (known.length === 0) {
+    return MESSAGES.validation;
+  }
+  return `Revisa estos datos: ${known.join(', ')}${known.length < names.size ? ' y algún otro' : ''}.`;
 }
 
 function kindOf(status: number, type: unknown): Kind {
