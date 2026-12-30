@@ -122,13 +122,14 @@ describe('the signal of the screen', () => {
     const { closure, log, signals } = setUp({
       trips: [RESERVED, FREE],
       cancels: [{ kind: 'no-longer-active', currentState: 'EXPIRED' }],
-      admins: [page<UserAccount>([me], 'p2'), page<UserAccount>([colleague])],
+      admins: [page<UserAccount>([me], 'p2'), page<UserAccount>([colleague]), page<UserAccount>([colleague])],
     });
     const { signal } = new AbortController();
 
+    await expect(closure.close(admin, { signal })).rejects.toThrow(UserFacingError);
     await closure.close(admin, { signal });
 
-    expect(log).toEqual(['trip?', 'admins first', 'admins p2', 'cancel res-0123', 'await ride', 'trip?', ...DELETION]);
+    expect(log).toEqual(['trip?', 'admins first', 'admins p2', 'cancel res-0123', 'await ride', 'trip?', 'admins first', ...DELETION]);
     expect([...signals]).toEqual([signal]);
   });
 });
@@ -176,11 +177,21 @@ describe('with an active reservation', () => {
     },
   );
 
-  it.each(['CONVERTED', 'CANCELLED', 'EXPIRED'])('if it was no longer active (%s) and no ride appears, goes on', async (currentState) => {
-    const { closure, log } = setUp({ trips: [RESERVED, FREE], cancels: [{ kind: 'no-longer-active', currentState }] });
+  it.each(['CONVERTED', 'CANCELLED', 'EXPIRED'])('if it was no longer active (%s) and no ride appears, stops', async (currentState) => {
+    const { closure, log, isPending } = setUp({ trips: [RESERVED, FREE], cancels: [{ kind: 'no-longer-active', currentState }] });
+
+    await expect(closure.close(user)).rejects.toThrow('Tu reserva acaba de terminar. Vuelve a intentarlo.');
+    expect(log).toEqual(['trip?', 'cancel res-0123', 'await ride']);
+    expect(isPending()).toBe(false);
+  });
+
+  it('and trying again, with the reservation gone, goes on', async () => {
+    const { closure, log } = setUp({ trips: [RESERVED, FREE], cancels: [{ kind: 'no-longer-active', currentState: 'EXPIRED' }] });
+    await expect(closure.close(user)).rejects.toThrow(UserFacingError);
+    log.splice(0);
 
     expect(await closure.close(user)).toEqual({ kind: 'closed' });
-    expect(log).toEqual(['trip?', 'cancel res-0123', 'await ride', 'trip?', ...DELETION]);
+    expect(log).toEqual(['trip?', ...DELETION]);
   });
 
   it('does not cancel forever', async () => {

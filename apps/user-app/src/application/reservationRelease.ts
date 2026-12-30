@@ -37,11 +37,13 @@ export async function releaseReservation(
 
 /**
  * Una reserva que ya no está activa puede haber acabado por un viaje, y no solo si consta como convertida: uno en otro
- * vehículo la cancela o la da por caducada. El listado tarda en mostrarlo; anotado, `current` ya lo busca por su id.
+ * vehículo la cancela o la da por caducada. El listado tarda en mostrarlo; anotado, `current` ya lo busca por su id. Si no
+ * aparece no se sigue, porque la baja borraría el perfil de alguien que quizá está de viaje: el siguiente intento lo mira de nuevo.
  */
 async function awaitStartedRide(activeTrip: TripHolder, userId: string, options: RequestOptions): Promise<void> {
   const ride = await activeTrip.awaitRide(userId, options);
-  if (ride) {
-    activeTrip.record({ kind: 'riding', ride });
+  if (!ride) {
+    throw new UserFacingError('Tu reserva acaba de terminar. Vuelve a intentarlo.');
   }
+  activeTrip.record({ kind: 'riding', ride });
 }

@@ -187,6 +187,23 @@ describe('closing the account', () => {
     expect(deletions(app)).toEqual([]);
   });
 
+  it('stops if the reservation has just ended and no ride appears; the second time it goes on', async () => {
+    const app = await open({
+      'GET /reservations': [json(200, page([])), json(200, page([activeReservation()]))],
+      'GET /reservations/res-0123': [json(200, activeReservation()), json(200, expiredReservation()), json(200, expiredReservation())],
+      'POST /reservations/res-0123/cancel': [problem(409, 'invalid-state-transition', { currentState: 'EXPIRED', action: 'CANCEL' })],
+    });
+
+    await confirm(app);
+    await app.time.advance(5000);
+    expect(app.notices()[0]).toContain('Tu reserva acaba de terminar. Vuelve a intentarlo.');
+    expect([deletions(app), app.isMarked()]).toEqual([[], false]);
+    await app.press(CONFIRM);
+
+    expect(deletions(app)).toEqual([ERASE, CLOSE]);
+    expect(app.address.read()).toBe('#/entrar');
+  });
+
   it('does not go on if the trip cannot be checked', async () => {
     const app = await open({ 'GET /rides': [json(200, page([])), ...down()] });
 
