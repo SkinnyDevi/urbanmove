@@ -181,7 +181,8 @@ describe('reserving from the list', () => {
   });
 
   it('the whole screen is blocked and says what it is doing until there is an answer', async () => {
-    const { named, sent, status, services } = await openApp();
+    const { labelled, main, named, sent, status, services } = await openApp();
+    const progress = main().querySelector('.trip-status');
     services.createReservation = hangingReply;
 
     await press(named(RESERVE));
@@ -189,6 +190,10 @@ describe('reserving from the list', () => {
 
     expect(status()).toBe('Reservando…');
     expect(named('Reservar: Bicicleta veh-0050')).toMatchObject({ disabled: true });
+    expect(labelled('Zona')).toMatchObject({ disabled: true });
+    // Zona viva que ya estaba en la página y fuera de lo que está ocupado: si no, no se anunciaría.
+    expect(main().querySelector('.trip-status')).toBe(progress);
+    expect([progress?.getAttribute('role'), progress?.closest('[aria-busy="true"]')]).toEqual(['status', null]);
     expect(sent('startRide')).toEqual([]);
   });
 

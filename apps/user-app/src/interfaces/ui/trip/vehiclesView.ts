@@ -39,6 +39,8 @@ const BANNER: Record<CurrentTrip['kind'], readonly [string, string] | null> = {
 
 class VehiclesView {
   readonly element: HTMLElement;
+  /** Lo que se bloquea durante una acción. El aviso de progreso va fuera: un lector de pantalla no anuncia lo que está ocupado. */
+  private readonly content: HTMLElement;
   private readonly banner = h('div', {});
   private readonly status = h('p', { class: 'trip-status', role: 'status' });
   private readonly zone = field({ id: 'vehicles-zone', label: 'Zona', control: select([{ value: '', label: 'Todas' }], '') });
@@ -58,7 +60,8 @@ class VehiclesView {
   ) {
     const filters = h('div', { class: 'toolbar', role: 'group', 'aria-label': 'Filtros' }, this.zone.element, this.type.element);
     filters.addEventListener('change', () => this.refresh());
-    this.element = h('div', {}, this.banner, filters, this.zonesNotice, this.status, this.results);
+    this.content = h('div', {}, filters, this.zonesNotice, this.results);
+    this.element = h('div', {}, this.banner, this.status, this.content);
     this.listing = this.search({ isNewSearch: false });
     this.watchTrip();
   }
@@ -129,11 +132,11 @@ class VehiclesView {
     );
   }
 
-  /** Bloquea la pantalla entera: mientras no se sabe el resultado, no se puede pedir otro vehículo. */
+  /** Bloquea todos los vehículos y los filtros: mientras no se sabe el resultado, no se puede pedir otro vehículo. */
   private act({ vehicleId, progress, send }: VehicleAction): Promise<void> {
     const { notifier } = this.screens;
     const { signal, navigation } = this.context;
-    return whileBusy(this.element, () =>
+    return whileBusy(this.content, () =>
       notifier.guard(async () => {
         notifier.clear();
         this.status.textContent = progress;
