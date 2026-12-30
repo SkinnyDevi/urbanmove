@@ -159,6 +159,23 @@ jobs:
         working-directory: apps/${{ matrix.app }}
         run: npm run build
 
+      - name: Build the image and check its nginx configuration (if there is a Dockerfile)
+        working-directory: apps/${{ matrix.app }}
+        env:
+          IMAGE: urbanmove-${{ matrix.app }}:ci
+        run: |
+          if [ ! -f Dockerfile ]; then
+            echo "No Dockerfile; skipping"
+            exit 0
+          fi
+          docker build -t "$IMAGE" .
+          # nginx -t falla si no resuelve un nombre fijo de proxy_pass: aquí no hay servicios, así que se le dan sus nombres
+          hosts=()
+          for service in ../../services/*/; do
+            hosts+=(--add-host "$(basename "$service"):127.0.0.1")
+          done
+          docker run --rm "${hosts[@]}" "$IMAGE" nginx -t
+
   apps-gate:
     name: Apps CI Gate
     needs: [detect, test-app]
