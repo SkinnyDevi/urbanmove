@@ -266,6 +266,19 @@ describe('router', () => {
       expect(address.read()).toBe('#/');
     });
 
+    it('a guard knows which screen is asked for, whatever its parameters', async () => {
+      const asked: string[] = [];
+      const guard: SessionGuard = (_session, requested) => {
+        asked.push(requested);
+        return requested === PATHS.rideDetail ? null : links.profile();
+      };
+
+      const { address } = await start({ at: links.rideDetail('ride-0456'), routes: [signedIn(PATHS.rideDetail)], guards: [guard] });
+
+      expect(address.read()).toBe('#/historial/viajes/ride-0456');
+      expect(asked).toEqual(['/historial/viajes/:id']);
+    });
+
     it('a guard can hold the user on a screen until something is finished', async () => {
       let unfinished = true;
       const { address } = await start({ at: '#/historial', guards: [() => null, () => (unfinished ? links.profile() : null)] });

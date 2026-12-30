@@ -10,8 +10,11 @@ export interface AddressBar extends Navigation {
   onChange(listener: () => void): void;
 }
 
-/** Obliga a pasar por una pantalla con sesión (p. ej. terminar una baja a medias): devuelve su enlace, o null para seguir. */
-export type SessionGuard = (session: Session) => string | null;
+/**
+ * Obliga a pasar por una pantalla con sesión (p. ej. terminar una baja a medias): devuelve su enlace, o null para seguir.
+ * `requested` es la pantalla que se pide, como está en PATHS, por si alguna se puede usar igualmente.
+ */
+export type SessionGuard = (session: Session, requested: string) => string | null;
 
 export interface RouterOptions {
   routes: readonly Route[];
@@ -124,7 +127,7 @@ export class Router {
     if (route.access === 'public') {
       return this.takeReturnTo(session);
     }
-    const required = this.options.guards.map((guard) => guard(session)).find((link) => link !== null);
+    const required = this.options.guards.map((guard) => guard(session, route.path)).find((link) => link !== null);
     if (required === undefined) {
       return null;
     }
