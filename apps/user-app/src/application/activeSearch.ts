@@ -1,6 +1,6 @@
 /** Búsqueda del elemento activo en un listado con retraso: sigue el cursor y confirma cada candidato por id. */
 import type { Page } from '../domain/fleet';
-import { UserFacingError } from './apiError';
+import { ApiError, UserFacingError } from './apiError';
 import type { Scheduler } from './ports/devicePorts';
 import { sleep } from './waiting';
 
@@ -57,7 +57,15 @@ export async function retryUntilFound<T>(
   return find();
 }
 
+/** Un 404 o un 403 solo dicen que ese id no es el que se busca; con cualquier otro error no se sabe, y se propaga. */
 async function confirm<T, Active extends T>(search: ActiveSearch<T, Active>, id: string): Promise<Active | null> {
-  const item = await search.byId(id);
-  return search.isActive(item) ? item : null;
+  try {
+    const item = await search.byId(id);
+    return search.isActive(item) ? item : null;
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 404 || error.status === 403)) {
+      return null;
+    }
+    throw error;
+  }
 }
