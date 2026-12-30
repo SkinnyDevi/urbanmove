@@ -15,15 +15,20 @@ export interface PagedList<T> {
   /** `cursor` es undefined en la primera página. */
   page(cursor: string | undefined, options: RequestOptions): Promise<Page<T>>;
   item(value: T): HTMLLIElement;
+  /** Qué contiene, p. ej. `viajes`: distingue su botón y sus avisos de los de otra lista de la misma pantalla. */
+  label: string;
   /** Qué decir cuando no hay ninguno. */
   empty: string;
+  /** Sustituye a otra al cambiar de filtro: se anuncia cuántos hay, porque la persona ya estaba en la pantalla. */
+  isNewSearch?: boolean;
   signal: AbortSignal;
 }
 
 /** Cómo queda la pantalla tras una carga que ha ido bien. */
 interface Loaded {
   message: string;
-  hasMore: boolean;
+  /** Texto del botón para pedir más, o null si no hay más. */
+  more: string | null;
   /** Adónde va el foco si estaba en el botón y este desaparece. */
   focus: HTMLElement;
 }
@@ -38,7 +43,7 @@ export function loadable<T>({ load, render, signal }: Loadable<T>): HTMLElement 
     const value = await load({ signal });
     return () => {
       replaceChildren(content, render(value));
-      return { message: '', hasMore: false, focus: content };
+      return { message: '', more: null, focus: content };
     };
   });
 }
@@ -47,8 +52,8 @@ export function loadable<T>({ load, render, signal }: Loadable<T>): HTMLElement 
  * Listado por páginas. Para cambiar de filtro se crea otro y se sustituye. Cada lista necesita entonces una señal propia, que
  * se aborte al sustituirla además de al dejar la pantalla: solo con la de la pantalla, la sustituida seguiría pidiendo.
  */
-export function pagedList<T>({ page, item, empty, signal }: PagedList<T>): HTMLElement {
-  const list = h('ul', { class: 'list', tabindex: -1 });
+export function pagedList<T>({ page, item, label, empty, isNewSearch = false, signal }: PagedList<T>): HTMLElement {
+  const list = h('ul', { class: 'list', tabindex: -1, 'aria-label': label });
   let cursor: string | undefined;
   let isFirstLoad = true;
   const nextPage = async (): Promise<Page<T>> => {
@@ -66,13 +71,14 @@ export function pagedList<T>({ page, item, empty, signal }: PagedList<T>): HTMLE
     added[0]?.setAttribute('tabindex', '-1');
     list.append(...added);
     const hasMore = Boolean(nextCursor);
-    const news = outcome({ added: added.length, shown: list.children.length, hasMore, empty });
-    // Los primeros elementos no hay que contarlos: aún no se ha pulsado «Cargar más».
-    const message = isFirstLoad && added.length > 0 ? '' : news;
+    const isOpening = isFirstLoad && added.length > 0;
+    const news = outcome({ added: added.length, shown: list.children.length, hasMore, label, empty });
+    // Al abrir la pantalla no hay que contar los primeros elementos: nadie ha pedido más ni ha cambiado el filtro.
+    const message = !isOpening ? news : isNewSearch ? results(added.length, hasMore) : '';
     // Al final: si un elemento no se puede pintar, al reintentar se vuelve a pedir esta misma página.
     cursor = nextCursor ?? undefined;
     isFirstLoad = false;
-    return { message, hasMore, focus: added[0] ?? list };
+    return { message, more: hasMore ? `Cargar más ${label}` : null, focus: added[0] ?? list };
   };
   return loadingArea(list, signal, async () => {
     const found = await nextPage();
@@ -85,13 +91,18 @@ interface PageOutcome {
   /** Los que hay en la lista, contando los añadidos. */
   shown: number;
   hasMore: boolean;
+  label: string;
   empty: string;
 }
 
+function results(count: number, hasMore: boolean): string {
+  return `${count === 1 ? '1 resultado' : `${count} resultados`}${hasMore ? ', y hay más' : ''}.`;
+}
+
 /** Qué ha pasado al cargar una página, para quien no ve crecer la lista. */
-function outcome({ added, shown, hasMore, empty }: PageOutcome): string {
+function outcome({ added, shown, hasMore, label, empty }: PageOutcome): string {
   if (added > 0) {
-    return added === 1 ? 'Se ha añadido 1 elemento.' : `Se han añadido ${added} elementos.`;
+    return `${added === 1 ? 'Se ha añadido 1 elemento' : `Se han añadido ${added} elementos`} a la lista de ${label}.`;
   }
   if (hasMore) {
     return `De momento no aparece nada${shown > 0 ? ' más' : ''}. Puedes seguir buscando.`;
@@ -133,12 +144,12 @@ function loadingArea(content: HTMLElement, signal: AbortSignal, load: () => Prom
   return h('div', { class: 'loading-area' }, content, status, button);
 }
 
-function settleOn({ message, hasMore, focus }: Loaded, status: HTMLElement, button: HTMLButtonElement): void {
+function settleOn({ message, more, focus }: Loaded, status: HTMLElement, button: HTMLButtonElement): void {
   const hadFocus = document.activeElement === button;
   replaceChildren(status, message);
-  button.textContent = 'Cargar más';
-  button.hidden = !hasMore;
-  if (hadFocus && !hasMore) {
+  button.textContent = more;
+  button.hidden = more === null;
+  if (hadFocus && more === null) {
     focus.focus();
   }
 }

@@ -121,6 +121,7 @@ describe('paged list', () => {
     const element = pagedList({
       page: (cursor, { signal }) => request(cursor, signal),
       item: (name: string) => h('li', {}, name),
+      label: 'viajes',
       empty: 'Todavía no has hecho ningún viaje.',
       signal: leaving.signal,
     });
@@ -150,14 +151,14 @@ describe('paged list', () => {
   it('loads more from the cursor, adding to what there was and keeping the focus in the button', async () => {
     const { element, requests, answer, press } = open();
     await answer(page(['a'], 'c1'));
-    expect(seen(element)).toEqual({ status: '', button: 'Cargar más', items: ['a'] });
+    expect(seen(element)).toEqual({ status: '', button: 'Cargar más viajes', items: ['a'] });
 
     await press();
-    expect(seen(element)).toEqual({ status: 'Cargando…', button: 'Cargar más', items: ['a'] });
+    expect(seen(element)).toEqual({ status: 'Cargando…', button: 'Cargar más viajes', items: ['a'] });
     expect(document.activeElement).toBe(element.querySelector('button'));
     await answer(page(['b'], 'c2'));
 
-    expect(seen(element)).toEqual({ status: 'Se ha añadido 1 elemento.', button: 'Cargar más', items: ['a', 'b'] });
+    expect(seen(element)).toEqual({ status: 'Se ha añadido 1 elemento a la lista de viajes.', button: 'Cargar más viajes', items: ['a', 'b'] });
     expect(document.activeElement).toBe(element.querySelector('button'));
     expect(element.querySelector('button')?.hasAttribute('aria-disabled')).toBe(false);
     expect(requests.map(({ cursor }) => cursor)).toEqual([undefined, 'c1']);
@@ -170,7 +171,7 @@ describe('paged list', () => {
     await press();
     await answer(page(['b', 'c']));
 
-    expect(seen(element)).toEqual({ status: 'Se han añadido 2 elementos.', button: null, items: ['a', 'b', 'c'] });
+    expect(seen(element)).toEqual({ status: 'Se han añadido 2 elementos a la lista de viajes.', button: null, items: ['a', 'b', 'c'] });
     const [first, second, third] = element.querySelectorAll('li');
     expect(document.activeElement).toBe(second);
     expect([first, second, third].map((item) => item.getAttribute('tabindex'))).toEqual(['-1', '-1', null]);
@@ -198,6 +199,28 @@ describe('paged list', () => {
     await answer(page(['b']));
 
     expect(document.activeElement).toBe(search);
+  });
+
+  it.each([
+    [['a'], undefined, '1 resultado.'],
+    [['a', 'b'], 'c1', '2 resultados, y hay más.'],
+    [[], undefined, 'No hay nada.'],
+  ])('after changing the filter, says how many there are', async (items: string[], cursor, status) => {
+    const element = pagedList({
+      page: async () => page(items, cursor),
+      item: (name) => h('li', {}, name),
+      label: 'viajes',
+      empty: 'No hay nada.',
+      isNewSearch: true,
+      signal: new AbortController().signal,
+    });
+    await settle();
+
+    expect(seen(element).status).toBe(status);
+  });
+
+  it('has a name, so that two lists in the same screen can be told apart', () => {
+    expect(open().element.querySelector('ul')?.getAttribute('aria-label')).toBe('viajes');
   });
 
   it('goes through the empty pages that have a cursor', async () => {
@@ -229,17 +252,18 @@ describe('paged list', () => {
     const element = pagedList({
       page: async () => (++requests > 10 ? page(['a']) : page<string>([], 'again')),
       item: (name: string) => h('li', {}, name),
+      label: 'viajes',
       empty: 'No hay nada.',
       signal: new AbortController().signal,
     });
     await settle();
 
     expect(requests).toBe(10);
-    expect(seen(element)).toEqual({ status: 'De momento no aparece nada. Puedes seguir buscando.', button: 'Cargar más', items: [] });
+    expect(seen(element)).toEqual({ status: 'De momento no aparece nada. Puedes seguir buscando.', button: 'Cargar más viajes', items: [] });
 
     element.querySelector('button')?.click();
     await settle();
-    expect(seen(element)).toEqual({ status: 'Se ha añadido 1 elemento.', button: null, items: ['a'] });
+    expect(seen(element)).toEqual({ status: 'Se ha añadido 1 elemento a la lista de viajes.', button: null, items: ['a'] });
   });
 
   it('a page that fails keeps what there was, and is the one that is retried', async () => {
@@ -253,7 +277,7 @@ describe('paged list', () => {
     await press();
     await answer(page(['b']));
 
-    expect(seen(element)).toEqual({ status: 'Se ha añadido 1 elemento.', button: null, items: ['a', 'b'] });
+    expect(seen(element)).toEqual({ status: 'Se ha añadido 1 elemento a la lista de viajes.', button: null, items: ['a', 'b'] });
     expect(requests.map(({ cursor }) => cursor)).toEqual([undefined, 'c1', 'c1']);
   });
 
@@ -269,6 +293,7 @@ describe('paged list', () => {
         }
         return h('li', {}, name);
       },
+      label: 'viajes',
       empty: 'No hay nada.',
       signal: new AbortController().signal,
     });
@@ -291,6 +316,7 @@ describe('paged list', () => {
     const element = pagedList({
       page: async (cursor) => (cursors.push(cursor), cursor === undefined ? page(['a'], '0') : page<string>([], `${Number(cursor) + 1}`)),
       item: (name: string) => h('li', {}, name),
+      label: 'viajes',
       empty: 'No hay nada.',
       signal: new AbortController().signal,
     });
@@ -298,7 +324,7 @@ describe('paged list', () => {
 
     element.querySelector('button')?.click();
     await settle();
-    expect(seen(element)).toEqual({ status: 'De momento no aparece nada más. Puedes seguir buscando.', button: 'Cargar más', items: ['a'] });
+    expect(seen(element)).toEqual({ status: 'De momento no aparece nada más. Puedes seguir buscando.', button: 'Cargar más viajes', items: ['a'] });
     element.querySelector('button')?.click();
     await settle();
 
