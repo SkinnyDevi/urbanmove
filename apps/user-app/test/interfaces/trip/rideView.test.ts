@@ -72,6 +72,10 @@ describe('a ride in progress', () => {
     ['without a zone', '', '', ZONE, 'Elige la zona donde dejas el vehículo'],
     ['with a negative distance', 'tafira', '-1', DISTANCE, NOT_A_DISTANCE],
     ['with a distance that is not a number', 'tafira', 'mucha', DISTANCE, NOT_A_DISTANCE],
+    ['with a hexadecimal distance', 'tafira', '0x10', DISTANCE, NOT_A_DISTANCE],
+    ['with a distance with an exponent', 'tafira', '1e200', DISTANCE, NOT_A_DISTANCE],
+    ['with a distance with two separators', 'tafira', '1.234,5', DISTANCE, NOT_A_DISTANCE],
+    ['with a distance with its unit', 'tafira', '6,4 km', DISTANCE, NOT_A_DISTANCE],
   ])('%s sends nothing, says why and takes the focus to the field', async (_name, zoneId, distance, field, reason) => {
     const app = await openRide();
     app.labelled(ZONE).value = zoneId;

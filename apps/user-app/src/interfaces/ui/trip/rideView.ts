@@ -97,10 +97,15 @@ function finishForm({ ride, zones, screens, context }: FinishOptions): HTMLFormE
 function readEnd({ destinationZoneId, distanceKm }: FinishFields): { destinationZoneId: string; distanceKm?: number } | null {
   const zoneId = destinationZoneId.control.value;
   const written = distanceKm.control.value.trim();
-  const distance = written === '' ? undefined : Number(written.replace(',', '.'));
+  const distance = written === '' ? undefined : kilometres(written);
   const isValid = allValid([
     [destinationZoneId, zoneId === '' ? 'Elige la zona donde dejas el vehículo' : null],
     [distanceKm, distance === undefined ? null : distanceProblem(distance)],
   ]);
   return isValid ? { destinationZoneId: zoneId, distanceKm: distance } : null;
+}
+
+/** NaN si no son solo cifras con, como mucho, un separador decimal: `Number` admite también `0x10` o `1e200`. */
+function kilometres(written: string): number {
+  return /^\d+([.,]\d+)?$/.test(written) ? Number(written.replace(',', '.')) : NaN;
 }
