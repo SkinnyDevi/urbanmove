@@ -75,15 +75,16 @@ export function createCore(platform: Platform): AppCore {
 }
 
 export function browserPlatform(page: Window, navigation: Navigation): Platform {
+  const scheduler = new BrowserScheduler();
   return {
     fetchFn: (url, init) => page.fetch(url, init),
     localTime: () => Date.now(),
     random: Math.random,
     newId: () => uuidV4(),
-    scheduler: new BrowserScheduler(),
+    scheduler,
     tokens: new StoredToken(new TolerantStorage(() => page.sessionStorage)),
     closureMarks: new StoredClosureMarks(new TolerantStorage(() => page.localStorage)),
-    locator: new BrowserLocator(page.navigator.geolocation),
+    locator: new BrowserLocator(page.navigator.geolocation, scheduler),
     navigation,
   };
 }

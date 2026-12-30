@@ -4,6 +4,7 @@ import { CancelledError } from '../../src/application/apiError';
 import { BrowserLocator, BrowserScheduler, uuidV4 } from '../../src/infrastructure/browserDevice';
 import { StoredClosureMarks, StoredToken, TolerantStorage } from '../../src/infrastructure/browserStorage';
 import { ServerClock } from '../../src/infrastructure/serverClock';
+import { ManualTime } from '../doubles';
 import { NOW } from '../fixtures';
 
 const HOUR = 3_600_000;
@@ -56,6 +57,15 @@ describe('server clock', () => {
     device.error = -2 * HOUR;
 
     expect(Math.abs(ask(100))).toBeLessThanOrEqual(600);
+  });
+
+  it('ignores an answer received before it was asked for: the clock of the phone went back meanwhile', () => {
+    const { clock } = phone(0);
+    const sentAt = clock.localNow();
+
+    clock.observe(NOW.toUTCString(), sentAt, sentAt - 1);
+
+    expect(clock.isSynchronized()).toBe(false);
   });
 
   it.each([null, '', 'not a date'])('ignores the Date header %s', (header) => {
@@ -158,8 +168,8 @@ describe('uuid', () => {
 });
 
 describe('location', () => {
-  const answering = (answer: (ok: PositionCallback, failed: PositionErrorCallback) => void) =>
-    new BrowserLocator({ getCurrentPosition: (ok, failed) => answer(ok, failed!) });
+  const answering = (answer: (ok: PositionCallback, failed: PositionErrorCallback) => void, time = new ManualTime()) =>
+    new BrowserLocator({ getCurrentPosition: (ok, failed) => answer(ok, failed!) }, time);
 
   it('is approximate', async () => {
     const coords = { latitude: 28.07251234, longitude: -15.45149876 } as GeolocationCoordinates;
@@ -169,15 +179,30 @@ describe('location', () => {
 
   it('is null when it is denied or the browser does not offer it', async () => {
     await expect(answering((_ok, failed) => failed({} as GeolocationPositionError)).locate()).resolves.toBeNull();
-    await expect(new BrowserLocator(undefined).locate()).resolves.toBeNull();
+    await expect(new BrowserLocator(undefined, new ManualTime()).locate()).resolves.toBeNull();
   });
 
-  it('stops waiting when the user leaves the screen', async () => {
+  it('is null when nobody answers the permission dialog, after leaving time to read it', async () => {
+    const time = new ManualTime();
+    let answered = false;
+    const waiting = answering(() => undefined, time).locate();
+    void waiting.then(() => (answered = true));
+
+    await time.advance(29_999);
+    expect(answered).toBe(false);
+    await time.advance(1);
+
+    await expect(waiting).resolves.toBeNull();
+  });
+
+  it('stops waiting when the user leaves the screen, and leaves no timer behind', async () => {
+    const time = new ManualTime();
     const leaving = new AbortController();
-    const waiting = answering(() => undefined).locate({ signal: leaving.signal });
+    const waiting = answering(() => undefined, time).locate({ signal: leaving.signal });
 
     leaving.abort();
 
     await expect(waiting).rejects.toThrow(CancelledError);
+    expect(time.pendingTasks()).toBe(0);
   });
 });
