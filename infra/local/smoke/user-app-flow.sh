@@ -20,8 +20,15 @@ API_URL="${APP_URL}/api"
 POLL_TIMEOUT_SECONDS="${POLL_TIMEOUT_SECONDS:-60}"
 # Intentos de un POST con la misma clave, como hace la app: iniciar un viaje puede tardar más que el corte de curl.
 MAX_POST_ATTEMPTS="${MAX_POST_ATTEMPTS:-5}"
+# Plazo de cada espera al limpiar tras un fallo: más que el peor caso de un POST /rides que siguiera en marcha.
+CLEANUP_TIMEOUT_SECONDS="${CLEANUP_TIMEOUT_SECONDS:-30}"
 ACCESS_TOKEN=""
 USER_ID=""
+# Lo que hay que deshacer si el script no llega al final
+TRIP_OPEN=0
+RESERVATION=""
+RIDE_REQUESTED=0
+RIDE=""
 
 # --- Peticiones ---------------------------------------------------------------
 
@@ -107,6 +114,10 @@ sys.exit(0 if set(sys.argv[3:]) <= {item[sys.argv[2]] for item in items} else 1)
 PY
 }
 
+has_any_item() {
+  [ -n "$(first_item_id vehicleId)" ]
+}
+
 first_item_id() {
   python3 - "$BODY_FILE" "$1" <<'PY'
 import json, sys
@@ -118,23 +129,69 @@ PY
 # --- Limpieza -----------------------------------------------------------------
 
 # Un fallo aquí solo se avisa: el script conserva su código de error.
-release_vehicle() {
-  local ride_id reservation_id
-  call GET "/rides/rides?userId=${USER_ID}&status=ACTIVE"
-  ride_id="$(first_item_id rideId)"
-  if [ -n "$ride_id" ]; then
-    post_with_key "/rides/rides/${ride_id}/finish" "$(uuid4)" "{\"destinationZoneId\":\"${ORIGIN_ZONE}\"}"
-    echo "Limpieza: ${ride_id} terminado (HTTP ${STATUS:-000})" >&2
-  fi
-  call GET "/reservations/reservations?userId=${USER_ID}&status=ACTIVE"
-  reservation_id="$(first_item_id reservationId)"
-  if [ -n "$reservation_id" ]; then
-    post_with_key "/reservations/reservations/${reservation_id}/cancel" "$(uuid4)" '{"reason":"Smoke test cleanup"}'
-    echo "Limpieza: ${reservation_id} cancelada (HTTP ${STATUS:-000})" >&2
+
+# find_active <ruta del listado> <campo>: deja en FOUND la reserva o el viaje activo de la persona, o vacío si no hay.
+# Se mira durante CLEANUP_TIMEOUT_SECONDS: el listado va con retraso y un POST interrumpido puede acabar más tarde.
+find_active() {
+  FOUND=""
+  if poll "$CLEANUP_TIMEOUT_SECONDS" "$1?userId=${USER_ID}&status=ACTIVE" has_any_item; then
+    FOUND="$(first_item_id "$2")"
+  elif [ "$STATUS" != "200" ]; then
+    echo "Limpieza: no se ha podido consultar $1 (HTTP ${STATUS:-000})" >&2
+    return 1
   fi
 }
 
-TRIP_OPEN=0
+# Falla si el viaje no ha quedado terminado.
+finish_ride() {
+  local path="/rides/rides/${RIDE}"
+  if poll "$CLEANUP_TIMEOUT_SECONDS" "$path" true && has_status FINISHED; then
+    return 0
+  fi
+  # Como en el flujo, el fin no puede adelantar al inicio en availability; ni, abajo, la cancelación a la reserva
+  poll "$CLEANUP_TIMEOUT_SECONDS" "/availability/availability/vehicles/${VEHICLE}" has_status IN_USE
+  post_with_key "${path}/finish" "$(uuid4)" "{\"destinationZoneId\":\"${ORIGIN_ZONE}\"}"
+  [ "$STATUS" = "200" ]
+}
+
+# Falla si la reserva sigue activa.
+cancel_reservation() {
+  local path="/reservations/reservations/${RESERVATION}"
+  if poll "$CLEANUP_TIMEOUT_SECONDS" "$path" true && ! has_status ACTIVE; then
+    return 0
+  fi
+  poll "$CLEANUP_TIMEOUT_SECONDS" "/availability/availability/vehicles/${VEHICLE}" has_status RESERVED
+  post_with_key "${path}/cancel" "$(uuid4)" '{"reason":"Smoke test cleanup"}'
+  [ "$STATUS" = "200" ]
+}
+
+# Primero el viaje: si existe, su inicio ya convierte la reserva y no hay nada que cancelar.
+end_trip() {
+  if [ -z "$RIDE" ] && [ "$RIDE_REQUESTED" -ne 0 ]; then
+    find_active /rides/rides rideId || return 1
+    RIDE="$FOUND"
+  fi
+  if [ -n "$RIDE" ]; then
+    finish_ride
+    return
+  fi
+  if [ -z "$RESERVATION" ]; then
+    find_active /reservations/reservations reservationId || return 1
+    RESERVATION="$FOUND"
+  fi
+  [ -z "$RESERVATION" ] || cancel_reservation
+}
+
+release_vehicle() {
+  echo "Limpieza: liberando ${VEHICLE}" >&2
+  if end_trip \
+    && poll "$CLEANUP_TIMEOUT_SECONDS" "/availability/availability/vehicles/${VEHICLE}" has_status AVAILABLE; then
+    echo "Limpieza: ${VEHICLE} AVAILABLE (viaje: ${RIDE:-ninguno}, reserva: ${RESERVATION:-ninguna})" >&2
+  else
+    echo "Limpieza: NO se ha podido liberar ${VEHICLE} (viaje: ${RIDE:-desconocido}, reserva: ${RESERVATION:-desconocida}, último HTTP ${STATUS:-000})" >&2
+  fi
+}
+
 finish() {
   local exit_code=$?
   trap - ERR
@@ -240,6 +297,7 @@ assert_eq "$(json_field existingReservationId)" "$RESERVATION" "existingReservat
 echo "    -> 409 (existingReservationId=${RESERVATION})"
 
 echo "7/13 POST /rides con ${RESERVATION} y espera de CONVERTED y de IN_USE (timeout=${POLL_TIMEOUT_SECONDS}s)"
+RIDE_REQUESTED=1
 post_with_key "/rides/rides" "$(uuid4)" "{\"vehicleId\":\"${VEHICLE}\",\"reservationId\":\"${RESERVATION}\"}"
 assert_created "POST /rides"
 assert_eq "$(json_field status)" "ACTIVE" "ride status"
