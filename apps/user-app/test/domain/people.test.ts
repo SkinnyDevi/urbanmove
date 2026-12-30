@@ -1,7 +1,7 @@
 /** Reglas puras de cuenta, perfil, incidencias y actividad: límites del contrato y lectura defensiva. */
 import { describe, expect, it } from 'vitest';
 import { emailProblem, fullNameProblem, passwordProblem } from '../../src/domain/account';
-import { payloadMoney, payloadNumber, payloadText } from '../../src/domain/activity';
+import { payloadMoney, payloadNumber, payloadText, type ActivityEvent } from '../../src/domain/activity';
 import { descriptionProblem, isClosed } from '../../src/domain/incident';
 import { changesBetween, phoneProblem } from '../../src/domain/profile';
 import { activityEvent, incidents, profile } from '../fixtures';
@@ -96,5 +96,11 @@ describe('activity payload', () => {
     expect(payloadText(event, 'value')).toBeNull();
     expect(payloadNumber(event, 'value')).toBeNull();
     expect(payloadMoney(event, 'value')).toBeNull();
+  });
+
+  it.each([null, undefined])('an event whose payload is %s only loses its own data', (payload) => {
+    const event = { ...activityEvent(), payload } as unknown as ActivityEvent;
+
+    expect([payloadText(event, 'value'), payloadNumber(event, 'value'), payloadMoney(event, 'value')]).toEqual([null, null, null]);
   });
 });
