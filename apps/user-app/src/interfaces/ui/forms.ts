@@ -1,5 +1,6 @@
 /** Piezas comunes de los formularios: campo con su error accesible, envío y bloqueo de los controles mientras dura. */
 import { ApiError } from '../../application/apiError';
+import { knownField } from '../../application/problem';
 import { h } from './dom';
 import type { Notifier } from './notifier';
 
@@ -75,11 +76,11 @@ function showInFields(error: unknown, fields: Readonly<Record<string, Field>>): 
   if (!(error instanceof ApiError) || error.problem.kind !== 'validation') {
     return false;
   }
-  const names = new Set(error.problem.errors.map((rejected) => rejected.field));
-  const rejected = Object.entries(fields).filter(([name]) => names.has(name));
+  const names = error.problem.errors.map((rejected) => knownField(rejected.field, fields));
+  const rejected = Object.entries(fields).filter(([name]) => names.includes(name));
   rejected.forEach(([, { showError }]) => showError('El servicio no ha aceptado este dato. Revísalo.'));
   rejected[0]?.[1].control.focus();
-  return names.size > 0 && rejected.length === names.size;
+  return names.length > 0 && !names.includes(undefined);
 }
 
 /** Deshabilita los controles del contenedor mientras dura la tarea; una segunda llamada entretanto no hace nada. */

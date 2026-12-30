@@ -76,6 +76,8 @@ describe('what the user reads', () => {
 
     expect(problemMessage({ kind: 'validation', errors: errors.slice(0, 3) })).toBe('Revisa estos datos: correo, contraseña.');
     expect(problemMessage({ kind: 'validation', errors })).toBe('Revisa estos datos: correo, contraseña y algún otro.');
+    const nested = ['location.lat', 'location.lon', 'constructor'].map((field) => ({ field, message: 'x' }));
+    expect(problemMessage({ kind: 'validation', errors: nested })).toBe('Revisa estos datos: ubicación y algún otro.');
     expect(problemMessage({ kind: 'validation', errors: [{ field: 'version', message: 'x' }] })).toMatch(/no son válidos/);
   });
 

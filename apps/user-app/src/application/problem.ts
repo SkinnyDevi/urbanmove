@@ -103,12 +103,17 @@ export function problemMessage(problem: Problem): string {
   if (problem.kind !== 'validation') {
     return MESSAGES[problem.kind];
   }
-  const names = new Set(problem.errors.map(({ field }) => FIELD_NAMES[field]));
-  const known = [...names].filter((name) => name !== undefined);
+  const names = new Set(problem.errors.map(({ field }) => knownField(field, FIELD_NAMES)));
+  const known = [...names].filter((name) => name !== undefined).map((name) => FIELD_NAMES[name]);
   if (known.length === 0) {
     return MESSAGES.validation;
   }
   return `Revisa estos datos: ${known.join(', ')}${known.length < names.size ? ' y algún otro' : ''}.`;
+}
+
+/** El campo rechazado o, si es una parte de otro (`location.lat`), ese otro; undefined si no se conoce ninguno de los dos. */
+export function knownField(rejected: string, known: Readonly<Record<string, unknown>>): string | undefined {
+  return [rejected, rejected.split('.')[0]].find((name) => Object.hasOwn(known, name));
 }
 
 function kindOf(status: number, type: unknown): Kind {

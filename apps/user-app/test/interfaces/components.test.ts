@@ -328,6 +328,21 @@ describe('sending a form', () => {
     expect(email.control.getAttribute('aria-invalid')).toBe('false');
     expect(notified).toEqual([]);
   });
+
+  it('a rejected part of a value goes to the field of that value, unless it has its own', async () => {
+    const [location, zone, zoneCode] = ['location', 'zone', 'zone-code'].map((id) => field({ id, label: id, control: h('input', {}) }));
+    const notified: unknown[] = [];
+    const form = h('form', {}, location.element, zone.element, zoneCode.element);
+    const notifier = { error: (error: unknown) => void notified.push(error), clear: () => undefined };
+    document.body.append(form);
+
+    await submit({ form, fields: { location, zone, 'zone.code': zoneCode }, notifier }, () =>
+      Promise.reject(rejection('location.lat', 'location.lon', 'zone.code')),
+    );
+
+    expect([location, zone, zoneCode].map(({ control }) => control.getAttribute('aria-invalid'))).toEqual(['true', 'false', 'true']);
+    expect(notified).toEqual([]);
+  });
 });
 
 describe('while an action is in progress', () => {
