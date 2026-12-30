@@ -11,7 +11,9 @@ import { links, type SignedInContext } from '../routes';
 import { countdownNotices, TIME_UP } from './countdown';
 import { followClaim, nothingHere, ticker, vehicleName, type TripScreens } from './tripPieces';
 
-export function reservationScreen(screens: TripScreens, context: SignedInContext): HTMLElement {
+type ReservationScreens = Pick<TripScreens, 'reservations' | 'rides' | 'trips' | 'zones' | 'notifier' | 'clock' | 'scheduler'>;
+
+export function reservationScreen(screens: ReservationScreens, context: SignedInContext): HTMLElement {
   const { session, signal, navigation } = context;
   return loadable({
     signal,
@@ -34,7 +36,7 @@ const DOUBT = 'El servicio está tardando en responder. Estamos comprobando si e
 const AWAY_MS = 30_000;
 
 interface PanelOptions {
-  screens: TripScreens;
+  screens: ReservationScreens;
   context: SignedInContext;
   reservation: ActiveReservation;
 }

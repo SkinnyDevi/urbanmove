@@ -12,7 +12,9 @@ import { details, zoneLabel } from '../pieces';
 import { links, type SignedInContext } from '../routes';
 import { followClaim, tripLink, vehicleName, type TripScreens } from './tripPieces';
 
-export function vehiclesScreen(screens: TripScreens, context: SignedInContext): HTMLElement {
+type VehicleScreens = Pick<TripScreens, 'fleet' | 'reservations' | 'rides' | 'trips' | 'zones' | 'notifier'>;
+
+export function vehiclesScreen(screens: VehicleScreens, context: SignedInContext): HTMLElement {
   return new VehiclesView(screens, context).element;
 }
 
@@ -55,7 +57,7 @@ class VehiclesView {
   private listing: AbortController;
 
   constructor(
-    private readonly screens: TripScreens,
+    private readonly screens: VehicleScreens,
     private readonly context: SignedInContext,
   ) {
     const filters = h('div', { class: 'toolbar', role: 'group', 'aria-label': 'Filtros' }, this.zone.element, this.type.element);
