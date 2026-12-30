@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { hangingReply, json, noContent, problem, settle, type Reply } from '../../doubles';
 import { account, activeReservation, activeRide, cancelledReservation, convertedReservation, CORRELATION_ID, expiredReservation, jwt, page, profile, USER_ID } from '../../fixtures';
-import { start, type Backend, type Start } from './harness';
+import { operationOf, SESSION_WATCH, start, type Backend, type Start } from './harness';
 
 const ERASE = 'DELETE /profiles/me';
 const CLOSE = 'DELETE /auth/me';
@@ -17,6 +17,9 @@ const deletions = ({ operations }: App) => operations().filter((operation) => op
 const heading = ({ main }: App) => main().querySelector('h2')?.textContent;
 const progress = ({ main }: App) => main().querySelector('.closure > [role="status"]')?.textContent;
 const down = (): Reply[] => Array.from({ length: 3 }, () => problem(503, 'dependency-unavailable'));
+/** Una respuesta solo se puede leer una vez, y estas se usan en varios casos. */
+const cloned = (backend: Record<string, Response[]>): Backend =>
+  Object.fromEntries(Object.entries(backend).map(([operation, replies]) => [operation, replies.map((reply) => reply.clone())]));
 const confirm = async (app: App) => {
   await app.press('Darme de baja');
   await app.press(CONFIRM);
@@ -216,6 +219,59 @@ describe('the last admin', () => {
     expect(app.alert()).toContain(CORRELATION_ID);
     await app.press('Salir');
     expect(app.address.read()).toBe('#/entrar');
+  });
+});
+
+describe('leaving in the middle of the closure', () => {
+  const reserved = {
+    'GET /reservations': [json(200, page([])), json(200, page([activeReservation()]))],
+    'GET /reservations/res-0123': [json(200, activeReservation())],
+  };
+  const CANCEL = 'POST /reservations/res-0123/cancel';
+
+  it.each<[string, () => Backend, Partial<Start>?]>([
+    ['GET /rides', () => ({ 'GET /rides': [json(200, page([])), hangingReply] })],
+    ['GET /users', () => ({ 'GET /users': [hangingReply] }), { saved: ADMIN }],
+    [CANCEL, () => ({ ...cloned(reserved), [CANCEL]: [hangingReply] })],
+    [ERASE, () => ({ [ERASE]: [hangingReply] })],
+  ])('cancels %s and does not go on', async (operation, backend, more) => {
+    const app = await open(backend(), more);
+    await confirm(app);
+    const pending = app.calls.at(-1)!;
+    expect([operationOf(pending), pending.init.signal?.aborted]).toEqual([operation, false]);
+    const before = app.calls.length;
+
+    app.address.goTo('#/historial');
+    await settle();
+
+    expect(pending.init.signal?.aborted).toBe(true);
+    expect([app.calls.length, app.time.pendingTasks(), app.notices()]).toEqual([before, SESSION_WATCH, []]);
+  });
+
+  it('stops waiting for a ride', async () => {
+    const converted = problem(409, 'invalid-state-transition', { currentState: 'CANCELLED', action: 'CANCEL' });
+    const app = await open({ ...cloned(reserved), [CANCEL]: [converted] });
+    await confirm(app);
+    expect(app.time.pendingTasks()).toBe(SESSION_WATCH + 1);
+    const before = app.calls.length;
+
+    app.address.goTo('#/historial');
+    await settle();
+    expect(app.time.pendingTasks()).toBe(SESSION_WATCH);
+    await app.time.advance(10_000);
+
+    expect(app.calls).toHaveLength(before);
+  });
+
+  it('cancels the check of whether the closure can be left', async () => {
+    const app = await open({ 'GET /profiles/me': [hangingReply] }, { marked: true });
+    await app.press('Conservar mi cuenta');
+    const reading = app.calls.at(-1)!;
+
+    app.address.goTo('#/viaje');
+    await settle();
+
+    expect([reading.init.signal?.aborted, app.time.pendingTasks(), app.isMarked()]).toEqual([true, SESSION_WATCH, true]);
   });
 });
 

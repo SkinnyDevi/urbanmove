@@ -117,6 +117,22 @@ describe('closing the account', () => {
   });
 });
 
+describe('the signal of the screen', () => {
+  it('reaches every request and wait', async () => {
+    const { closure, log, signals } = setUp({
+      trips: [RESERVED, FREE],
+      cancels: [{ kind: 'no-longer-active', currentState: 'EXPIRED' }],
+      admins: [page<UserAccount>([me], 'p2'), page<UserAccount>([colleague])],
+    });
+    const { signal } = new AbortController();
+
+    await closure.close(admin, { signal });
+
+    expect(log).toEqual(['trip?', 'admins first', 'admins p2', 'cancel res-0123', 'await ride', 'trip?', ...DELETION]);
+    expect([...signals]).toEqual([signal]);
+  });
+});
+
 describe('an account that is no longer there', () => {
   it('counts as closed, and the user is not left waiting for it', async () => {
     const { closure, log, isPending } = setUp({ close: [failure(404, 'not-found')] });

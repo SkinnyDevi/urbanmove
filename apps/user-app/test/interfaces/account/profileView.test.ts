@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { ProfileUpdate } from '../../../src/domain/profile';
 import { hangingReply, json, problem, settle, type Call, type Reply } from '../../doubles';
 import { CORRELATION_ID, jwt, profile } from '../../fixtures';
-import { start, type Backend } from './harness';
+import { SESSION_WATCH, start, type Backend } from './harness';
 
 const GET = 'GET /profiles/me';
 const PATCH = 'PATCH /profiles/me';
@@ -78,6 +78,17 @@ describe('the profile', () => {
     expect(app.errorOf('Zona habitual')).toContain('El servicio no ha aceptado este dato');
   });
 
+  it('takes to its field any other data that the service rejects', async () => {
+    const errors = [{ field: 'notificationsEnabled', message: 'must be a boolean' }];
+    const app = await open({ [PATCH]: [problem(400, 'validation', { errors })] });
+    app.control('Recibir avisos').click();
+
+    await app.press('Guardar');
+
+    expect(app.errorOf('Recibir avisos')).toContain('El servicio no ha aceptado este dato');
+    expect(app.notices()).toEqual([]);
+  });
+
   it('can be edited even if the zones fail, and they can be asked for again', async () => {
     const app = await open({ 'GET /zones': [problem(400, 'validation')], [PATCH]: [json(200, profile({ fullName: 'Ana', version: 3 }))] });
     expect(app.control<HTMLSelectElement>('Zona habitual').value).toBe('tafira');
@@ -113,19 +124,35 @@ describe('the profile', () => {
     expect(updatesOf(app)).toHaveLength(1);
   });
 
-  it('leaving the screen cancels the save and leaves nothing running', async () => {
-    const app = await open({ [PATCH]: [hangingReply] });
+  it.each<[string, Backend]>([
+    ['the save', { [PATCH]: [hangingReply] }],
+    ['the check after a doubtful save', { [GET]: [json(200, profile()), hangingReply], [PATCH]: [problem(503, 'dependency-unavailable')] }],
+  ])('leaving the screen cancels %s and leaves nothing running', async (_name, backend) => {
+    const app = await open(backend);
     app.fill({ [NAME]: 'Ana' });
     await app.press('Guardar');
+    const pending = app.calls.at(-1)!;
     const before = app.calls.length;
+    expect(pending.init.signal?.aborted).toBe(false);
 
     app.address.goTo('#/historial');
     await settle();
-    await app.time.advance(20_000);
 
-    expect(app.calls.at(before - 1)?.init.signal?.aborted).toBe(true);
-    expect(app.calls).toHaveLength(before);
-    expect(app.notices()).toEqual([]);
+    // Antes de que venza el plazo de la petición, que también la abortaría.
+    expect(pending.init.signal?.aborted).toBe(true);
+    expect(app.time.pendingTasks()).toBe(SESSION_WATCH);
+    await app.time.advance(20_000);
+    expect([app.calls.length, app.notices()]).toEqual([before, []]);
+  });
+
+  it('leaving the screen cancels the reading of the profile', async () => {
+    const app = await open({ [GET]: [hangingReply] });
+    const reading = app.calls.find(({ url }) => url.endsWith('/profiles/me'))!;
+
+    app.address.goTo('#/historial');
+    await settle();
+
+    expect([reading.init.signal?.aborted, app.time.pendingTasks()]).toEqual([true, SESSION_WATCH]);
   });
 });
 

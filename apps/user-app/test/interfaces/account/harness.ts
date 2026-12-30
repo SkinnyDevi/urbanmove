@@ -25,6 +25,9 @@ export function operationOf({ url, init }: Call): string {
   return `${init.method} ${url.replace(/^\/api\/[^/]+/, '').replace(/\?.*$/, '')}`;
 }
 
+/** Con sesión siempre hay una tarea programada: la que vigila que no caduque. */
+export const SESSION_WATCH = 1;
+
 /** Las pantallas de las demás features, para ver que se llega a ellas. */
 const otherScreens: FeatureFactory = () => ({
   routes: [PATHS.home, PATHS.ride, PATHS.history, PATHS.rideDetail, PATHS.incidents].map((path) => ({
