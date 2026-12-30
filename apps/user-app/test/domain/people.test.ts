@@ -26,6 +26,12 @@ describe('account data', () => {
     expect(passwordProblem('a'.repeat(129))).toMatch(/máximo 128/);
   });
 
+  it('the spaces of the password count like any other character, because the service does not trim it', () => {
+    expect(passwordProblem(' '.repeat(8))).toBeNull();
+    expect(passwordProblem('')).toMatch(/obligatorio/);
+    expect(passwordProblem('  ')).toMatch(/al menos 8/);
+  });
+
   it('the name takes from 1 to 120 characters and cannot be blank', () => {
     expect(fullNameProblem('Ana')).toBeNull();
     expect(fullNameProblem('   ')).toMatch(/obligatorio/);

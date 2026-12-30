@@ -68,7 +68,8 @@ export function cancelledBySystem(reservation: Reservation): boolean {
   return reservation.cancellationReason?.startsWith(SYSTEM_COMPENSATION) ?? false;
 }
 
-/** El motivo es opcional: se valida solo si la persona ha escrito alguno. */
+/** El motivo es opcional: se valida solo si la persona ha escrito alguno, y recortado, como hace reservations. */
 export function cancellationReasonProblem(reason: string): string | null {
-  return reason.startsWith(SYSTEM_COMPENSATION) ? 'Ese motivo está reservado para el sistema' : textProblem(reason, REASON_LIMITS);
+  const trimmed = reason.trim();
+  return trimmed.startsWith(SYSTEM_COMPENSATION) ? 'Ese motivo está reservado para el sistema' : textProblem(trimmed, REASON_LIMITS);
 }

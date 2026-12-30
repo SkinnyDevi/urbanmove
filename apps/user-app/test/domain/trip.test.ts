@@ -47,6 +47,8 @@ describe('reservation', () => {
     expect(cancellationReasonProblem('a'.repeat(281))).toMatch(/máximo 280/);
     expect(cancellationReasonProblem('   ')).toMatch(/obligatorio/);
     expect(cancellationReasonProblem('SYSTEM_COMPENSATION: x')).toMatch(/reservado/);
+    expect(cancellationReasonProblem('  SYSTEM_COMPENSATION: x')).toMatch(/reservado/);
+    expect(cancellationReasonProblem(`${'a'.repeat(280)}  `)).toBeNull();
   });
 });
 

@@ -1,5 +1,5 @@
 /** Cuenta de acceso (identity): alta, credenciales y las reglas que deben cumplir antes de enviarlas. */
-import { textProblem } from './validation';
+import { lengthProblem, textProblem } from './validation';
 
 export type Role = 'user' | 'maintenance' | 'admin';
 
@@ -51,9 +51,9 @@ export function emailProblem(email: string): string | null {
   return textProblem(email, EMAIL_LIMITS) ?? (EMAIL.test(email) ? null : 'Escribe un correo válido, como nombre@ejemplo.com');
 }
 
-/** Para el alta. Al entrar basta con que haya algo escrito: el resto lo decide identity. */
+/** Para el alta: identity no recorta la contraseña, así que los espacios valen. Al entrar basta con que haya algo escrito: el resto lo decide identity. */
 export function passwordProblem(password: string): string | null {
-  return textProblem(password, PASSWORD_LIMITS);
+  return lengthProblem(password, PASSWORD_LIMITS);
 }
 
 export function fullNameProblem(fullName: string): string | null {
