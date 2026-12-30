@@ -20,13 +20,15 @@ describe('log in', () => {
     return app;
   };
 
-  it('sends the credentials and lets the router go on', async () => {
-    const { press, calls, address, core } = await open({ [LOGIN]: [loggedIn()] });
+  it('sends the email without the spaces around it and the password as written, and lets the router go on', async () => {
+    const { fill, press, calls, address, core } = await open({ [LOGIN]: [loggedIn()] });
+    fill({ Correo: '  laura@example.com ', Contraseña: ` ${PASSWORD} ` });
 
     await press('Entrar');
 
-    expect(JSON.parse(String(calls[0].init.body))).toEqual({ email: 'laura@example.com', password: PASSWORD });
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ email: 'laura@example.com', password: ` ${PASSWORD} ` });
     expect(headersOf(calls[0])).not.toHaveProperty('Authorization');
+    expect(headersOf(calls[0])).not.toHaveProperty('Idempotency-Key');
     expect(address.read()).toBe('#/');
     expect(core.session.token()).toBe(jwt());
   });
@@ -44,13 +46,14 @@ describe('log in', () => {
     expect(address.read()).toBe('#/entrar');
   });
 
-  it('shows in the form that the account is not for this app', async () => {
+  it('shows in the form that the account is not for this app, with the focus in the email', async () => {
     const accessToken = jwt({ roles: ['maintenance'] });
-    const { press, alert, core } = await open({ [LOGIN]: [json(200, loginResult({ accessToken }))] });
+    const { press, alert, control, core } = await open({ [LOGIN]: [json(200, loginResult({ accessToken }))] });
 
     await press('Entrar');
 
     expect(alert()).toBe('Esta cuenta no puede usar la app de usuario.');
+    expect(document.activeElement).toBe(control('Correo'));
     expect(core.session.current()).toBeNull();
   });
 
@@ -121,7 +124,7 @@ describe('log in', () => {
 describe('register', () => {
   const open = async (backend: Backend = {}) => {
     const app = await start({ at: '#/registro', backend });
-    app.fill({ 'Nombre completo': ' Laura Santana ', Correo: 'laura@example.com', Contraseña: ` ${PASSWORD} ` });
+    app.fill({ 'Nombre completo': ' Laura Santana ', Correo: ' laura@example.com ', Contraseña: ` ${PASSWORD} ` });
     return app;
   };
 
@@ -197,6 +200,20 @@ describe('register', () => {
     await settle();
 
     expect(calls).toHaveLength(1);
+  });
+
+  it.each<[string, Backend]>([
+    ['the registration', { [REGISTER]: [hangingReply] }],
+    ['the login that follows it', { [REGISTER]: [registered()], [LOGIN]: [hangingReply] }],
+  ])('leaving the screen cancels %s and leaves nothing running', async (_name, backend) => {
+    const { press, calls, address, time, title, notices } = await open(backend);
+    await press('Crear cuenta');
+
+    address.goTo('#/entrar');
+    await settle();
+
+    expect(calls.at(-1)?.init.signal?.aborted).toBe(true);
+    expect([title(), time.pendingTasks(), notices()]).toEqual(['Entrar', 0, []]);
   });
 
   it('asks the browser for a new password', async () => {

@@ -113,6 +113,16 @@ describe('signing up', () => {
     expect(sent.filter(({ what }) => what === 'register').map(({ key }) => key)).toEqual(['key-1', 'key-1']);
   });
 
+  it('with other data it is another registration, with its own key', async () => {
+    const { access, sent } = setUp({ registers: [failure(0, 'network')] });
+    const corrected = { ...REGISTRATION, email: 'laura.santana@example.com' };
+
+    await expect(access.signUp(REGISTRATION)).rejects.toMatchObject({ status: 0 });
+    await access.signUp(corrected);
+
+    expect(sent.filter(({ what }) => what === 'register').map(({ key }) => key)).toEqual(['key-1', 'key-2']);
+  });
+
   it('a double click registers and logs in with a single registration', async () => {
     const { access, steps } = setUp();
 

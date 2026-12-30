@@ -23,7 +23,7 @@ export function loginView({ access, notifier }: AccessScreen, { signal }: Screen
   const alert = formAlert();
   const logIn = async (form: HTMLFormElement) => {
     alert.clear();
-    const credentials = { email: trimmed(email), password: password.control.value };
+    const credentials = { email: email.control.value, password: password.control.value };
     const missingPassword = credentials.password === '' ? 'Escribe tu contraseña' : null;
     if (!allValid([[email, emailProblem(credentials.email)], [password, missingPassword]])) {
       return;
@@ -49,7 +49,7 @@ export function registerView({ access, notifier }: AccessScreen, { signal, navig
   const password = passwordField('register-password', 'new-password', 'Entre 8 y 128 caracteres');
   const fields = { fullName, email, password };
   const signUp = async (form: HTMLFormElement) => {
-    const registration = { fullName: trimmed(fullName), email: trimmed(email), password: password.control.value };
+    const registration = { fullName: fullName.control.value.trim(), email: email.control.value, password: password.control.value };
     const valid = allValid([
       [fullName, fullNameProblem(registration.fullName)],
       [email, emailProblem(registration.email)],
@@ -77,6 +77,7 @@ export function registerView({ access, notifier }: AccessScreen, { signal, navig
   );
 }
 
+/** Un campo de este tipo ya entrega el correo sin espacios alrededor; la contraseña se envía tal cual, porque pueden ser suyos. */
 function emailField(id: string, autocomplete: string): Field {
   const control = h('input', { type: 'email', autocomplete, autocapitalize: 'none', spellcheck: 'false' });
   return field({ id, label: 'Correo', control });
@@ -84,11 +85,6 @@ function emailField(id: string, autocomplete: string): Field {
 
 function passwordField(id: string, autocomplete: string, hint?: string): Field {
   return field({ id, label: 'Contraseña', control: h('input', { type: 'password', autocomplete }), hint });
-}
-
-/** Los servicios recortan el correo y el nombre; la contraseña, no. */
-function trimmed({ control }: Field): string {
-  return control.value.trim();
 }
 
 function submitButton(label: string): HTMLButtonElement {
