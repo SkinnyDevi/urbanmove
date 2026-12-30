@@ -116,7 +116,9 @@ describe('an active reservation', () => {
 
     await time.advance(TEN_MINUTES);
 
-    expect(status()).toBe('El sistema ha cancelado la reserva porque el vehículo ha dejado de estar disponible.');
+    expect(status()).toBe(
+      'El sistema ha cancelado la reserva: el vehículo ha dejado de estar disponible o has empezado un viaje con otro.',
+    );
     expect(main().textContent).not.toContain('SYSTEM_COMPENSATION');
     expect(document.activeElement).toBe(main().querySelector('.trip-panel'));
   });

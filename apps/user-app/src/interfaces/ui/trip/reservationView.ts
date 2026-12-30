@@ -263,7 +263,8 @@ function closureText(closure: Extract<Closure, { kind: 'expired' | 'cancelled' }
   if (closure.kind === 'expired') {
     return 'La reserva ha caducado y el vehículo vuelve a estar libre.';
   }
+  // El motivo es técnico y las dos causas son posibles: no se afirma ninguna.
   return closure.bySystem
-    ? 'El sistema ha cancelado la reserva porque el vehículo ha dejado de estar disponible.'
+    ? 'El sistema ha cancelado la reserva: el vehículo ha dejado de estar disponible o has empezado un viaje con otro.'
     : 'La reserva está cancelada.';
 }
