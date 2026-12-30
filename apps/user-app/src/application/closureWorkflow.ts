@@ -55,8 +55,6 @@ export class ClosureWorkflow {
       return { kind: 'last-admin', profileErased: false };
     }
     if ((await this.releaseReservation(userId, trip, options)) === 'riding') {
-      // Con la marca puesta no se puede salir de esta pantalla, y hay que llegar a la del viaje para terminarlo.
-      marks.clear(userId);
       return { kind: 'riding' };
     }
     marks.mark(userId);

@@ -27,7 +27,7 @@ export function operationOf({ url, init }: Call): string {
 
 /** Las pantallas de las demás features, para ver que se llega a ellas. */
 const otherScreens: FeatureFactory = () => ({
-  routes: [PATHS.home, PATHS.ride, PATHS.history].map((path) => ({
+  routes: [PATHS.home, PATHS.ride, PATHS.history, PATHS.rideDetail, PATHS.incidents].map((path) => ({
     path,
     title: `Pantalla ${path}`,
     access: 'signed-in',

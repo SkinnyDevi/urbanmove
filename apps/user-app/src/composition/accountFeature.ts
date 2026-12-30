@@ -8,6 +8,9 @@ import { ProfileScreen } from '../interfaces/ui/account/profileView';
 import { links, PATHS } from '../interfaces/ui/routes';
 import type { FeatureFactory } from './core';
 
+/** Un viaje en curso impide terminar la baja: hay que poder acabarlo y ver lo que ha costado. */
+const ALLOWED_IN_CLOSURE: readonly string[] = [PATHS.ride, PATHS.rideDetail];
+
 export const accountFeature: FeatureFactory = ({ http, scheduler, session, actions, zones, activeTrip, closureMarks, notifier }) => {
   const accounts = new HttpAccounts(http);
   const profiles = new HttpProfiles(http);
@@ -21,6 +24,6 @@ export const accountFeature: FeatureFactory = ({ http, scheduler, session, actio
       { path: PATHS.profile, title: 'Perfil', access: 'signed-in', render: (context) => new ProfileScreen(profile, context).element },
     ],
     // Una baja a medias se termina antes de seguir usando la app, también tras recargar o volver a entrar.
-    guard: ({ userId }) => (closure.isPending(userId) ? links.profile() : null),
+    guard: ({ userId }, requested) => (closure.isPending(userId) && !ALLOWED_IN_CLOSURE.includes(requested) ? links.profile() : null),
   };
 };

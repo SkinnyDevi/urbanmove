@@ -98,12 +98,11 @@ describe('closing the account', () => {
     expect(isPending()).toBe(false);
   });
 
-  it('a ride found when resuming takes the mark away, so that the user can reach its screen', async () => {
+  it('a ride found when resuming leaves the closure pending', async () => {
     const { closure, isPending } = setUp({ trips: [RIDING], marked: true });
 
-    await closure.close(user);
-
-    expect(isPending()).toBe(false);
+    expect(await closure.close(user)).toEqual({ kind: 'riding' });
+    expect(isPending()).toBe(true);
   });
 
   it('does not go on if the trip cannot be checked', async () => {

@@ -197,17 +197,24 @@ describe('a closure left half done', () => {
     expect(app.isMarked()).toBe(true);
   });
 
-  it('a ride started elsewhere can be reached to finish it', async () => {
+  it('a ride started elsewhere can be finished, and then the closure is resumed', async () => {
     const app = await open(
       { 'GET /rides': [json(200, page([])), json(200, page([activeRide()]))], 'GET /rides/ride-0456': [json(200, activeRide())] },
       { marked: true },
     );
     await app.press('Terminar la baja');
+    const visit = async (link: string) => {
+      app.address.goTo(link);
+      await settle();
+      return app.title();
+    };
 
-    app.address.goTo(app.main().querySelector<HTMLAnchorElement>('[role="alert"] a')!.getAttribute('href')!);
-    await settle();
-
-    expect(app.title()).toBe('Pantalla /viaje');
+    expect(await visit(app.main().querySelector<HTMLAnchorElement>('[role="alert"] a')!.getAttribute('href')!)).toBe('Pantalla /viaje');
+    expect(await visit('#/historial/viajes/ride-0456')).toBe('Pantalla /historial/viajes/:id');
+    for (const link of ['#/', '#/historial', '#/incidencias']) {
+      expect(await visit(link)).toBe('Perfil');
+      expect(heading(app)).toBe(HALF_DONE);
+    }
   });
 
   it('leaving in the middle cancels the request and comes back to finish it', async () => {
