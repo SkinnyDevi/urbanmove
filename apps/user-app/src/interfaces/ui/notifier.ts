@@ -18,6 +18,11 @@ export function explain(error: unknown): ErrorNotice | null {
   return notice;
 }
 
+/** Con él se encuentra la petición en los logs. Los errores que no vienen de un servicio no lo tienen. */
+export function supportCode(correlationId: string | undefined): HTMLElement | null {
+  return correlationId ? h('small', {}, `Código para soporte: ${correlationId}`) : null;
+}
+
 export class Notifier {
   readonly element = h('div', { class: 'notices', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'false' });
   /** Se cierra el último aviso con el foco dentro: adónde llevarlo lo sabe el marco, no los avisos. */
@@ -63,7 +68,7 @@ export class Notifier {
       'div',
       { class: `notice notice-${kind}` },
       h('span', {}, message),
-      correlationId ? h('small', {}, `Código para soporte: ${correlationId}`) : null,
+      supportCode(correlationId),
       h('button', { type: 'button', class: 'link', 'aria-label': 'Cerrar aviso', onclick: close }, '×'),
     );
     this.element.prepend(notice);

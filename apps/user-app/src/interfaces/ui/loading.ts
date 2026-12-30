@@ -2,7 +2,7 @@
 import type { RequestOptions } from '../../application/ports/devicePorts';
 import type { Page } from '../../domain/fleet';
 import { h, replaceChildren, type Child } from './dom';
-import { explain } from './notifier';
+import { explain, supportCode } from './notifier';
 
 export interface Loadable<T> {
   load(options: RequestOptions): Promise<T>;
@@ -159,7 +159,7 @@ function offerRetry(error: unknown, status: HTMLElement, button: HTMLButtonEleme
   replaceChildren(
     status,
     notice && h('p', { class: 'load-error' }, notice.message),
-    notice?.correlationId ? h('small', {}, `Código para soporte: ${notice.correlationId}`) : null,
+    supportCode(notice?.correlationId),
   );
   button.textContent = 'Reintentar';
   button.hidden = notice === null;
