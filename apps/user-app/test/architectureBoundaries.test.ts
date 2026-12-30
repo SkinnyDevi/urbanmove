@@ -1,0 +1,146 @@
+/** Fronteras de la arquitectura: qué puede importar y usar cada capa. Equivale a ArchitectureBoundariesTest en Java. */
+import { readdirSync, readFileSync } from 'node:fs';
+import { dirname, join, posix, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+
+const SOURCE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', 'src');
+
+/** Carpetas que puede importar cada capa. composition une todas y solo main.ts la importa a ella. */
+const ALLOWED_LAYERS: Record<string, readonly string[]> = {
+  domain: ['domain'],
+  application: ['application', 'domain'],
+  infrastructure: ['infrastructure', 'application', 'domain'],
+  interfaces: ['interfaces', 'application', 'domain'],
+  composition: ['composition', 'interfaces', 'infrastructure', 'application', 'domain'],
+  'main.ts': ['composition', 'interfaces', 'styles.css'],
+};
+
+const CORE_LAYERS = ['domain', 'application'];
+
+/** Lo que el núcleo solo puede obtener a través de un puerto. */
+const FORBIDDEN_IN_CORE = [
+  /\bfetch\b/,
+  /\bdocument\b/,
+  /\bwindow\b/,
+  /\bglobalThis\b/,
+  /\bnavigator\b/,
+  /\b(session|local)Storage\b/,
+  /\bset(Timeout|Interval)\b/,
+  /\bDate\.now\b/,
+  /\bnew Date\(\s*\)/,
+  /\bMath\.random\b/,
+  /\bcrypto\b/,
+];
+
+const FORBIDDEN_EVERYWHERE = [/\b(inner|outer)HTML\b/, /\binsertAdjacentHTML\b/, /\bdocument\.write\b/];
+
+interface SourceFile {
+  /** Ruta desde src, siempre con `/`. */
+  path: string;
+  text: string;
+}
+
+function sourceFiles(): SourceFile[] {
+  return readdirSync(SOURCE_ROOT, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.ts'))
+    .map((entry) => join(entry.parentPath, entry.name))
+    .map((file) => ({ path: relative(SOURCE_ROOT, file).split(sep).join('/'), text: readFileSync(file, 'utf8') }));
+}
+
+function layerOf(path: string): string {
+  return path.split('/')[0];
+}
+
+/** Módulos importados (también con export, import() o solo por su efecto), resueltos desde src. */
+function importsOf({ path, text }: SourceFile): string[] {
+  const modules = [...text.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*['"]([^'"]+)['"]/g)].map((match) => match[1]);
+  return modules.map((module) => (module.startsWith('.') ? posix.join(posix.dirname(path), module) : `package:${module}`));
+}
+
+function withoutComments(text: string): string {
+  return text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '');
+}
+
+function forbiddenImports(file: SourceFile): string[] {
+  const allowed = ALLOWED_LAYERS[layerOf(file.path)] ?? [];
+  return importsOf(file)
+    .filter((module) => !allowed.includes(layerOf(module)))
+    .map((module) => `${file.path} -> ${module}`);
+}
+
+/** Las pantallas de una feature (carpetas de interfaces/ui) se enlazan por su ruta, no se importan. */
+function importsBetweenFeatures(file: SourceFile): string[] {
+  const featureOf = (path: string) => /^interfaces\/ui\/([^/]+)\/./.exec(path)?.[1];
+  const own = featureOf(file.path);
+  return importsOf(file)
+    .filter((module) => file.path.startsWith('interfaces/') && featureOf(module) !== undefined && featureOf(module) !== own)
+    .map((module) => `${file.path} -> ${module}`);
+}
+
+function forbiddenUses(file: SourceFile): string[] {
+  const rules = [...FORBIDDEN_EVERYWHERE, ...(CORE_LAYERS.includes(layerOf(file.path)) ? FORBIDDEN_IN_CORE : [])];
+  const code = withoutComments(file.text);
+  return rules.filter((rule) => rule.test(code)).map((rule) => `${file.path} uses ${rule.source}`);
+}
+
+describe('architecture boundaries', () => {
+  const files = sourceFiles();
+
+  it('finds the source code of every layer', () => {
+    expect(new Set(files.map((file) => layerOf(file.path)))).toEqual(new Set(Object.keys(ALLOWED_LAYERS)));
+  });
+
+  it('each layer imports only what it is allowed to', () => {
+    expect(files.flatMap(forbiddenImports)).toEqual([]);
+  });
+
+  it('the screens of a feature do not import those of another one', () => {
+    expect(files.flatMap(importsBetweenFeatures)).toEqual([]);
+  });
+
+  it('domain and application reach the outside only through ports, and nobody writes HTML', () => {
+    expect(files.flatMap(forbiddenUses)).toEqual([]);
+  });
+});
+
+describe('the boundary rules themselves', () => {
+  it.each([
+    ['domain/a.ts', "import type { X } from '../application/ports/tripPorts';"],
+    ['application/a.ts', "import { HttpClient } from '../infrastructure/httpClient';"],
+    ['application/ports/a.ts', "export * from '../../interfaces/ui/dom';"],
+    ['interfaces/ui/a.ts', "const http = await import('../../infrastructure/httpClient');"],
+    ['infrastructure/a.ts', "import {\n  h,\n} from '../interfaces/ui/dom';"],
+    ['interfaces/ui/a.ts', "import '../../composition/core';"],
+    ['domain/a.ts', "import { parse } from 'yaml';"],
+  ])('detect the forbidden import of %s: %s', (path, text) => {
+    expect(forbiddenImports({ path, text })).toHaveLength(1);
+  });
+
+  it('detect a screen that imports another feature, but not its own or the common pieces', () => {
+    const imports = (module: string) => importsBetweenFeatures({ path: 'interfaces/ui/trip/view.ts', text: `import { x } from '${module}';` });
+
+    expect(imports('../account/profileView')).toHaveLength(1);
+    expect([...imports('./labels'), ...imports('../dom')]).toEqual([]);
+  });
+
+  it.each([
+    'await fetch(url)',
+    'document.title',
+    'window.location',
+    'localStorage.getItem(key)',
+    'setTimeout(task, 5)',
+    'const now = Date.now()',
+    'new Date()',
+    'Math.random()',
+    'crypto.randomUUID()',
+  ])('detect in the core: %s', (text) => {
+    expect(forbiddenUses({ path: 'application/a.ts', text })).toHaveLength(1);
+    expect(forbiddenUses({ path: 'infrastructure/a.ts', text })).toEqual([]);
+  });
+
+  it('detect HTML written in any layer, and ignore what comments say', () => {
+    expect(forbiddenUses({ path: 'interfaces/ui/a.ts', text: 'element.innerHTML = name;' })).toHaveLength(1);
+    expect(forbiddenUses({ path: 'domain/a.ts', text: '/** Sin fetch ni innerHTML. */\nconst a = new Date(b); // window' })).toEqual([]);
+  });
+});
