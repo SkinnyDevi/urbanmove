@@ -38,7 +38,7 @@ describe('loading the profile', () => {
     expect([preparing, time.pendingTasks()]).toEqual([0, 0]);
   });
 
-  it('waits for a profile that has just been created, saying so', async () => {
+  it('waits for a profile that has just been created, saying so once', async () => {
     const { workflow, time, reads } = setUp({ reads: [notYet(), notYet(), profile()] });
     let preparing = 0;
     const loading = workflow.load({ onPreparing: () => preparing++ });
@@ -48,7 +48,7 @@ describe('loading the profile', () => {
     await time.advance(3000);
 
     expect(await loading).toEqual({ kind: 'found', profile: profile() });
-    expect([reads(), time.pendingTasks()]).toEqual([3, 0]);
+    expect([preparing, reads(), time.pendingTasks()]).toEqual([1, 3, 0]);
   });
 
   it('gives up after a while', async () => {

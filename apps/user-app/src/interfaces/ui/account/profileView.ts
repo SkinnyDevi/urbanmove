@@ -52,14 +52,17 @@ export class ProfileScreen {
     replaceChildren(this.element, this.status, content);
   }
 
-  private lookUp(): Promise<ProfileLookup> {
+  private async lookUp(): Promise<ProfileLookup> {
+    const onPreparing = () => {
+      this.status.textContent = 'Preparando tu perfil. Puede tardar unos segundos.';
+    };
     this.status.textContent = '';
-    return this.parts.profiles.load({
-      signal: this.context.signal,
-      onPreparing: () => {
-        this.status.textContent = 'Preparando tu perfil. Puede tardar unos segundos.';
-      },
-    });
+    try {
+      return await this.parts.profiles.load({ signal: this.context.signal, onPreparing });
+    } catch (error) {
+      this.status.textContent = '';
+      throw error;
+    }
   }
 
   private contentOf(found: ProfileLookup): HTMLElement {

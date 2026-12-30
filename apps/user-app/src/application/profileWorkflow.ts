@@ -11,7 +11,7 @@ export type ProfileLookup =
   | { kind: 'missing' };
 
 export interface LookupOptions extends RequestOptions {
-  /** El perfil todavía no existe y se va a esperar por él. */
+  /** El perfil todavía no existe y se va a esperar por él. Se llama una sola vez. */
   onPreparing?(): void;
 }
 
@@ -49,12 +49,14 @@ export class ProfileWorkflow {
   constructor(private readonly deps: ProfileDependencies) {}
 
   async load({ signal, onPreparing }: LookupOptions = {}): Promise<ProfileLookup> {
-    for (const pause of PREPARING_PAUSES_MS) {
+    for (const [attempt, pause] of PREPARING_PAUSES_MS.entries()) {
       const profile = await this.find({ signal });
       if (profile) {
         return { kind: 'found', profile };
       }
-      onPreparing?.();
+      if (attempt === 0) {
+        onPreparing?.();
+      }
       await sleep(this.deps.scheduler, pause, signal);
     }
     const profile = await this.find({ signal });

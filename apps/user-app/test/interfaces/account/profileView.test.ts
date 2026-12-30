@@ -263,6 +263,26 @@ describe('a profile that is not there yet', () => {
     expect(app.operations()).toHaveLength(before);
   });
 
+  it('announces the wait only once', async () => {
+    const announced: string[] = [];
+    const app = await open({ [GET]: notYet(6) });
+    const region = app.main().querySelector('[role="status"]')!;
+    new MutationObserver(() => announced.push(region.textContent ?? '')).observe(region, { childList: true });
+
+    await app.time.advance(15_000);
+
+    expect(announced).toEqual([expect.stringContaining('Tu perfil todavía no aparece')]);
+  });
+
+  it('does not go on saying that it is being prepared once it has failed', async () => {
+    const app = await open({ [GET]: [...notYet(1), problem(403, 'forbidden')] });
+
+    await app.time.advance(1000);
+
+    expect(status(app)).toBe('');
+    expect(app.main().textContent).toContain('No tienes permiso');
+  });
+
   it('another failure is explained and can be retried', async () => {
     const app = await open({ [GET]: [problem(403, 'forbidden')] });
     expect(status(app)).toBe('');
