@@ -109,7 +109,8 @@ h1:focus { outline: none; }
 .load-status small { overflow-wrap: anywhere; }
 .load-error { margin: 0; color: var(--danger); }
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-bottom: 12px; }
-.toolbar .field { flex: 1 1 140px; max-width: 280px; }
+/* En rem: al agrandar el texto, o en un móvil, cada filtro pasa a su línea en vez de cortar la opción elegida */
+.toolbar .field { flex: 1 1 14rem; max-width: 20rem; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 /* Formularios y botones: 44 px de alto como mínimo para poder pulsarlos con el dedo */
