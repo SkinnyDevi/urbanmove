@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, CancelledError, UserFacingError } from '../../src/application/apiError';
 import { h, replaceChildren, select, type Props } from '../../src/interfaces/ui/dom';
-import { allValid, field, submit, whileBusy } from '../../src/interfaces/ui/forms';
+import { allValid, createForm, field, submit, whileBusy } from '../../src/interfaces/ui/forms';
 import { duration, money, stopwatch, when } from '../../src/interfaces/ui/labels';
 import { Notifier } from '../../src/interfaces/ui/notifier';
 import { ManualTime } from '../doubles';
@@ -342,6 +342,27 @@ describe('sending a form', () => {
 
     expect([location, zone, zoneCode].map(({ control }) => control.getAttribute('aria-invalid'))).toEqual(['true', 'false', 'true']);
     expect(notified).toEqual([]);
+  });
+
+  it('a form never reloads the page, even if what it does fails', () => {
+    const sent: HTMLFormElement[] = [];
+    const form = createForm((element) => void sent.push(element), h('button', { type: 'submit' }, 'Enviar'));
+    const broken = createForm(() => {
+      throw new Error('bug');
+    });
+    document.body.append(form, broken);
+    const submitEvent = () => new Event('submit', { cancelable: true });
+    const [event, brokenEvent] = [submitEvent(), submitEvent()];
+    const reported = (error: ErrorEvent) => error.preventDefault();
+    window.addEventListener('error', reported);
+
+    form.dispatchEvent(event);
+    broken.dispatchEvent(brokenEvent);
+    window.removeEventListener('error', reported);
+
+    expect(sent).toEqual([form]);
+    expect(form.noValidate).toBe(true);
+    expect([event.defaultPrevented, brokenEvent.defaultPrevented]).toEqual([true, true]);
   });
 });
 

@@ -1,7 +1,7 @@
 /** Piezas comunes de los formularios: campo con su error accesible, envío y bloqueo de los controles mientras dura. */
 import { ApiError } from '../../application/apiError';
 import { knownField } from '../../application/problem';
-import { h } from './dom';
+import { h, type Child } from './dom';
 import type { Notifier } from './notifier';
 
 export type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
@@ -45,6 +45,17 @@ export function allValid(checks: ReadonlyArray<readonly [Field, string | null]>)
   const firstInvalid = checks.find(([, problem]) => problem !== null);
   firstInvalid?.[0].control.focus();
   return firstInvalid === undefined;
+}
+
+/** Formulario que nunca recarga la página: el envío del navegador se anula antes de llamar a `onSubmit`, valide o no. */
+export function createForm(onSubmit: (form: HTMLFormElement) => void, ...children: Child[]): HTMLFormElement {
+  // La validación del navegador impediría llegar a la de la app y sus mensajes.
+  const form = h('form', { novalidate: true }, ...children);
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    onSubmit(form);
+  });
+  return form;
 }
 
 export interface Submission {
