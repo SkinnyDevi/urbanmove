@@ -64,8 +64,8 @@ export function isActiveReservation(reservation: Reservation): reservation is Ac
 }
 
 /** La canceló el sistema al compensar una carrera con un viaje: su motivo es técnico y no se enseña. */
-export function cancelledBySystem(reservation: Reservation): boolean {
-  return reservation.cancellationReason?.startsWith(SYSTEM_COMPENSATION) ?? false;
+export function cancelledBySystem({ cancellationReason }: Pick<Reservation, 'cancellationReason'>): boolean {
+  return cancellationReason?.startsWith(SYSTEM_COMPENSATION) ?? false;
 }
 
 /** El motivo es opcional: se valida solo si la persona ha escrito alguno, y recortado, como hace reservations. */

@@ -40,6 +40,7 @@ describe('reservation', () => {
     expect(cancelledBySystem(cancelledReservation({ cancellationReason: 'SYSTEM_COMPENSATION: ride started' }))).toBe(true);
     expect(cancelledBySystem(cancelledReservation())).toBe(false);
     expect(cancelledBySystem(activeReservation())).toBe(false);
+    expect(cancelledBySystem({ cancellationReason: 'SYSTEM_COMPENSATION: x' })).toBe(true);
   });
 
   it('accepts a reason of up to 280 characters that is not reserved for the system', () => {
