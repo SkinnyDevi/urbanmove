@@ -112,15 +112,6 @@ describe('a save without a clear answer', () => {
     },
   );
 
-  it('nor if only part of them are there', async () => {
-    const latest = profile({ homeZoneId: 'vegueta', version: 3 });
-    const { workflow } = setUp({ reads: [latest], updates: [reason] });
-
-    const result = await workflow.save({ profile: profile() }, { ...desired, phone: null });
-
-    expect(result).toMatchObject({ kind: 'unknown', profile: latest, draft: { homeZoneId: 'vegueta', phone: null } });
-  });
-
   it('nor if it cannot be checked, and nothing written is lost', async () => {
     const { workflow } = setUp({ reads: [failure(503, 'dependency-unavailable')], updates: [reason] });
 
@@ -168,7 +159,7 @@ describe('a save without a clear answer', () => {
 
     const result = await workflow.save({ profile: profile(), doubtful }, editable(profile()));
 
-    expect(result).toMatchObject({ kind: 'unknown', reason: down, doubtful: { homeZoneId: 'tafira' } });
+    expect(result).toMatchObject({ kind: 'unknown', reason: down, draft: editable(profile()), doubtful });
     expect(sent).toEqual([]);
   });
 
@@ -176,5 +167,44 @@ describe('a save without a clear answer', () => {
     const refusal = failure(403, 'forbidden');
 
     await expect(setUp({ reads: [refusal] }).workflow.save({ profile: profile(), doubtful }, desired)).rejects.toBe(refusal);
+  });
+
+  it('is a conflict if another change was saved before checking it: the late one can no longer be applied', async () => {
+    const latest = profile({ homeZoneId: 'las-canteras', version: 3 });
+    const { workflow } = setUp({ reads: [latest], updates: [reason] });
+
+    const result = await workflow.save({ profile: profile() }, desired);
+
+    expect(result).toEqual({ kind: 'conflict', profile: latest, draft: desired, reason });
+  });
+
+  it('also if only part of the changes are there, because a save is applied as a whole', async () => {
+    const latest = profile({ homeZoneId: 'vegueta', version: 3 });
+    const { workflow } = setUp({ reads: [latest], updates: [reason] });
+
+    const result = await workflow.save({ profile: profile() }, { ...desired, phone: null });
+
+    expect(result).toMatchObject({ kind: 'conflict', profile: latest, draft: { homeZoneId: 'vegueta', phone: null } });
+  });
+
+  it.each<[string, Partial<Profile>, Partial<Profile>]>([
+    ['left in doubt', { homeZoneId: 'las-canteras' }, {}],
+    ['written later', { phone: '600 000 000' }, { phone: '611 111 111' }],
+    ['written later, emptying it', { phone: null }, { phone: '611 111 111' }],
+  ])('is a conflict, and sends nothing, if someone else changed what was %s', async (_name, changed, written) => {
+    const latest = profile({ ...changed, version: 3 });
+    const { workflow, sent } = setUp({ reads: [latest] });
+
+    const result = await workflow.save({ profile: profile(), doubtful }, { ...desired, ...written });
+
+    expect(result).toEqual({ kind: 'conflict', profile: latest, draft: { ...desired, ...written }, reason: undefined });
+    expect(sent).toEqual([]);
+  });
+
+  it('is not one if what they saved is what the user wants', async () => {
+    const { workflow, sent } = setUp({ reads: [profile({ phone: null, version: 3 })], updates: [profile({ version: 4 })] });
+
+    expect(await workflow.save({ profile: profile(), doubtful }, { ...desired, phone: null })).toMatchObject({ kind: 'saved' });
+    expect(sent).toEqual([{ homeZoneId: 'vegueta', phone: null, version: 3 }]);
   });
 });

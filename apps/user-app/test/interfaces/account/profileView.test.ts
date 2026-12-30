@@ -1,6 +1,6 @@
 /** Perfil: la espera tras el alta, el formulario y que nunca se pierda lo escrito. */
 import { afterEach, describe, expect, it } from 'vitest';
-import type { ProfileUpdate } from '../../../src/domain/profile';
+import type { ProfileChanges, ProfileUpdate } from '../../../src/domain/profile';
 import { hangingReply, json, problem, settle, type Call, type Reply } from '../../doubles';
 import { CORRELATION_ID, jwt, profile } from '../../fixtures';
 import { SESSION_WATCH, start, type Backend } from './harness';
@@ -210,34 +210,96 @@ describe('when the save gets no answer', () => {
     expect([app.alert(), app.notices()[0]]).toEqual(['', expect.stringContaining('Perfil guardado.')]);
   });
 
-  it('what the user goes back to is what ends up saved, even if the service applies the change late', async () => {
+  /** profiles como es: comprueba la versión, la sube con cada cambio y puede aplicar tarde lo que no llegó a contestar. */
+  const service = () => {
     let stored = profile();
+    const unanswered: Call[] = [];
     const read = () => json(200, stored);
+    const change = (changes: ProfileChanges) => {
+      stored = { ...stored, ...changes, version: stored.version + 1 };
+    };
     const apply = ({ init }: Call) => {
       const { version, ...changes } = JSON.parse(String(init.body)) as ProfileUpdate;
       if (version !== stored.version) {
         return problem(409, 'concurrent-update');
       }
-      stored = { ...stored, ...changes, version: version + 1 };
+      change(changes);
       return read();
     };
-    let applyLate: () => void = () => undefined;
-    const late = (call: Call) => {
-      applyLate = () => void apply(call);
+    const hang = (call: Call) => {
+      unanswered.push(call);
       return hangingReply(call);
     };
-    const app = await open({ [GET]: [read, read, read], [PATCH]: [late, apply] });
-    app.fill({ 'Zona habitual': 'vegueta' });
+    const backend = { [GET]: Array.from({ length: 6 }, () => read), [PATCH]: [hang, apply, apply] };
+    return { backend, change, applyLate: () => unanswered.forEach(apply), stored: () => stored };
+  };
+  const ZONE = 'Zona habitual';
+  const saveInDoubt = async (backend: Backend, meanwhile: () => void = () => undefined) => {
+    const app = await open(backend);
+    app.fill({ [ZONE]: 'vegueta' });
     await app.press('Guardar');
+    meanwhile();
     await app.time.advance(3000);
+    return app;
+  };
+
+  it('what the user goes back to is what ends up saved, even if the service applies the change late', async () => {
+    const { backend, applyLate, stored } = service();
+    const app = await saveInDoubt(backend);
 
     applyLate();
-    expect(stored.homeZoneId).toBe('vegueta');
-    app.fill({ 'Zona habitual': 'tafira' });
+    expect(stored().homeZoneId).toBe('vegueta');
+    app.fill({ [ZONE]: 'tafira' });
     await app.press('Guardar');
 
-    expect([stored.homeZoneId, stored.version]).toEqual(['tafira', 4]);
+    expect([stored().homeZoneId, stored().version]).toEqual(['tafira', 4]);
     expect(app.notices()[0]).toContain('Perfil guardado.');
+  });
+
+  it('and also if it tries to apply it after the user has gone back', async () => {
+    const { backend, applyLate, stored } = service();
+    const app = await saveInDoubt(backend);
+
+    app.fill({ [ZONE]: 'tafira' });
+    await app.press('Guardar');
+    applyLate();
+
+    expect(stored().homeZoneId).toBe('tafira');
+  });
+
+  it('saving again does not overwrite without a word what another device has saved in the same field', async () => {
+    const { backend, change, stored } = service();
+    const app = await saveInDoubt(backend);
+    change({ homeZoneId: 'las-canteras' });
+
+    await app.press('Guardar');
+    expect(app.alert()).toContain('Se ha guardado otro cambio en tu perfil');
+    expect([stored().homeZoneId, app.control<HTMLSelectElement>(ZONE).value]).toEqual(['las-canteras', 'vegueta']);
+    await app.press('Guardar');
+
+    expect(stored().homeZoneId).toBe('vegueta');
+  });
+
+  it('nor in one written during the doubt', async () => {
+    const { backend, change, stored } = service();
+    const app = await saveInDoubt(backend);
+    change({ phone: '600 000 000' });
+    app.fill({ [PHONE]: '611 111 111' });
+
+    await app.press('Guardar');
+
+    expect(app.alert()).toContain('Se ha guardado otro cambio en tu perfil');
+    expect([stored().phone, app.control(PHONE).value]).toEqual(['600 000 000', '611 111 111']);
+  });
+
+  it('nor if it was saved before the check, and then there is no doubt', async () => {
+    const { backend, change, stored } = service();
+    const app = await saveInDoubt(backend, () => change({ homeZoneId: 'las-canteras' }));
+
+    expect(app.alert()).toContain('Se ha guardado otro cambio en tu perfil');
+    expect(app.alert()).toContain(CORRELATION_ID);
+    expect(app.alert()).not.toContain('No sabemos');
+    expect(stored().homeZoneId).toBe('las-canteras');
   });
 });
 

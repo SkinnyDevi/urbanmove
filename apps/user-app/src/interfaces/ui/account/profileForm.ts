@@ -34,7 +34,7 @@ export function profileForm({ profile, workflow, zones, notifier, signal }: Prof
     if (result.kind === 'saved') {
       notifier.ok('Perfil guardado.');
     } else if (result.kind === 'conflict') {
-      alert.show(h('p', {}, CONFLICT), supportCode(result.reason.correlationId));
+      alert.show(h('p', {}, CONFLICT), supportCode(result.reason?.correlationId));
     } else {
       alert.showError(result.reason, h('p', {}, UNKNOWN));
     }

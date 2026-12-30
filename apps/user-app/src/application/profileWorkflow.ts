@@ -1,6 +1,6 @@
 /** Guardar el perfil propio sin pisar ni perder ningún cambio. */
 import { changesBetween, type EditableProfile, type Profile, type ProfileChanges } from '../domain/profile';
-import { ApiError } from './apiError';
+import { ApiError, isDoubtful } from './apiError';
 import type { ProfileEditor, ProfileReader } from './ports/accountPorts';
 import type { RequestOptions } from './ports/devicePorts';
 
@@ -15,16 +15,15 @@ export interface Editing {
 /** Cuando no se ha guardado, `draft` es lo que debe quedar en el formulario: lo escrito sobre el perfil recién leído. */
 interface Unsaved extends Editing {
   draft: EditableProfile;
-  reason: ApiError;
 }
 
 export type SaveResult =
   | { kind: 'saved'; profile: Profile }
   | { kind: 'unchanged' }
   /** Alguien guardó antes desde otro sitio. */
-  | ({ kind: 'conflict' } & Unsaved)
+  | ({ kind: 'conflict'; reason?: ApiError } & Unsaved)
   /** No hubo respuesta clara y no consta que los cambios estén guardados, pero pueden estarlo o llegar a estarlo. */
-  | ({ kind: 'unknown'; doubtful: ProfileChanges } & Unsaved);
+  | ({ kind: 'unknown'; doubtful: ProfileChanges; reason: ApiError } & Unsaved);
 
 export class ProfileWorkflow {
   constructor(private readonly profiles: ProfileReader & ProfileEditor) {}
@@ -32,7 +31,7 @@ export class ProfileWorkflow {
   async save({ profile, doubtful = {} }: Editing, desired: EditableProfile, options: RequestOptions = {}): Promise<SaveResult> {
     const typed = changesBetween(profile, desired);
     if (!isEmpty(doubtful)) {
-      return this.saveInDoubt(profile, { ...valuesOf(doubtful, desired), ...typed }, options);
+      return this.saveInDoubt({ profile, doubtful }, { ...valuesOf(doubtful, desired), ...typed }, options);
     }
     return isEmpty(typed) ? { kind: 'unchanged' } : this.send(profile, typed, options);
   }
@@ -41,35 +40,34 @@ export class ProfileWorkflow {
    * Lo que quedó en duda se envía aunque ya coincida con lo guardado: al subir la versión, el envío anterior deja de poder
    * aplicarse y no pisará después lo que la persona ve ahora.
    */
-  private async saveInDoubt(known: Profile, changes: ProfileChanges, options: RequestOptions): Promise<SaveResult> {
+  private async saveInDoubt(editing: Required<Editing>, changes: ProfileChanges, options: RequestOptions): Promise<SaveResult> {
     let latest: Profile;
     try {
       latest = await this.profiles.mine(options);
     } catch (error) {
       if (error instanceof ApiError && error.isTransient()) {
-        return unknown(known, changes, error);
+        // No se ha enviado nada nuevo: la duda sigue siendo la que era.
+        return { kind: 'unknown', ...editing, draft: draftOf(editing.profile, changes), reason: error };
       }
       throw error;
     }
-    return this.send(latest, changes, options);
+    return changedByOthers(editing, latest, changes) ? conflict(latest, changes) : this.send(latest, changes, options);
   }
 
   private async send(base: Profile, changes: ProfileChanges, options: RequestOptions): Promise<SaveResult> {
     try {
       return { kind: 'saved', profile: await this.profiles.update({ ...changes, version: base.version }, options) };
     } catch (error) {
-      if (!(error instanceof ApiError) || !(isConflict(error) || error.isTransient())) {
+      if (!isDoubtful(error)) {
         throw error;
       }
       const latest = await this.reread(error, options);
-      if (latest && latest.version !== base.version && isEmpty(changesBetween(latest, draftOf(latest, changes)))) {
-        // También un conflicto puede ser un éxito: el del intento anterior, cuya respuesta se perdió.
-        return { kind: 'saved', profile: latest };
+      if (!latest || latest.version === base.version) {
+        return { kind: 'unknown', profile: latest ?? base, draft: draftOf(base, changes), doubtful: changes, reason: error };
       }
-      if (latest && isConflict(error)) {
-        return { kind: 'conflict', profile: latest, draft: draftOf(latest, changes), reason: error };
-      }
-      return unknown(latest ?? base, changes, error);
+      // Con otra versión guardada, este envío ya se aplicó o no podrá aplicarse; y se aplica entero, así que una parte no basta.
+      const isApplied = isEmpty(changesBetween(latest, draftOf(latest, changes)));
+      return isApplied ? { kind: 'saved', profile: latest } : conflict(latest, changes, error);
     }
   }
 
@@ -94,8 +92,17 @@ export function editable(profile: Profile): EditableProfile {
   return { fullName, phone, preferredVehicleType, homeZoneId, notificationsEnabled };
 }
 
-function unknown(profile: Profile, changes: ProfileChanges, reason: ApiError): SaveResult {
-  return { kind: 'unknown', profile, draft: draftOf(profile, changes), doubtful: changes, reason };
+function conflict(profile: Profile, changes: ProfileChanges, reason?: ApiError): SaveResult {
+  return { kind: 'conflict', profile, draft: draftOf(profile, changes), reason };
+}
+
+/** Lo que se va a enviar pisaría un valor que la persona no ha visto: ni el que conocía, ni el que dejó en duda, ni el que quiere. */
+function changedByOthers({ profile, doubtful }: Required<Editing>, latest: Profile, changes: ProfileChanges): boolean {
+  const found = Object.entries(changesBetween(profile, latest));
+  return found.some(([name, value]) => {
+    const field = name as keyof EditableProfile;
+    return field in changes && value !== changes[field] && value !== doubtful[field];
+  });
 }
 
 function draftOf(profile: Profile, changes: ProfileChanges): EditableProfile {
