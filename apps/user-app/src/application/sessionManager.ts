@@ -78,11 +78,13 @@ export class SessionManager {
     this.notify({ kind: 'closed', reason });
   }
 
-  /** Un servicio ha rechazado este token; se ignora si es la respuesta tardía de una sesión anterior. */
-  reject(token: string): void {
-    if (token === this.token()) {
-      this.close('rejected');
+  /** Un servicio ha rechazado este token: cierra la sesión, o devuelve false si el token es de una sesión anterior. */
+  reject(token: string): boolean {
+    if (token !== this.token()) {
+      return false;
     }
+    this.close('rejected');
+    return true;
   }
 
   private begin(session: Session): void {

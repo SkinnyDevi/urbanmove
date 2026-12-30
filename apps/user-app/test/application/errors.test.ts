@@ -87,7 +87,14 @@ describe('what the user reads', () => {
 
   it('says nothing about a cancellation or about a closed session, which has its own notice', () => {
     expect(errorNotice(new CancelledError())).toBeNull();
-    expect(errorNotice(apiError(401, 'unauthorized'))).toBeNull();
+    expect(errorNotice(new ApiError({ status: 401, problem: { kind: 'unauthorized' }, correlationId: 'c', closedSession: true }))).toBeNull();
+  });
+
+  it('shows a 401 that has not closed any session, as nobody else will tell', () => {
+    expect(errorNotice(apiError(401, 'unauthorized'))).toEqual({
+      message: 'La sesión no es válida. Vuelve a entrar.',
+      correlationId: CORRELATION_ID,
+    });
   });
 
   it('shows as they are the messages written by the app, and hides any other error', () => {
@@ -99,13 +106,6 @@ describe('what the user reads', () => {
 });
 
 describe('api error', () => {
-  it('a wrong password does not close the session, any other 401 does', () => {
-    expect(apiError(401, 'invalid-credentials').closesSession()).toBe(false);
-    expect(apiError(401, 'unauthorized').closesSession()).toBe(true);
-    expect(new ApiError({ status: 401, problem: problemFrom(401, {}), correlationId: 'c' }).closesSession()).toBe(true);
-    expect(apiError(403, 'forbidden').closesSession()).toBe(false);
-  });
-
   it.each([
     [0, true],
     [408, true],

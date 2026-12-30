@@ -122,9 +122,9 @@ describe('closing the session', () => {
     const current = jwt();
     session.open(current);
 
-    session.reject(previous);
+    expect(session.reject(previous)).toBe(false);
     expect(session.current()).not.toBeNull();
-    session.reject(current);
+    expect(session.reject(current)).toBe(true);
 
     expect(changes.at(-1)).toEqual({ kind: 'closed', reason: 'rejected' });
   });

@@ -113,21 +113,29 @@ export async function settle(): Promise<void> {
   }
 }
 
+export interface FakeClientOptions {
+  token?: string | null;
+  /** Entre 0 y 1: el reparto de los reintentos. */
+  random?: number;
+}
+
 /** HttpClient de verdad sobre un fetch falso, para probar cualquier adaptador y ver lo que envía. */
-export function httpClient(replies: Reply[], token: string | null = 'the-token') {
+export function httpClient(replies: Reply[], { token = 'the-token', random = 0.5 }: FakeClientOptions = {}) {
   const time = new ManualTime();
   const { fetchFn, calls } = fakeFetch(replies);
   const rejectedTokens: string[] = [];
+  /** Se puede cambiar a mitad de la prueba, como cuando entra otra persona. */
+  const session = {
+    current: token,
+    token: () => session.current,
+    reject: (rejected: string) => {
+      rejectedTokens.push(rejected);
+      return rejected === session.current;
+    },
+  };
   const clock = new ServerClock(() => time.now().getTime());
-  const http = new HttpClient({
-    fetchFn,
-    session: { token: () => token, reject: (rejected) => void rejectedTokens.push(rejected) },
-    clock,
-    scheduler: time,
-    newId: () => CORRELATION_ID,
-    random: () => 0.5,
-  });
-  return { http, calls, time, clock, rejectedTokens };
+  const http = new HttpClient({ fetchFn, session, clock, scheduler: time, newId: () => CORRELATION_ID, random: () => random });
+  return { http, calls, time, clock, session, rejectedTokens };
 }
 
 export function headersOf(call: Call): Record<string, string> {

@@ -2,14 +2,14 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError, CancelledError } from '../../src/application/apiError';
 import type { HttpRequest } from '../../src/infrastructure/httpClient';
-import { hangingReply, headersOf, httpClient, json, noContent, problem, type Reply } from '../doubles';
+import { hangingReply, headersOf, httpClient, json, noContent, problem, type FakeClientOptions, type Reply } from '../doubles';
 import { CORRELATION_ID } from '../fixtures';
 
 const GET: HttpRequest = { method: 'GET', path: '/api/x' };
 
 /** Envía la petición dejando pasar los timeouts y las pausas, y devuelve el resultado o el error. */
-async function outcome(replies: Reply[], request: HttpRequest = GET, token?: string | null) {
-  const client = httpClient(replies, token);
+async function outcome(replies: Reply[], request: HttpRequest = GET, options?: FakeClientOptions) {
+  const client = httpClient(replies, options);
   const settled = client.http.send(request).catch((error: unknown) => error);
   await client.time.advance(60_000);
   return { ...client, result: await settled };
@@ -41,7 +41,7 @@ describe('what is sent', () => {
 
   it('no Authorization and no Content-Type when they do not apply', async () => {
     const anonymous = await outcome([json(200, {})], { ...GET, anonymous: true });
-    const signedOut = await outcome([json(200, {})], GET, null);
+    const signedOut = await outcome([json(200, {})], GET, { token: null });
 
     for (const { calls } of [anonymous, signedOut]) {
       expect(Object.keys(headersOf(calls[0])).sort()).toEqual(['Accept', 'X-Correlation-Id']);
@@ -81,11 +81,24 @@ describe('what comes back', () => {
   it('a 401 rejects the token it was sent with, unless the problem is the password', async () => {
     const expired = await outcome([problem(401, 'unauthorized')]);
     const wrongPassword = await outcome([problem(401, 'invalid-credentials')]);
-    const anonymous = await outcome([problem(401, 'unauthorized')], { ...GET, anonymous: true });
 
     expect(expired.rejectedTokens).toEqual(['the-token']);
+    expect(expired.result).toMatchObject({ status: 401, closedSession: true });
     expect(wrongPassword.rejectedTokens).toEqual([]);
-    expect(anonymous.rejectedTokens).toEqual([]);
+    expect(wrongPassword.result).toMatchObject({ status: 401, closedSession: false });
+  });
+
+  it('a 401 to an anonymous request closes no session, so it is an error to show', async () => {
+    const { result, rejectedTokens } = await outcome([problem(401, 'unauthorized')], { ...GET, anonymous: true });
+
+    expect(rejectedTokens).toEqual([]);
+    expect(result).toMatchObject({ status: 401, closedSession: false });
+  });
+
+  it('a 401 that arrives when its session is already over is a cancellation', async () => {
+    const { http, session } = httpClient([() => ((session.current = 'another-token'), problem(401, 'unauthorized'))]);
+
+    await expect(http.send(GET)).rejects.toThrow(CancelledError);
   });
 
   it('every response, also an error, sets the server time', async () => {
@@ -141,12 +154,10 @@ describe('retries', () => {
   });
 
   it.each([
-    ['is respected', '2', 2000],
-    ['is limited to five seconds', '3600', 5000],
-    ['never shortens the normal pause', '0', 225],
-    ['is ignored when it is a date', 'Tue, 01 Dec 2026 12:00:00 GMT', 225],
-  ])('Retry-After %s', async (_name, retryAfter, pause) => {
-    const { http, calls, time } = httpClient([problem(503, 'dependency-unavailable', {}, { 'Retry-After': retryAfter }), json(200, 'ok')]);
+    [0, 150],
+    [1, 300],
+  ])('the pauses are spread at random between half and the whole of their limit (%d)', async (random, pause) => {
+    const { http, calls, time } = httpClient([down(), json(200, 'ok')], { random });
 
     const result = http.send(GET);
     await time.advance(pause - 1);
@@ -154,6 +165,48 @@ describe('retries', () => {
     await time.advance(1);
 
     await expect(result).resolves.toBe('ok');
+  });
+
+  const downFor = (retryAfter: string) => problem(503, 'dependency-unavailable', {}, { 'Retry-After': retryAfter });
+
+  it.each([
+    ['is respected', '2', 2000],
+    ['is respected up to five seconds', '5', 5000],
+    ['never shortens the normal pause', '0', 225],
+    ['is ignored when it is a date', 'Tue, 01 Dec 2026 12:00:00 GMT', 225],
+  ])('Retry-After %s', async (_name, retryAfter, pause) => {
+    const { http, calls, time } = httpClient([downFor(retryAfter), json(200, 'ok')]);
+
+    const result = http.send(GET);
+    await time.advance(pause - 1);
+    expect(calls).toHaveLength(1);
+    await time.advance(1);
+
+    await expect(result).resolves.toBe('ok');
+  });
+
+  it.each([['another-token'], [null]])('is never signed with the token of another session (%s)', async (token) => {
+    const { http, calls, time, session } = httpClient([down(), json(200, {})]);
+
+    const result = expect(http.send({ method: 'POST', path: '/api/x', idempotencyKey: 'key-1' })).rejects.toThrow(CancelledError);
+    await time.advance(100);
+    session.current = token;
+    await time.advance(60_000);
+
+    await result;
+    expect(calls).toHaveLength(1);
+  });
+
+  it('an anonymous request does not depend on the session', async () => {
+    const { http, calls, time, session } = httpClient([down(), json(200, 'ok')]);
+
+    const result = http.send({ ...GET, anonymous: true });
+    await time.advance(100);
+    session.current = 'another-token';
+    await time.advance(1000);
+
+    await expect(result).resolves.toBe('ok');
+    expect(headersOf(calls[1]).Authorization).toBeUndefined();
   });
 });
 

@@ -67,7 +67,7 @@ describe('notifier', () => {
     const { notifier, text } = setUp();
 
     await notifier.guard(() => Promise.reject(new CancelledError()));
-    notifier.error(new ApiError({ status: 401, problem: { kind: 'unauthorized' }, correlationId: 'c' }));
+    notifier.error(new ApiError({ status: 401, problem: { kind: 'unauthorized' }, correlationId: 'c', closedSession: true }));
 
     expect(text()).toBe('');
   });

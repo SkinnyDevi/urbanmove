@@ -2,7 +2,7 @@
 import { InvalidSessionError } from '../domain/session';
 import { problemMessage, type Problem } from './problem';
 
-interface ApiFailure {
+export interface ApiFailure {
   /** 0 si no hubo respuesta. */
   status: number;
   problem: Problem;
@@ -10,6 +10,8 @@ interface ApiFailure {
   /** Texto técnico en inglés, solo para diagnóstico. */
   detail?: string;
   retryAfterSeconds?: number;
+  /** true si por este 401 se ha cerrado la sesión, que ya tiene su propio aviso. */
+  closedSession?: boolean;
 }
 
 export class ApiError extends Error {
@@ -17,6 +19,7 @@ export class ApiError extends Error {
   readonly problem: Problem;
   readonly correlationId: string;
   readonly retryAfterSeconds: number | undefined;
+  readonly closedSession: boolean;
 
   constructor(failure: ApiFailure) {
     super(failure.detail ?? `${failure.problem.kind} (HTTP ${failure.status})`);
@@ -24,6 +27,7 @@ export class ApiError extends Error {
     this.problem = failure.problem;
     this.correlationId = failure.correlationId;
     this.retryAfterSeconds = failure.retryAfterSeconds;
+    this.closedSession = failure.closedSession ?? false;
   }
 
   static network(correlationId: string, detail: string): ApiError {
@@ -35,17 +39,12 @@ export class ApiError extends Error {
     return this.status === 0 || this.status === 408 || this.status === 429 || this.status >= 500;
   }
 
-  /** Equivocarse de contraseña también es un 401, pero no significa que la sesión haya dejado de valer. */
-  closesSession(): boolean {
-    return this.status === 401 && this.problem.kind !== 'invalid-credentials';
-  }
-
   userMessage(): string {
     return problemMessage(this.problem);
   }
 }
 
-/** La persona salió de la pantalla o cerró la sesión: no es un fallo y no se enseña. */
+/** La persona salió de la pantalla o la sesión con la que se pidió ya no es la actual: no es un fallo y no se enseña. */
 export class CancelledError extends Error {
   constructor() {
     super('cancelled');
@@ -62,7 +61,7 @@ export interface ErrorNotice {
 
 /** Qué enseñar de un error, o null si no hay nada que decir (cancelación, o sesión cerrada, que ya tiene su aviso). */
 export function errorNotice(error: unknown): ErrorNotice | null {
-  if (error instanceof CancelledError || (error instanceof ApiError && error.closesSession())) {
+  if (error instanceof CancelledError || (error instanceof ApiError && error.closedSession)) {
     return null;
   }
   if (error instanceof ApiError) {
