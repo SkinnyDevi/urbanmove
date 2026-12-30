@@ -53,7 +53,7 @@ export class BrowserAddressBar implements AddressBar {
 /** Pantalla a la que volver tras la entrada. */
 interface Destination {
   link: string;
-  /** De quién era la sesión en la que se veía; null si se pidió sin sesión, y entonces vale para cualquiera. */
+  /** Última persona que tuvo sesión en la pestaña; null si no ha habido ninguna, y entonces vale para cualquiera. */
   userId: string | null;
 }
 
@@ -63,6 +63,8 @@ export class Router {
   private shownAddress: string | null = null;
   private shownBefore = false;
   private returnTo: Destination | null = null;
+  /** Se conserva al cerrar la sesión: con el botón Atrás se puede volver después a las direcciones de esa persona. */
+  private lastUserId: string | null = null;
 
   constructor(private readonly options: RouterOptions) {
     const paths = options.routes.map((route) => route.path);
@@ -74,11 +76,8 @@ export class Router {
 
   start(): void {
     this.options.address.onChange(() => this.onAddressChange());
-    let userId = this.options.session.current()?.userId ?? null;
-    this.options.session.subscribe((change) => {
-      this.onSessionChange(change, userId);
-      userId = change.kind === 'opened' ? change.session.userId : null;
-    });
+    this.lastUserId = this.options.session.current()?.userId ?? null;
+    this.options.session.subscribe((change) => this.onSessionChange(change));
     this.resolve();
   }
 
@@ -89,8 +88,10 @@ export class Router {
     }
   }
 
-  private onSessionChange(change: SessionChange, previousUserId: string | null): void {
-    if (change.kind === 'closed') {
+  private onSessionChange(change: SessionChange): void {
+    if (change.kind === 'opened') {
+      this.lastUserId = change.session.userId;
+    } else {
       this.leave();
       this.returnTo = null;
       if (change.reason === 'logout' || change.reason === 'account-closed') {
@@ -98,16 +99,15 @@ export class Router {
         return;
       }
     }
-    this.resolve(previousUserId);
+    this.resolve();
   }
 
-  /** `previousUserId`: de quién era la sesión que se acaba de cerrar con esta dirección a la vista. */
-  private resolve(previousUserId: string | null = null): void {
+  private resolve(): void {
     const address = parseHash(this.options.address.read());
     const match = matchRoute(this.options.routes, address.path);
     const session = this.options.session.current();
     if (match?.route.access === 'signed-in' && !session) {
-      this.returnTo = { link: this.options.address.read() || links.home(), userId: previousUserId };
+      this.returnTo = { link: this.options.address.read() || links.home(), userId: this.lastUserId };
     }
     const redirection = match && this.redirectionFor(match.route, address.path, session);
     if (redirection) {

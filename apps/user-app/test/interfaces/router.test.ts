@@ -202,17 +202,36 @@ describe('router', () => {
       expect(address.read()).toBe('#/');
     });
 
-    it('an address opened after the session ended is for whoever logs in', async () => {
+    it.each([
+      ['another person', 'expired', 'usr-0008', '#/'],
+      ['another person', 'logout', 'usr-0008', '#/'],
+      ['the same person', 'expired', USER_ID, '#/historial'],
+    ] as const)('an address reached with Back after the session ended is only for its owner (%s, %s)', async (_name, reason, sub, expected) => {
       const { address, session } = await start();
-      session.close('logout');
+      session.close(reason);
       await settle();
 
       address.goTo(links.history());
       await settle();
-      session.open(jwt({ sub: 'usr-0008' }));
+      expect(address.read()).toBe('#/entrar');
+      session.open(jwt({ sub }));
       await settle();
 
-      expect(address.read()).toBe('#/historial');
+      expect(address.read()).toBe(expected);
+    });
+
+    it('the last person is the last one who logged in, not the one of the start', async () => {
+      const { address, session } = await start();
+      session.open(jwt({ sub: 'usr-0008' }));
+      session.close('expired');
+      await settle();
+
+      address.goTo(links.history());
+      await settle();
+      session.open(jwt());
+      await settle();
+
+      expect(address.read()).toBe('#/');
     });
 
     it('returns only once to where the user was going', async () => {
