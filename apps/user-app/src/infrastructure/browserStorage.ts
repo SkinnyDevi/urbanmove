@@ -1,0 +1,71 @@
+/** Lo que la app guarda en el navegador: el token (solo en la pestaña) y la marca de baja a medias (persistente). */
+import type { ClosureMarks, TokenStore } from '../application/ports/devicePorts';
+
+const TOKEN_KEY = 'urbanmove.user.token';
+const CLOSURE_PREFIX = 'urbanmove.user.closure.';
+
+/** Si el navegador bloquea el almacenamiento, lo que no se puede escribir se guarda en memoria y se pierde al recargar. */
+export class TolerantStorage {
+  private readonly unsaved = new Map<string, string>();
+
+  constructor(private readonly storage: () => Storage) {}
+
+  get(key: string): string | null {
+    return this.unsaved.get(key) ?? this.attempt((storage) => storage.getItem(key)) ?? null;
+  }
+
+  set(key: string, value: string): void {
+    this.unsaved.set(key, value);
+    this.attempt((storage) => {
+      storage.setItem(key, value);
+      this.unsaved.delete(key);
+    });
+  }
+
+  remove(key: string): void {
+    this.unsaved.delete(key);
+    this.attempt((storage) => storage.removeItem(key));
+  }
+
+  private attempt<T>(use: (storage: Storage) => T): T | undefined {
+    try {
+      return use(this.storage());
+    } catch {
+      return undefined;
+    }
+  }
+}
+
+/** En sessionStorage: se borra al cerrar la pestaña. */
+export class StoredToken implements TokenStore {
+  constructor(private readonly storage: TolerantStorage) {}
+
+  load(): string | null {
+    return this.storage.get(TOKEN_KEY);
+  }
+
+  save(token: string): void {
+    this.storage.set(TOKEN_KEY, token);
+  }
+
+  clear(): void {
+    this.storage.remove(TOKEN_KEY);
+  }
+}
+
+/** En localStorage y por persona: sobrevive a recargas, a cerrar la pestaña y a que entre otra cuenta. */
+export class StoredClosureMarks implements ClosureMarks {
+  constructor(private readonly storage: TolerantStorage) {}
+
+  mark(userId: string): void {
+    this.storage.set(CLOSURE_PREFIX + userId, 'pending');
+  }
+
+  isMarked(userId: string): boolean {
+    return this.storage.get(CLOSURE_PREFIX + userId) !== null;
+  }
+
+  clear(userId: string): void {
+    this.storage.remove(CLOSURE_PREFIX + userId);
+  }
+}
