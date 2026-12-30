@@ -1,15 +1,13 @@
 /** Un evento de history contado en español. Su payload es libre: lo que falte o no se entienda se omite. */
 import { payloadMoney, payloadNumber, payloadText, type ActivityEvent } from '../../../domain/activity';
 import { VEHICLE_TYPES } from '../../../domain/fleet';
+import { cancelledBySystem } from '../../../domain/reservation';
 import { h } from '../dom';
 import { duration, money, VEHICLE_TYPE, when } from '../labels';
+import { details } from '../pieces';
 import { ACTIVITY, OTHER_ACTIVITY } from './labels';
-import { facts, type ZoneLabel } from './pieces';
 
-/** Así marca reservations las cancelaciones que hace él mismo: el resto del motivo es técnico y no se enseña. */
-const SYSTEM_COMPENSATION = 'SYSTEM_COMPENSATION:';
-
-export function activityItem(event: ActivityEvent, zone: ZoneLabel): HTMLLIElement {
+export function activityItem(event: ActivityEvent, zone: (zoneId: string) => HTMLElement): HTMLLIElement {
   const text = ACTIVITY[event.eventType] ?? OTHER_ACTIVITY;
   const cost = payloadMoney(event, 'preliminaryCost');
   const seconds = payloadNumber(event, 'durationSeconds');
@@ -18,7 +16,7 @@ export function activityItem(event: ActivityEvent, zone: ZoneLabel): HTMLLIEleme
     'li',
     { class: 'card' },
     h('h3', {}, text.title),
-    facts([
+    details([
       ['Fecha', when(event.timestamp)],
       ['Vehículo', vehicle(event)],
       [text.zone, event.zoneId && zone(event.zoneId)],
@@ -37,5 +35,5 @@ function vehicle(event: ActivityEvent): string | null {
 
 function cancellationReason(event: ActivityEvent): string | null {
   const reason = payloadText(event, 'reason');
-  return reason?.startsWith(SYSTEM_COMPENSATION) ? 'La canceló el sistema porque coincidía con un viaje' : reason;
+  return cancelledBySystem({ cancellationReason: reason }) ? 'La canceló el sistema porque coincidía con un viaje' : reason;
 }

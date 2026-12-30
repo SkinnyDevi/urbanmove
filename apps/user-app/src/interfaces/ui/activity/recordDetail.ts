@@ -1,30 +1,8 @@
-/** Piezas comunes del historial y las incidencias: lista de datos, nombre de zona y detalle de algo propio leído por su id. */
+/** Detalle de algo propio leído por el id que trae la dirección: un viaje o una incidencia. */
 import { ApiError } from '../../../application/apiError';
 import type { RequestOptions } from '../../../application/ports/devicePorts';
-import { zoneName, type ZoneDirectory } from '../../../application/zoneDirectory';
 import { h, type Child, type Link } from '../dom';
 import { loadable } from '../loading';
-import { explain } from '../notifier';
-
-/** Nombres y valores; los que no tienen valor no aparecen. */
-export function facts(entries: ReadonlyArray<readonly [name: string, value: Child]>): HTMLElement {
-  const known = entries.filter(([, value]) => value !== null && value !== undefined && value !== false);
-  return h('dl', {}, ...known.flatMap(([name, value]) => [h('dt', {}, name), h('dd', {}, value)]));
-}
-
-export type ZoneLabel = (zoneId: string) => HTMLElement;
-
-/** Enseña el identificador hasta que llega el nombre: si zones va lento o falla, lo demás se ve igual. */
-export function zoneLabels(zones: Pick<ZoneDirectory, 'all'>, signal: AbortSignal): ZoneLabel {
-  return (zoneId) => {
-    const label = h('span', {}, zoneId);
-    zones.all({ signal }).then(
-      (known) => void (label.textContent = zoneName(known, zoneId)),
-      (error: unknown) => void explain(error),
-    );
-    return label;
-  };
-}
 
 export interface RecordDetail<T> {
   /** Viene de la dirección, así que no se pide nada hasta comprobar su formato. */

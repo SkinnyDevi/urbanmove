@@ -1,5 +1,6 @@
 /** Casilla para añadir la ubicación a un formulario: se pide al marcarla, se quita al desmarcarla y nunca impide enviar. */
 import type { DeviceLocator } from '../../../application/ports/devicePorts';
+import { abortableWithin } from '../../../application/waiting';
 import type { Location } from '../../../domain/fleet';
 import { h } from '../dom';
 import { field, type Field } from '../forms';
@@ -29,7 +30,6 @@ export class LocationField {
       hint: 'Ayuda a encontrar el vehículo. Solo se consulta si marcas la casilla.',
     });
     this.field.element.append(this.status);
-    options.signal.addEventListener('abort', () => this.search.abort(), { once: true });
   }
 
   /** Lo que se va a enviar. Una búsqueda sin terminar se abandona: llegaría tarde y cambiaría los datos de un reintento. */
@@ -50,7 +50,7 @@ export class LocationField {
 
   private async locate(): Promise<void> {
     const { locator, notifier } = this.options;
-    this.search = new AbortController();
+    this.search = abortableWithin(this.options.signal);
     const { signal } = this.search;
     this.status.textContent = 'Buscando tu ubicación. Mientras tanto puedes seguir escribiendo, o enviar sin ella.';
     const found = await locator.locate({ signal }).catch((error: unknown) => {

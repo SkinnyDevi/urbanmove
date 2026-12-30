@@ -4,9 +4,10 @@ import type { ZoneDirectory } from '../../../application/zoneDirectory';
 import { isActiveRide, type Ride } from '../../../domain/ride';
 import { h } from '../dom';
 import { duration, money, VEHICLE_TYPE, when } from '../labels';
+import { details, zoneLabel } from '../pieces';
 import { links, type SignedInContext } from '../routes';
 import { RIDE_STATUS } from './labels';
-import { facts, recordDetail, zoneLabels, type ZoneLabel } from './pieces';
+import { recordDetail } from './recordDetail';
 
 /** Como en rides.yaml: 64 caracteres como máximo, contando el prefijo. */
 const RIDE_ID = /^ride-[a-z0-9-]{1,59}$/;
@@ -17,7 +18,7 @@ export interface RideDetailDependencies {
 }
 
 export function rideDetailView({ rides, zones }: RideDetailDependencies, { params, signal }: SignedInContext): HTMLElement {
-  const zone = zoneLabels(zones, signal);
+  const zone = (zoneId: string) => zoneLabel(zones, zoneId, signal);
   return recordDetail({
     id: params.id,
     format: RIDE_ID,
@@ -29,7 +30,7 @@ export function rideDetailView({ rides, zones }: RideDetailDependencies, { param
   });
 }
 
-function rideCard(ride: Ride, zone: ZoneLabel): HTMLElement {
+function rideCard(ride: Ride, zone: (zoneId: string) => HTMLElement): HTMLElement {
   return h(
     'article',
     { class: 'card' },
@@ -40,7 +41,7 @@ function rideCard(ride: Ride, zone: ZoneLabel): HTMLElement {
       h('span', { class: 'badge' }, RIDE_STATUS[ride.status]),
     ),
     isActiveRide(ride) && h('p', {}, 'Este viaje sigue en curso: el coste se sabrá al terminarlo.'),
-    facts([['Origen', zone(ride.originZoneId)], ['Salida', when(ride.startedAt)], ...ending(ride, zone)]),
+    details([['Origen', zone(ride.originZoneId)], ['Salida', when(ride.startedAt)], ...ending(ride, zone)]),
     h(
       'p',
       { class: 'actions' },
@@ -50,7 +51,7 @@ function rideCard(ride: Ride, zone: ZoneLabel): HTMLElement {
   );
 }
 
-function ending(ride: Ride, zone: ZoneLabel): Parameters<typeof facts>[0] {
+function ending(ride: Ride, zone: (zoneId: string) => HTMLElement): Parameters<typeof details>[0] {
   if (isActiveRide(ride)) {
     return [];
   }

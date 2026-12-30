@@ -4,9 +4,10 @@ import type { ZoneDirectory } from '../../../application/zoneDirectory';
 import type { Incident } from '../../../domain/incident';
 import { h } from '../dom';
 import { VEHICLE_TYPE, when } from '../labels';
+import { details, zoneLabel } from '../pieces';
 import { links, type SignedInContext } from '../routes';
 import { INCIDENT_STATUS, INCIDENT_TYPE } from './labels';
-import { facts, recordDetail, zoneLabels, type ZoneLabel } from './pieces';
+import { recordDetail } from './recordDetail';
 
 const INCIDENT_ID = /^inc-[a-z0-9-]+$/;
 
@@ -16,7 +17,7 @@ export interface IncidentDetailDependencies {
 }
 
 export function incidentDetailView({ incidents, zones }: IncidentDetailDependencies, { params, signal }: SignedInContext): HTMLElement {
-  const zone = zoneLabels(zones, signal);
+  const zone = (zoneId: string) => zoneLabel(zones, zoneId, signal);
   return recordDetail({
     id: params.id,
     format: INCIDENT_ID,
@@ -31,13 +32,13 @@ export function incidentDetailView({ incidents, zones }: IncidentDetailDependenc
   });
 }
 
-function incidentCard(incident: Incident, zone: ZoneLabel): HTMLElement {
+function incidentCard(incident: Incident, zone: (zoneId: string) => HTMLElement): HTMLElement {
   const { location } = incident;
   return h(
     'article',
     { class: 'card' },
     h('header', {}, h('h2', {}, INCIDENT_TYPE[incident.type]), h('span', { class: 'badge' }, INCIDENT_STATUS[incident.status])),
-    facts([
+    details([
       ['Vehículo', `${VEHICLE_TYPE[incident.vehicleType]} ${incident.vehicleId}`],
       ['Zona', zone(incident.zoneId)],
       ['Ubicación', location && `${location.lat}, ${location.lon}`],
