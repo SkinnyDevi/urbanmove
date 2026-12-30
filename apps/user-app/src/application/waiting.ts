@@ -22,9 +22,13 @@ export function every(scheduler: Scheduler, { ms, signal }: Period, task: () => 
     return;
   }
   const tick = () => {
-    task();
-    if (!signal.aborted) {
-      cancel = scheduler.after(ms, tick);
+    try {
+      task();
+    } finally {
+      // Aunque falle una vez, la siguiente puede ir bien; el error sigue su camino hasta la consola.
+      if (!signal.aborted) {
+        cancel = scheduler.after(ms, tick);
+      }
     }
   };
   let cancel = scheduler.after(ms, tick);

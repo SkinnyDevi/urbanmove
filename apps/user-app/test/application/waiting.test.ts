@@ -60,6 +60,21 @@ describe('periodic task', () => {
     expect(ticks).toBe(1);
     expect(time.pendingTasks()).toBe(0);
   });
+
+  it('goes on after a tick that fails, without hiding its error', async () => {
+    const time = new ManualTime();
+    let ticks = 0;
+    every(time, { ms: 1000, signal: new AbortController().signal }, () => {
+      if (++ticks === 1) {
+        throw new Error('first tick');
+      }
+    });
+
+    await expect(time.advance(1000)).rejects.toThrow('first tick');
+    await time.advance(2000);
+
+    expect(ticks).toBe(3);
+  });
 });
 
 describe('zone directory', () => {
