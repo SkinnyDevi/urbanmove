@@ -28,20 +28,26 @@ const FORBIDDEN_IN_CORE = [
   /\b(session|local)Storage\b/,
   /\bset(Timeout|Interval)\b/,
   /\bDate\.now\b/,
-  /\bnew Date\(\s*\)/,
+  /\bnew Date\b(?!\s*\(\s*[^\s)])/,
   /\bMath\.random\b/,
   /\bcrypto\b/,
   /\bXMLHttpRequest\b/,
   /\bconsole\b/,
-  // La `location` del navegador, y no el campo de una incidencia: sus miembros no se llaman lat ni lon.
+  // `location` y `performance` también son nombres del dominio: se reconocen las del navegador por sus miembros.
   /(?<![\w.$])location\.(hash|href|host|hostname|origin|pathname|port|protocol|search|assign|reload|replace)\b/,
-  /(^|;)\s*location\s*=[^=>]/m,
+  /(?<![\w.$])performance\.(now|timeOrigin|timing|mark|measure|getEntries\w*)\b/,
+  /(?<![\w.$])self\s*[.[]/,
+  /\bAbortSignal\.timeout\b/,
+  /\b(indexedDB|WebSocket|EventSource|requestAnimationFrame)\b/,
 ];
 
 const FORBIDDEN_EVERYWHERE = [
   /\b(inner|outer)HTML\b/,
   /\binsertAdjacentHTML\b/,
   /\bsetHTMLUnsafe\b/,
+  /\b(DOMParser|createContextualFragment)\b/,
+  /\b(eval|Function)\s*\(/,
+  /setAttribute\(\s*['"`]on/i,
   /\bdocument\.write\b/,
   /javascript:/i,
   // Darle un valor, por propiedad o por atributo; la lista de atributos prohibidos de dom.ts solo lo nombra.
@@ -150,7 +156,14 @@ describe('the boundary rules themselves', () => {
     'new XMLHttpRequest()',
     'console.error(error)',
     'location.hash',
-    "location = '#/perfil'",
+    'const now = new Date;',
+    'performance.now()',
+    'AbortSignal.timeout(3000)',
+    'indexedDB.open(name)',
+    'new WebSocket(url)',
+    'new EventSource(url)',
+    'requestAnimationFrame(paint)',
+    'self.origin',
   ])('detect in the core: %s', (text) => {
     expect(forbiddenUses({ path: 'application/a.ts', text })).toHaveLength(1);
     expect(forbiddenUses({ path: 'infrastructure/a.ts', text })).toEqual([]);
@@ -164,6 +177,11 @@ describe('the boundary rules themselves', () => {
     'frame.srcdoc = page',
     "frame.setAttribute('srcdoc', page)",
     "h('a', { href: 'javascript:void 0' })",
+    'eval(code)',
+    'new Function(code)',
+    'new DOMParser()',
+    'range.createContextualFragment(html)',
+    "button.setAttribute('onclick', code)",
   ])('detect in any layer: %s', (text) => {
     expect(forbiddenUses({ path: 'interfaces/ui/a.ts', text })).toHaveLength(1);
   });
@@ -173,6 +191,11 @@ describe('the boundary rules themselves', () => {
     'interface Report { location?: Location }',
     'const lat = report.location.lat; const { location } = report; use(location.lat);',
     'const location = report.location;',
+    'let location;\nlocation = report.location;',
+    'const { performance } = vehicle; use(performance.score, itself.id);',
+    'function f(signal: AbortSignal, at: Date) { return new Date(at); }',
+    'const range = new DateRange;',
+    "retrieval(id); isFunction(id); element.setAttribute('open', '');",
     'if (report.location === null) return;',
   ])('do not mistake for a forbidden use: %s', (text) => {
     expect(forbiddenUses({ path: 'domain/a.ts', text })).toEqual([]);
