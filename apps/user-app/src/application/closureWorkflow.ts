@@ -3,7 +3,7 @@
  * si se queda a medias. Todos los pasos se pueden repetir: los dos borrados responden 204 aunque ya estuvieran hechos.
  */
 import type { Session } from '../domain/session';
-import type { ActiveTrip } from './activeTrip';
+import type { ActiveTrip, CurrentTrip } from './activeTrip';
 import { ApiError, UserFacingError } from './apiError';
 import type { AccountCloser, AdminDirectory, ProfileEraser, ProfileReader } from './ports/accountPorts';
 import type { ClosureMarks, RequestOptions } from './ports/devicePorts';
@@ -13,7 +13,10 @@ export type ClosureResult =
   | { kind: 'closed' }
   /** Hay que terminar antes el viaje. */
   | { kind: 'riding' }
-  /** Es la última cuenta administradora activa. `correlationId` viene si lo ha dicho identity al intentar cerrarla. */
+  /**
+   * Es la última cuenta administradora activa. Si lo dice identity al intentar cerrarla, el perfil ya se ha borrado y viene
+   * `correlationId`; si se ve antes, en este intento no se ha tocado nada.
+   */
   | { kind: 'last-admin'; profileErased: boolean; correlationId?: string };
 
 export type ClosureStep = 'reservation-cancelled' | 'profile-erased';
@@ -31,9 +34,7 @@ export interface ClosureDependencies {
   session: Pick<SessionManager, 'close'>;
 }
 
-const MAX_TRIP_CHECKS = 3;
-/** Una reserva que acabó así no se ha convertido en viaje. */
-const ENDED_WITHOUT_RIDE = ['CANCELLED', 'EXPIRED'];
+const MAX_CANCELLATIONS = 3;
 
 export class ClosureWorkflow {
   constructor(private readonly deps: ClosureDependencies) {}
@@ -43,16 +44,20 @@ export class ClosureWorkflow {
     return this.deps.marks.isMarked(userId);
   }
 
-  /** Empieza la baja o la termina, según lo que falte. */
+  /**
+   * Empieza la baja o la termina, según lo que falte. El viaje se mira lo primero, porque también una última administradora
+   * tiene que poder terminarlo; la reserva se cancela al final, cuando ya se sabe que nada más impide la baja.
+   */
   async close({ userId, roles }: Session, options: ClosureOptions = {}): Promise<ClosureResult> {
-    const { marks, profiles } = this.deps;
-    if (await this.isRiding(userId, options)) {
+    const { activeTrip, marks, profiles } = this.deps;
+    const trip = await activeTrip.current(userId, { signal: options.signal });
+    if (trip.kind !== 'riding' && roles.includes('admin') && !(await this.hasAnotherAdmin(userId, options))) {
+      return { kind: 'last-admin', profileErased: false };
+    }
+    if ((await this.releaseReservation(userId, trip, options)) === 'riding') {
       // Con la marca puesta no se puede salir de esta pantalla, y hay que llegar a la del viaje para terminarlo.
       marks.clear(userId);
       return { kind: 'riding' };
-    }
-    if (roles.includes('admin') && !(await this.hasAnotherAdmin(userId, options))) {
-      return { kind: 'last-admin', profileErased: !(await this.keepAccount(userId, options)) };
     }
     marks.mark(userId);
     await profiles.eraseMine(options);
@@ -89,31 +94,34 @@ export class ClosureWorkflow {
     return { kind: 'closed' };
   }
 
-  /** Cancela la reserva que haya y vuelve a mirar, porque entretanto puede haber empezado el viaje. */
-  private async isRiding(userId: string, { signal, onStep }: ClosureOptions): Promise<boolean> {
+  /** Cancela la reserva que haya. Devuelve `riding` si hay un viaje, que también puede haber empezado entretanto. */
+  private async releaseReservation(userId: string, found: CurrentTrip, { signal, onStep }: ClosureOptions): Promise<'riding' | 'none'> {
     const { activeTrip } = this.deps;
-    for (let check = 0; check < MAX_TRIP_CHECKS; check++) {
-      const trip = await activeTrip.current(userId, { signal });
-      if (trip.kind !== 'reserved') {
-        return trip.kind === 'riding';
+    let trip = found;
+    for (let attempt = 0; trip.kind === 'reserved'; attempt++) {
+      if (attempt === MAX_CANCELLATIONS) {
+        throw new UserFacingError('No se ha podido cancelar tu reserva. Inténtalo de nuevo.');
       }
-      const result = await activeTrip.cancel(trip.reservation.reservationId, undefined, { signal });
-      if (result.kind === 'cancelled') {
+      const { kind } = await activeTrip.cancel(trip.reservation.reservationId, undefined, { signal });
+      if (kind === 'cancelled') {
         onStep?.('reservation-cancelled');
-      } else if (!ENDED_WITHOUT_RIDE.includes(result.currentState ?? '') && (await this.becameRide(userId, { signal }))) {
-        return true;
+      } else {
+        await this.awaitStartedRide(userId, { signal });
       }
+      trip = await activeTrip.current(userId, { signal });
     }
-    throw new UserFacingError('No se ha podido comprobar si tienes un viaje o una reserva en curso. Inténtalo de nuevo.');
+    return trip.kind;
   }
 
-  /** El listado tarda unos segundos en mostrar un viaje recién empezado: una sola consulta diría que no lo hay. */
-  private async becameRide(userId: string, options: RequestOptions): Promise<boolean> {
+  /**
+   * Una reserva que ya no está activa puede haber acabado por un viaje, y no solo si consta como convertida: uno en otro
+   * vehículo la cancela o la da por caducada. El listado tarda en mostrarlo; anotado, `current` ya lo busca por su id.
+   */
+  private async awaitStartedRide(userId: string, options: RequestOptions): Promise<void> {
     const ride = await this.deps.activeTrip.awaitRide(userId, options);
     if (ride) {
       this.deps.activeTrip.record({ kind: 'riding', ride });
     }
-    return ride !== null;
   }
 
   private async hasAnotherAdmin(userId: string, { signal }: RequestOptions): Promise<boolean> {

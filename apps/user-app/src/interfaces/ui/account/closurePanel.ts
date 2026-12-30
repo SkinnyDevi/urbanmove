@@ -140,7 +140,7 @@ function explanationOf(result: ClosureResult): Child[] {
 }
 
 const LAST_ADMIN =
-  'Esta es la última cuenta administradora activa y no se puede dar de baja. Tu perfil no se ha borrado. ' +
+  'Esta es la última cuenta administradora activa y no se puede dar de baja. En este intento no se ha borrado nada. ' +
   'Cuando haya otra cuenta administradora, vuelve a intentarlo.';
 const LAST_ADMIN_WITHOUT_PROFILE =
   'Tu perfil ya está borrado, pero tu cuenta sigue abierta: es la última cuenta administradora activa y no se puede cerrar. ' +

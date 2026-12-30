@@ -1,7 +1,7 @@
 /** La baja en la pantalla del perfil: confirmación, avisos de cada paso, lo que la impide y cómo se retoma. */
 import { afterEach, describe, expect, it } from 'vitest';
 import { hangingReply, json, problem, settle, type Reply } from '../../doubles';
-import { account, activeReservation, activeRide, cancelledReservation, CORRELATION_ID, jwt, page } from '../../fixtures';
+import { account, activeReservation, activeRide, cancelledReservation, convertedReservation, CORRELATION_ID, expiredReservation, jwt, page } from '../../fixtures';
 import { start, type Backend, type Start } from './harness';
 
 const ERASE = 'DELETE /profiles/me';
@@ -88,6 +88,27 @@ describe('closing the account', () => {
     expect([progress(app), app.isMarked()]).toEqual(['', false]);
   });
 
+  it.each([
+    ['CONVERTED', convertedReservation()],
+    ['CANCELLED', cancelledReservation({ cancellationReason: 'SYSTEM_COMPENSATION: ride ride-0456 started on another vehicle' })],
+    ['EXPIRED', expiredReservation()],
+  ])('is blocked by the ride that ended the reservation (%s), even if it takes a while to be listed', async (currentState, ended) => {
+    const nothing = json(200, page([]));
+    const app = await open({
+      'GET /reservations': [json(200, page([])), json(200, page([activeReservation()]))],
+      'GET /reservations/res-0123': [json(200, activeReservation()), ...Array.from({ length: 4 }, () => json(200, ended))],
+      'POST /reservations/res-0123/cancel': [problem(409, 'invalid-state-transition', { currentState, action: 'CANCEL' })],
+      'GET /rides': [nothing, nothing.clone(), nothing.clone(), nothing.clone(), json(200, page([activeRide()]))],
+      'GET /rides/ride-0456': Array.from({ length: 3 }, () => json(200, activeRide())),
+    });
+
+    await confirm(app);
+    await app.time.advance(5000);
+
+    expect(app.alert()).toContain('Tienes un viaje en curso');
+    expect(deletions(app)).toEqual([]);
+  });
+
   it('does not go on if the trip cannot be checked', async () => {
     const app = await open({ 'GET /rides': [json(200, page([])), ...down()] });
 
@@ -107,7 +128,7 @@ describe('the last admin', () => {
     await confirm(app);
 
     expect(app.alert()).toContain('última cuenta administradora activa');
-    expect(app.alert()).toContain('Tu perfil no se ha borrado');
+    expect(app.alert()).toContain('En este intento no se ha borrado nada');
     expect(deletions(app)).toEqual([]);
   });
 

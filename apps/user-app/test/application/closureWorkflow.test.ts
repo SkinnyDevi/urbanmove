@@ -38,7 +38,6 @@ interface Script {
 function setUp({ trips = [FREE], cancels = [], convertedRide = null, admins = [], erase = [], close = [], profileRead, marked }: Script = {}) {
   const log: string[] = [];
   const signals = new Set<AbortSignal | undefined>();
-  const recorded: CurrentTrip[] = [];
   const marks = new Set<string>(marked ? [USER_ID] : []);
   const take = <T>(what: string, options: { signal?: AbortSignal } | undefined, answers: Array<T | Error>): T => {
     log.push(what);
@@ -54,7 +53,8 @@ function setUp({ trips = [FREE], cancels = [], convertedRide = null, admins = []
       current: async (_userId, options) => take('trip?', options, trips.length > 1 ? trips : [trips[0]]),
       cancel: async (id, _reason, options) => take(`cancel ${id}`, options, cancels),
       awaitRide: async (_userId, options) => take('await ride', options, [convertedRide]),
-      record: (trip) => void recorded.push(trip),
+      // Como el de verdad: lo anotado es lo siguiente que responde `current`.
+      record: (trip) => void trips.splice(0, trips.length, trip),
     },
     accounts: {
       activeAdmins: async (cursor, options) => take(`admins ${cursor ?? 'first'}`, options, admins),
@@ -71,7 +71,7 @@ function setUp({ trips = [FREE], cancels = [], convertedRide = null, admins = []
     },
     session: { close: (reason) => void log.push(`session: ${reason}`) },
   });
-  return { closure, log, signals, recorded, isPending: () => closure.isPending(USER_ID) };
+  return { closure, log, signals, isPending: () => closure.isPending(USER_ID) };
 }
 
 const DELETION = ['mark', 'erase profile', 'close account', 'clear mark', 'session: account-closed'];
@@ -132,35 +132,33 @@ describe('with an active reservation', () => {
     expect(log).not.toContain('mark');
   });
 
-  it.each(['CONVERTED', undefined])('if it became a ride (%s), waits for the ride to appear and is blocked by it', async (currentState) => {
-    const { closure, log, recorded } = setUp({
-      trips: [RESERVED, FREE],
-      cancels: [{ kind: 'no-longer-active', currentState }],
-      convertedRide: activeRide(),
-    });
+  it.each(['CONVERTED', 'CANCELLED', 'EXPIRED', undefined])(
+    'if it was no longer active (%s), waits for the ride that may have ended it and is blocked by it',
+    async (currentState) => {
+      const { closure, log } = setUp({
+        trips: [RESERVED, FREE],
+        cancels: [{ kind: 'no-longer-active', currentState }],
+        convertedRide: activeRide(),
+      });
 
-    expect(await closure.close(user)).toEqual({ kind: 'riding' });
-    expect(log).toEqual(['trip?', 'cancel res-0123', 'await ride', 'clear mark']);
-    expect(recorded).toEqual([RIDING]);
-  });
+      expect(await closure.close(user)).toEqual({ kind: 'riding' });
+      expect(log.slice(0, 4)).toEqual(['trip?', 'cancel res-0123', 'await ride', 'trip?']);
+      expect(log).not.toContain('erase profile');
+    },
+  );
 
-  it('if that ride is already over, goes on', async () => {
-    const { closure } = setUp({ trips: [RESERVED, FREE], cancels: [{ kind: 'no-longer-active', currentState: 'CONVERTED' }] });
-
-    expect(await closure.close(user)).toEqual({ kind: 'closed' });
-  });
-
-  it('if it expired meanwhile, checks again without waiting for a ride', async () => {
-    const { closure, log } = setUp({ trips: [RESERVED, FREE], cancels: [{ kind: 'no-longer-active', currentState: 'EXPIRED' }] });
+  it.each(['CONVERTED', 'CANCELLED', 'EXPIRED'])('if it was no longer active (%s) and no ride appears, goes on', async (currentState) => {
+    const { closure, log } = setUp({ trips: [RESERVED, FREE], cancels: [{ kind: 'no-longer-active', currentState }] });
 
     expect(await closure.close(user)).toEqual({ kind: 'closed' });
-    expect(log.slice(0, 3)).toEqual(['trip?', 'cancel res-0123', 'trip?']);
+    expect(log).toEqual(['trip?', 'cancel res-0123', 'await ride', 'trip?', ...DELETION]);
   });
 
-  it('does not check forever', async () => {
+  it('does not cancel forever', async () => {
     const { closure, log } = setUp({ trips: [RESERVED], cancels: [CANCELLED, CANCELLED, CANCELLED, CANCELLED] });
 
     await expect(closure.close(user)).rejects.toThrow(UserFacingError);
+    expect(log.filter((step) => step === 'cancel res-0123')).toHaveLength(3);
     expect(log).not.toContain('mark');
   });
 });
@@ -189,11 +187,26 @@ describe('admin accounts', () => {
     expect(isPending()).toBe(false);
   });
 
-  it('when resuming, says whether the profile was already erased', async () => {
-    const { closure, isPending } = setUp({ admins: [page<UserAccount>([me])], profileRead: failure(404, 'not-found'), marked: true });
+  it('the last one keeps its reservation', async () => {
+    const { closure, log } = setUp({ trips: [RESERVED], admins: [page<UserAccount>([me])] });
 
-    expect(await closure.close(admin)).toEqual({ kind: 'last-admin', profileErased: true });
-    expect(isPending()).toBe(true);
+    await closure.close(admin);
+
+    expect(log).toEqual(['trip?', 'admins first']);
+  });
+
+  it('the last one is told about its active ride, which it can finish', async () => {
+    const { closure, log } = setUp({ trips: [RIDING], admins: [page<UserAccount>([me])] });
+
+    expect(await closure.close(admin)).toEqual({ kind: 'riding' });
+    expect(log).not.toContain('admins first');
+  });
+
+  it('checking it does not leave a pending closure', async () => {
+    const { closure, log, isPending } = setUp({ admins: [page<UserAccount>([me])], marked: true });
+
+    expect(await closure.close(admin)).toEqual({ kind: 'last-admin', profileErased: false });
+    expect([isPending(), log]).toEqual([true, ['trip?', 'admins first']]);
   });
 
   it('does not go on if the admins cannot be checked', async () => {
