@@ -14,6 +14,15 @@ import type { TripScreens } from '../interfaces/ui/trip/tripPieces';
 import { vehiclesScreen } from '../interfaces/ui/trip/vehiclesView';
 import type { AppCore, FeatureFactory } from './core';
 
+/** No dependen del trayecto, así que se pueden usar mientras se averigua. El perfil no está: desde él se da de baja la cuenta. */
+const USABLE_MEANWHILE: readonly string[] = [
+  PATHS.history,
+  PATHS.rideDetail,
+  PATHS.incidents,
+  PATHS.newIncident,
+  PATHS.incidentDetail,
+];
+
 export const tripFeature: FeatureFactory = (core) => {
   const screens = tripScreens(core);
   return {
@@ -23,8 +32,9 @@ export const tripFeature: FeatureFactory = (core) => {
       { path: PATHS.reservation, title: 'Mi reserva', access: 'signed-in', render: (context) => reservationScreen(screens, context) },
       { path: PATHS.ride, title: 'Mi viaje', access: 'signed-in', render: (context) => rideScreen(screens, context) },
     ],
-    // Quien sale a mitad de empezar un viaje pasa antes por la pantalla de inicio, que averigua si llegó a empezar.
-    guard: ({ userId }) => (screens.expected.isExpectedBy(userId) ? links.home() : null),
+    // Quien sale a mitad de reservar o de empezar un viaje pasa por la pantalla de inicio, que averigua si llegó a crearse.
+    guard: ({ userId }, requested) =>
+      screens.expected.isExpectedBy(userId) && !USABLE_MEANWHILE.includes(requested) ? links.home() : null,
   };
 };
 

@@ -64,7 +64,7 @@ export function operationOf({ url, init }: Call): Operation {
 const neighbours: FeatureFactory = () => ({
   routes: [
     { path: PATHS.login, title: 'Entrar', access: 'public', render: () => h('p', {}) },
-    ...[PATHS.history, PATHS.rideDetail, PATHS.newIncident].map(
+    ...[PATHS.history, PATHS.rideDetail, PATHS.incidents, PATHS.newIncident, PATHS.incidentDetail, PATHS.profile].map(
       (path): Route => ({ path, title: path, access: 'signed-in', render: () => h('p', {}) }),
     ),
   ],

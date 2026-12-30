@@ -61,23 +61,43 @@ describe('trip feature', () => {
     expect(urls.filter((url) => !url.includes('userId=usr-0007'))).toEqual([]);
   });
 
-  it('the other screens wait while a ride may have started, but not for longer than it can take', async () => {
-    const { address, main, named, root, services, time } = await openApp();
-    services.startRide = hangingReply;
-    await press(named(START));
-
+  it.each([
+    ['reserving', 'Reservar: Patinete veh-0042', 'createReservation'],
+    ['starting a ride', START, 'startRide'],
+  ] as const)('after leaving halfway through %s, the screens that depend on it wait until it can no longer appear', async (_name, button, operation) => {
+    const { address, main, named, services, time } = await openApp();
+    services[operation] = hangingReply;
+    await press(named(button));
     address.goTo('#/historial');
     await settle();
-    expect(address.read()).toBe('#/');
+
+    for (const link of ['#/vehiculos', '#/reserva', '#/viaje', '#/perfil']) {
+      address.goTo(link);
+      await settle();
+      expect(address.read()).toBe('#/');
+    }
     expect(main().textContent).toContain('Puede que lo que acabas de pedir se haya hecho');
     await time.advance(24_000);
     expect(address.read()).toBe('#/vehiculos');
-    address.goTo('#/historial');
+    address.goTo('#/perfil');
     await settle();
 
-    expect(address.read()).toBe('#/historial');
-    expect(root.querySelector('h1')?.textContent).toBe('/historial');
+    expect(address.read()).toBe('#/perfil');
   });
+
+  it.each(['#/historial', '#/historial/viajes/ride-1', '#/incidencias', '#/incidencias/nueva?vehiculo=veh-0042', '#/incidencias/inc-1'])(
+    'after leaving halfway, %s opens at once, because it does not depend on the trip',
+    async (link) => {
+      const { address, named, services } = await openApp();
+      services.createReservation = hangingReply;
+      await press(named('Reservar: Patinete veh-0042'));
+
+      address.goTo(link);
+      await settle();
+
+      expect(address.read()).toBe(link);
+    },
+  );
 
   it('a ride that starts after reloading the page halfway is found by the new app, but not for another person', async () => {
     const before = await openApp();
@@ -106,10 +126,10 @@ describe('trip feature', () => {
     core.session.close('logout');
     core.session.open(jwt({ sub: 'usr-0008' }));
     await settle();
-    address.goTo('#/historial');
+    address.goTo('#/perfil');
     await settle();
 
-    expect(address.read()).toBe('#/historial');
+    expect(address.read()).toBe('#/perfil');
   });
 
   it('a search of a previous screen does not hide what was just reserved', async () => {

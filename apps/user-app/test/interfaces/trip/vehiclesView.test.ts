@@ -239,7 +239,7 @@ describe('starting a ride from the list', () => {
     services.listRides = () => json(200, page([activeRide()]));
     services.getRide = () => json(200, activeRide());
 
-    address.goTo('#/historial');
+    address.goTo('#/perfil');
     await settle();
 
     expect(sent('startRide')[0].init.signal?.aborted).toBe(true);
