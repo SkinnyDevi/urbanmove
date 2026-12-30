@@ -43,7 +43,10 @@ export function loadable<T>({ load, render, signal }: Loadable<T>): HTMLElement 
   });
 }
 
-/** Listado por páginas. Para cambiar de filtro se crea otro y se sustituye. */
+/**
+ * Listado por páginas. Para cambiar de filtro se crea otro y se sustituye. Cada lista necesita entonces una señal propia, que
+ * se aborte al sustituirla además de al dejar la pantalla: solo con la de la pantalla, la sustituida seguiría pidiendo.
+ */
 export function pagedList<T>({ page, item, empty, signal }: PagedList<T>): HTMLElement {
   const list = h('ul', { class: 'list', tabindex: -1 });
   let cursor: string | undefined;
