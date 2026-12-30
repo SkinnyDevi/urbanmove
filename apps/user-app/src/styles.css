@@ -81,7 +81,7 @@ h1:focus { outline: none; }
 }
 
 /* Avisos */
-.notices { position: sticky; top: 0; z-index: 10; display: grid; gap: 6px; max-width: 960px; margin: 8px auto 0; padding: 0 16px; }
+.notices { position: sticky; top: 0; z-index: 10; display: grid; gap: 6px; max-height: 40vh; overflow-y: auto; max-width: 960px; margin: 8px auto 0; padding: 0 16px; }
 .notice { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 6px 6px 6px 12px; border-radius: 8px; border: 1px solid var(--border); }
 .notice span { flex: 1; }
 .notice small { width: 100%; order: 3; padding-bottom: 4px; color: var(--muted); overflow-wrap: anywhere; }

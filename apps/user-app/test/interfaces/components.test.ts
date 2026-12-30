@@ -140,6 +140,16 @@ describe('notifier', () => {
     expect(time.pendingTasks()).toBe(0);
   });
 
+  it('a new notice is in sight even if the user had scrolled down the others', () => {
+    const { notifier } = setUp();
+    notifier.error(new UserFacingError('a'));
+    notifier.element.scrollTop = 200;
+
+    notifier.error(new UserFacingError('b'));
+
+    expect(notifier.element.scrollTop).toBe(0);
+  });
+
   it('can be cleared, leaving neither notices nor timers', () => {
     const { notifier, time, text } = setUp();
     notifier.ok('Hecho');

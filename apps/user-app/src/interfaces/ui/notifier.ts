@@ -65,6 +65,8 @@ export class Notifier {
       h('button', { type: 'button', class: 'link', 'aria-label': 'Cerrar aviso', onclick: close }, '×'),
     );
     this.element.prepend(notice);
+    // Los avisos se desplazan aparte: quien hubiera bajado por ellos no vería el nuevo.
+    this.element.scrollTop = 0;
     if (kind === 'ok') {
       cancelTimer = this.scheduler.after(OK_VISIBLE_MS, close);
     }
