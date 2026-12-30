@@ -31,6 +31,7 @@ export function startApp({ root, core, address, features }: AppParts): void {
     onShown: (path) => shell.markCurrent(path),
   });
   root.replaceChildren(shell.element);
+  core.notifier.onFocusLost = () => shell.focusHeading();
   core.activeTrip.subscribe((trip) => shell.showTrip(trip));
   followSession(core, shell);
   core.session.restore();

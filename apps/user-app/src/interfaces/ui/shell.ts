@@ -43,6 +43,11 @@ export class Shell {
     );
   }
 
+  /** Sin desplazar la página: quien cierra un aviso a mitad de una lista sigue donde estaba. */
+  focusHeading(): void {
+    this.outlet.querySelector('h1')?.focus({ preventScroll: true });
+  }
+
   showSignedIn(signedIn: boolean): void {
     this.nav.hidden = !signedIn;
     this.logout.hidden = !signedIn;

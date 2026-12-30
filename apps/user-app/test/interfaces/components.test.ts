@@ -161,6 +161,47 @@ describe('notifier', () => {
     expect(time.pendingTasks()).toBe(0);
   });
 
+  describe('closing a notice with the keyboard', () => {
+    /** Tres avisos (el más nuevo, arriba) y a quién se avisa cuando ya no queda ninguno al que pasar el foco. */
+    function threeNotices() {
+      const { notifier } = setUp();
+      const heading = h('h1', { tabindex: -1 }, 'Historial');
+      document.body.append(heading);
+      notifier.onFocusLost = () => heading.focus();
+      ['a', 'b', 'c'].forEach((message) => notifier.error(new UserFacingError(message)));
+      const buttonOf = (message: string) =>
+        [...notifier.element.children].find((notice) => notice.textContent?.includes(message))?.querySelector('button') ?? null;
+      const close = (message: string) => {
+        buttonOf(message)?.focus();
+        buttonOf(message)?.click();
+      };
+      return { notifier, heading, buttonOf, close };
+    }
+
+    it('takes the focus to the next one, to the previous one if it was the last, and in the end to the screen', () => {
+      const { heading, buttonOf, close } = threeNotices();
+
+      close('b');
+      expect(document.activeElement).toBe(buttonOf('a'));
+      close('a');
+      expect(document.activeElement).toBe(buttonOf('c'));
+      close('c');
+
+      expect(document.activeElement).toBe(heading);
+    });
+
+    it('does not take the focus from another place when a notice goes away', () => {
+      const { notifier } = threeNotices();
+      const input = h('input', {});
+      document.body.append(input);
+      input.focus();
+
+      notifier.clear();
+
+      expect(document.activeElement).toBe(input);
+    });
+  });
+
   it('shows at most three notices, removing the oldest', () => {
     const { notifier, time } = setUp();
     notifier.ok('primero');

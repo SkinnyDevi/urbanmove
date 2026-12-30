@@ -20,6 +20,8 @@ export function explain(error: unknown): ErrorNotice | null {
 
 export class Notifier {
   readonly element = h('div', { class: 'notices', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'false' });
+  /** Se cierra el último aviso con el foco dentro: adónde llevarlo lo sabe el marco, no los avisos. */
+  onFocusLost: () => void = () => undefined;
   /** Cómo cerrar cada aviso visible, del más nuevo al más antiguo. */
   private closers: Array<() => void> = [];
 
@@ -54,7 +56,7 @@ export class Notifier {
     let cancelTimer: Cancel = () => undefined;
     const close = () => {
       cancelTimer();
-      notice.remove();
+      this.remove(notice);
       this.closers = this.closers.filter((other) => other !== close);
     };
     const notice = h(
@@ -72,5 +74,20 @@ export class Notifier {
     }
     this.closers = [close, ...this.closers];
     this.closers.slice(MAX_VISIBLE).forEach((closeOldest) => closeOldest());
+  }
+
+  /** Si el foco estaba en el aviso, pasa al siguiente (o al anterior si era el último): al quitarlo se perdería. */
+  private remove(notice: HTMLElement): void {
+    const hadFocus = notice.contains(document.activeElement);
+    const neighbour = notice.nextElementSibling ?? notice.previousElementSibling;
+    notice.remove();
+    if (!hadFocus) {
+      return;
+    }
+    if (neighbour) {
+      neighbour.querySelector('button')?.focus();
+    } else {
+      this.onFocusLost();
+    }
   }
 }

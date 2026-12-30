@@ -270,6 +270,19 @@ describe('when the session changes', () => {
     expect(root.textContent).not.toContain('Algo de la persona anterior');
   });
 
+  it('closing the last notice takes the focus to the heading of the screen', async () => {
+    const { install, core, root } = start({ saved: jwt() });
+    install();
+    await settle();
+    core.notifier.error(new UserFacingError('Fallo'));
+    const close = root.querySelector<HTMLButtonElement>('.notice button');
+
+    close?.focus();
+    close?.click();
+
+    expect(document.activeElement).toBe(root.querySelector('main h1'));
+  });
+
   it('a bug while looking for the trip reaches the console, unlike a service that is down', async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const bug = new TypeError('x is undefined');
