@@ -12,7 +12,7 @@ import {
   page,
   USER_ID,
 } from '../fixtures';
-import { after, failure, refusedAfterACut, timeout, tripWorld } from './tripDoubles';
+import { after, failure, leaveDuring, refusedAfterACut, timeout, tripWorld, untilAborted } from './tripDoubles';
 
 const TEN_MINUTES = 600_000;
 const reserved = (reservation = activeReservation()) => ({ kind: 'trip', trip: { kind: 'reserved', reservation } });
@@ -94,6 +94,42 @@ describe('reserving', () => {
 
     await expect(reservationWorkflow.reserve(USER_ID, 'veh-0042')).rejects.toThrow(UserFacingError);
     expect(trips.known()).toEqual({ kind: 'none' });
+  });
+
+  it('who wanted to reserve and turns out to be riding is led to the ride at once', async () => {
+    const { reservationWorkflow, reservations, rides, time } = tripWorld();
+    reservations.create.mockRejectedValue(timeout());
+    rides.list.mockResolvedValue(page([activeRide()]));
+
+    const result = await after(time, 0, reservationWorkflow.reserve(USER_ID, 'veh-0042'));
+
+    expect(result).toEqual({ kind: 'trip', trip: { kind: 'riding', ride: activeRide() } });
+  });
+
+  it('another vehicle uses another key after a lost answer', async () => {
+    const { reservationWorkflow, reservations, time } = tripWorld();
+    reservations.create.mockRejectedValue(timeout());
+
+    await after(time, 23_000, reservationWorkflow.reserve(USER_ID, 'veh-0042'));
+    await after(time, 23_000, reservationWorkflow.reserve(USER_ID, 'veh-0050'));
+
+    expect(reservations.create.mock.calls.map(([, key]) => key)).toEqual(['key-1', 'key-2']);
+  });
+
+  it('does not look for a ride first unless one is known', async () => {
+    const { reservationWorkflow, rides } = reservedWorld();
+
+    await reservationWorkflow.reserve(USER_ID, 'veh-0050');
+
+    expect([rides.list, rides.byId].map((read) => read.mock.calls.length)).toEqual([0, 0]);
+  });
+
+  it('leaving while it confirms the known ride cancels it', async () => {
+    const { reservationWorkflow, rides, trips } = tripWorld();
+    trips.record({ kind: 'riding', ride: activeRide() });
+    rides.byId.mockImplementation(untilAborted);
+
+    await expect(leaveDuring((signal) => reservationWorkflow.reserve(USER_ID, 'veh-9', { signal }))).rejects.toThrow(CancelledError);
   });
 
   it('in the middle of a ride leads to it and reserves nothing', async () => {
@@ -193,6 +229,20 @@ describe('following a reservation until it closes', () => {
     expect(closure).toEqual({ kind: 'moved', trip: { kind: 'riding', ride: activeRide() } });
   });
 
+  it('after knowing that it is active, starts again with the short pauses', async () => {
+    const { reservationWorkflow, reservations, time } = reservedWorld();
+    for (let failures = 0; failures < 4; failures++) {
+      reservations.byId.mockRejectedValueOnce(timeout());
+    }
+    void reservationWorkflow.whenClosed(activeReservation(), { checkNow: true });
+    await time.advance(TEN_MINUTES);
+    const asked = reservations.byId.mock.calls.length;
+
+    await time.advance(1000);
+
+    expect(reservations.byId).toHaveBeenCalledTimes(asked + 1);
+  });
+
   it('with time left, if it cannot tell whether a cancelled one left a ride, asks again soon', async () => {
     const { reservationWorkflow, reservations, rides, time } = reservedWorld();
     reservations.byId.mockResolvedValue(cancelledReservation());
@@ -244,6 +294,15 @@ describe('following a reservation until it closes', () => {
     reservations.byId.mockRejectedValue(error);
 
     await expect(reservationWorkflow.whenClosed(activeReservation(), { checkNow: true })).rejects.toBe(error);
+  });
+
+  it('leaving while it asks cancels the request', async () => {
+    const { reservationWorkflow, reservations } = reservedWorld();
+    reservations.byId.mockImplementation(untilAborted);
+
+    const leaving = leaveDuring((signal) => reservationWorkflow.whenClosed(activeReservation(), { signal, checkNow: true }));
+
+    await expect(leaving).rejects.toThrow(CancelledError);
   });
 
   it('leaving stops it', async () => {

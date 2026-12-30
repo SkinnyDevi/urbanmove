@@ -58,6 +58,29 @@ describe('leaving the screen while a ride starts', () => {
   });
 });
 
+describe('how long it is expected', () => {
+  it('after leaving halfway, twenty seconds: the service may not have answered yet', async () => {
+    const { expected, rides, rideWorkflow, time } = tripWorld();
+    rides.start.mockRejectedValue(new CancelledError());
+
+    await expect(rideWorkflow.start(USER_ID, { vehicleId: 'veh-0042' })).rejects.toThrow(CancelledError);
+
+    await time.advance(19_999);
+    expect(expected.isExpectedBy(USER_ID)).toBe(true);
+    await time.advance(1);
+    expect(expected.isExpectedBy(USER_ID)).toBe(false);
+  });
+
+  it('after a quick answer, four seconds: what the list takes to show it', async () => {
+    const { rides, rideWorkflow, time } = tripWorld();
+    const listedAt = time.now().getTime() + 3500;
+    rides.start.mockRejectedValue(failure(409, 'concurrent-update'));
+    rides.list.mockImplementation(async () => page(time.now().getTime() >= listedAt ? [activeRide()] : []));
+
+    expect(await after(time, 7000, rideWorkflow.start(USER_ID, { vehicleId: 'veh-0042' }))).toMatchObject({ kind: 'trip' });
+  });
+});
+
 describe('reloading the page while a ride starts', () => {
   const RIDE = { vehicleId: 'veh-0042' };
   const inSeconds = (seconds: number) => new Date(NOW.getTime() + seconds * 1000);

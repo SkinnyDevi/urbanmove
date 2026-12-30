@@ -1,8 +1,8 @@
 /** Empezar y terminar un viaje: qué pasa cuando ya había uno, cuando se pierde la respuesta y cuando se sale a mitad. */
 import { describe, expect, it, vi } from 'vitest';
-import { UserFacingError } from '../../src/application/apiError';
+import { CancelledError, UserFacingError } from '../../src/application/apiError';
 import { activeReservation, activeRide, finishedRide, page, USER_ID } from '../fixtures';
-import { after, failure, refusedAfterACut, timeout, tripWorld } from './tripDoubles';
+import { after, failure, leaveDuring, refusedAfterACut, timeout, tripWorld, untilAborted } from './tripDoubles';
 
 const RIDE = { vehicleId: 'veh-0042' };
 const riding = (ride = activeRide()) => ({ kind: 'trip', trip: { kind: 'riding', ride } });
@@ -179,6 +179,14 @@ describe('starting a ride', () => {
     expect(rides.list).toHaveBeenCalledTimes(1);
   });
 
+  it('invalid-state-transition because an earlier attempt used the reservation leads to that ride', async () => {
+    const { rideWorkflow, rides } = tripWorld();
+    rides.start.mockRejectedValue(failure(409, 'invalid-state-transition', { currentState: 'CONVERTED' }));
+    rides.list.mockResolvedValue(page([activeRide()]));
+
+    expect(await rideWorkflow.start(USER_ID, { ...RIDE, reservationId: 'res-0123' })).toEqual(riding());
+  });
+
   it('a repeated key that answers with a finished ride does not pass for a new one', async () => {
     const { rideWorkflow, rides, trips } = tripWorld();
     rides.start.mockResolvedValue(finishedRide());
@@ -204,6 +212,56 @@ describe('starting a ride', () => {
     await rideWorkflow.start(USER_ID, RIDE);
 
     expect(rides.start.mock.calls.map(([, key]) => key)).toEqual(['key-1', 'key-1']);
+  });
+});
+
+describe('leaving the screen while it looks for the ride', () => {
+  it.each([
+    ['a lost answer', timeout(), 'list'],
+    ['active-ride-exists', failure(409, 'active-ride-exists', { existingRideId: 'ride-9' }), 'byId'],
+    ['vehicle-not-available', failure(409, 'vehicle-not-available'), 'list'],
+  ] as const)('after %s cancels the search, which is not a result', async (_name, error, search) => {
+    const { rideWorkflow, rides } = tripWorld();
+    rides.start.mockRejectedValue(error);
+    rides[search].mockImplementation(untilAborted);
+
+    await expect(leaveDuring((signal) => rideWorkflow.start(USER_ID, RIDE, { signal }))).rejects.toThrow(CancelledError);
+  });
+
+  it('while it checks whether it finished, cancels it too', async () => {
+    const { rideWorkflow, rides } = tripWorld();
+    rides.finish.mockRejectedValue(timeout());
+    rides.byId.mockImplementation(untilAborted);
+    const end = { rideId: 'ride-0456', destinationZoneId: 'tafira' };
+
+    await expect(leaveDuring((signal) => rideWorkflow.finish(end, { signal }))).rejects.toThrow(CancelledError);
+  });
+});
+
+describe('the idempotency key after a lost answer', () => {
+  const keysOf = (calls: ReadonlyArray<readonly unknown[]>) => calls.map(([, key]) => key);
+
+  it('is another one for another vehicle, and for the same vehicle with another reservation', async () => {
+    const { rideWorkflow, rides, time } = tripWorld();
+    rides.start.mockRejectedValue(timeout());
+
+    for (const ride of [{ vehicleId: 'veh-1' }, { vehicleId: 'veh-2' }, { vehicleId: 'veh-2', reservationId: 'res-1' }]) {
+      await after(time, 23_000, rideWorkflow.start(USER_ID, ride));
+    }
+
+    expect(keysOf(rides.start.mock.calls)).toEqual(['key-1', 'key-2', 'key-3']);
+  });
+
+  it('is another one if the zone or the distance of the finish are corrected, and the same if they are not', async () => {
+    const { rideWorkflow, rides, time } = tripWorld();
+    const end = { rideId: 'ride-0456', destinationZoneId: 'tafira' };
+    rides.finish.mockRejectedValue(timeout());
+
+    for (const sent of [end, end, { ...end, destinationZoneId: 'mesa-y-lopez' }, { ...end, distanceKm: 6.4 }]) {
+      await expect(after(time, 4000, rideWorkflow.finish(sent))).rejects.toThrow();
+    }
+
+    expect(keysOf(rides.finish.mock.calls)).toEqual(['key-1', 'key-1', 'key-2', 'key-3']);
   });
 });
 

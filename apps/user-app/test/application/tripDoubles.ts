@@ -1,11 +1,11 @@
 /** Los flujos del trayecto conectados entre sí como en la app, con los servicios sustituidos por funciones falsas. */
 import { vi } from 'vitest';
 import { ActiveTrip } from '../../src/application/activeTrip';
-import { ApiError } from '../../src/application/apiError';
+import { ApiError, CancelledError } from '../../src/application/apiError';
 import { ExpectedTrip } from '../../src/application/expectedTrip';
 import { FleetWorkflow } from '../../src/application/fleetWorkflow';
 import { IdempotentActions } from '../../src/application/idempotentActions';
-import type { PendingTrip, PendingTripStore } from '../../src/application/ports/devicePorts';
+import type { PendingTrip, PendingTripStore, RequestOptions } from '../../src/application/ports/devicePorts';
 import type { AvailableVehicles, ReservationReader, ReservationWriter, RideReader, RideWriter } from '../../src/application/ports/tripPorts';
 import { problemFrom } from '../../src/application/problem';
 import { ReservationWorkflow } from '../../src/application/reservationWorkflow';
@@ -13,7 +13,7 @@ import { RideWorkflow } from '../../src/application/rideWorkflow';
 import { VehicleClaims } from '../../src/application/vehicleClaims';
 import type { Reservation } from '../../src/domain/reservation';
 import type { Ride } from '../../src/domain/ride';
-import { ManualTime, sequence } from '../doubles';
+import { ManualTime, sequence, settle } from '../doubles';
 import { activeReservation, activeRide, CORRELATION_ID, page, vehicle } from '../fixtures';
 
 export function failure(status: number, slug: string, extra: Record<string, unknown> = {}): ApiError {
@@ -25,6 +25,23 @@ export const timeout = () => ApiError.network(CORRELATION_ID, 'timeout');
 /** El primer intento se queda sin respuesta y el cliente lo corta; el segundo recibe este rechazo, a los 3,3 s. */
 export const refusedAfterACut = (time: ManualTime, slug: string) => () =>
   new Promise<never>((_resolve, reject) => void time.after(3300, () => reject(failure(409, slug))));
+
+/** Una petición que no termina hasta que se aborta su señal; si no la lleva, no termina nunca. */
+export const untilAborted = (...args: unknown[]) =>
+  new Promise<never>((_resolve, reject) => {
+    const { signal } = (args.at(-1) ?? {}) as RequestOptions;
+    signal?.addEventListener('abort', () => reject(new CancelledError()));
+  });
+
+/** Sale de la pantalla con el trabajo a medias; falla, en vez de quedarse esperando, si el trabajo no se entera. */
+export async function leaveDuring<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T | 'still running'> {
+  const screen = new AbortController();
+  const running = work(screen.signal);
+  running.catch(() => undefined);
+  await settle();
+  screen.abort();
+  return Promise.race([running, settle().then(() => 'still running' as const)]);
+}
 
 /** Como el del navegador: guarda texto, así que un plazo infinito se perdería. */
 function pendingTripStore(): PendingTripStore {
