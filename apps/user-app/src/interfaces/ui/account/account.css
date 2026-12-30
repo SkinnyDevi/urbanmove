@@ -5,12 +5,12 @@
 .account [tabindex='-1']:focus:not(:focus-visible), .account[tabindex='-1']:focus { outline: none; }
 .account input[readonly] { background: transparent; color: var(--muted); }
 
-.form-alert { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--danger); border-radius: 8px; background: var(--error-bg); }
+.account .form-alert { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--danger); border-radius: 8px; background: var(--error-bg); }
 /* Vacío no se ve, pero sigue en la página: si se ocultara, los lectores de pantalla podrían no anunciar lo que llegue. */
-.form-alert:empty { padding: 0; border: 0; margin-top: -14px; background: none; }
+.account .form-alert:empty { padding: 0; border: 0; margin-top: -14px; background: none; }
 /* La carga de las zonas, bajo su campo: sin hueco cuando ya no dice nada. */
-.field > .loading-area { gap: 0; }
-.form-alert small { color: var(--muted); overflow-wrap: anywhere; }
+.account .field > .loading-area { gap: 0; }
+.account .form-alert small { color: var(--muted); overflow-wrap: anywhere; }
 
 .closure { display: grid; gap: 12px; justify-items: start; max-width: 480px; padding-top: 20px; border-top: 1px solid var(--border); }
 .closure h2 { margin: 0; font-size: 1.1rem; }
