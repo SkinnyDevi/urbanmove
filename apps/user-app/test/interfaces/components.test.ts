@@ -47,8 +47,11 @@ describe('notifier', () => {
     return { time, notifier, text: () => notifier.element.textContent };
   }
 
-  it('announces its notices to screen readers', () => {
-    expect(setUp().notifier.element.getAttribute('aria-live')).toBe('polite');
+  it('announces to screen readers only the new notice, and not the whole list again', () => {
+    const { element } = setUp().notifier;
+
+    expect(element.getAttribute('aria-live')).toBe('polite');
+    expect(element.getAttribute('aria-atomic')).toBe('false');
   });
 
   it('shows an error in Spanish with its correlationId, without the technical detail', () => {
@@ -92,16 +95,28 @@ describe('notifier', () => {
     expect(text()).toContain('Elige una zona');
   });
 
-  it('removes each notice after a while, or when it is closed', async () => {
-    const { notifier, time } = setUp();
+  it('a success goes away by itself; an error stays until it is closed, so that its code can be copied', async () => {
+    const { notifier, time, text } = setUp();
     notifier.ok('Hecho');
     notifier.error(new UserFacingError('Fallo'));
 
-    await time.advance(5000);
-    expect(notifier.element.children).toHaveLength(1);
-    notifier.element.querySelector('button')?.click();
+    await time.advance(3_600_000);
+    expect(text()).toContain('Fallo');
+    expect(text()).not.toContain('Hecho');
+    const close = notifier.element.querySelector('button');
+    expect(close?.getAttribute('aria-label')).toBe('Cerrar aviso');
+    close?.click();
 
     expect(notifier.element.children).toHaveLength(0);
+    expect(time.pendingTasks()).toBe(0);
+  });
+
+  it('shows at most three notices, removing the oldest', () => {
+    const { notifier, time } = setUp();
+    notifier.ok('primero');
+    ['segundo', 'tercero', 'cuarto'].forEach((message) => notifier.error(new UserFacingError(message)));
+
+    expect([...notifier.element.querySelectorAll('span')].map((notice) => notice.textContent)).toEqual(['cuarto', 'tercero', 'segundo']);
     expect(time.pendingTasks()).toBe(0);
   });
 });
@@ -178,7 +193,9 @@ describe('while an action is in progress', () => {
 
 describe('formats', () => {
   it('dates, or a dash when there is none', () => {
-    expect(when('2026-12-01T12:30:00.000Z')).toMatch(/^0?1\/12\/2026, \d{2}:\d{2}$/);
+    const noonAndAHalf = new Date(2026, 11, 1, 12, 30);
+
+    expect(when(noonAndAHalf.toISOString())).toBe('01/12/2026, 12:30');
     expect([when(null), when('soon')]).toEqual(['—', '—']);
   });
 

@@ -1,11 +1,13 @@
 /** Avisos en pantalla; los errores muestran el correlationId para buscar la petición en los logs de los servicios. */
 import { errorNotice, type ErrorNotice } from '../../application/apiError';
-import type { Scheduler } from '../../application/ports/devicePorts';
+import type { Cancel, Scheduler } from '../../application/ports/devicePorts';
 import { h } from './dom';
 
 type NoticeKind = 'ok' | 'error';
 
-const VISIBLE_MS: Record<NoticeKind, number> = { ok: 5000, error: 15_000 };
+/** Los errores no se cierran solos: hay que poder copiar el código de soporte. */
+const OK_VISIBLE_MS = 5000;
+const MAX_VISIBLE = 3;
 
 /** Qué enseñar de un error, o null si nada; uno inesperado es un fallo de programación y se deja en la consola. */
 export function explain(error: unknown): ErrorNotice | null {
@@ -17,7 +19,9 @@ export function explain(error: unknown): ErrorNotice | null {
 }
 
 export class Notifier {
-  readonly element = h('div', { class: 'notices', role: 'status', 'aria-live': 'polite' });
+  readonly element = h('div', { class: 'notices', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'false' });
+  /** Cómo cerrar cada aviso visible, del más nuevo al más antiguo. */
+  private closers: Array<() => void> = [];
 
   constructor(private readonly scheduler: Scheduler) {}
 
@@ -43,9 +47,11 @@ export class Notifier {
   }
 
   private show(message: string, kind: NoticeKind, correlationId?: string): void {
+    let cancelTimer: Cancel = () => undefined;
     const close = () => {
       cancelTimer();
       notice.remove();
+      this.closers = this.closers.filter((other) => other !== close);
     };
     const notice = h(
       'div',
@@ -55,6 +61,10 @@ export class Notifier {
       h('button', { type: 'button', class: 'link', 'aria-label': 'Cerrar aviso', onclick: close }, '×'),
     );
     this.element.prepend(notice);
-    const cancelTimer = this.scheduler.after(VISIBLE_MS[kind], () => notice.remove());
+    if (kind === 'ok') {
+      cancelTimer = this.scheduler.after(OK_VISIBLE_MS, close);
+    }
+    this.closers = [close, ...this.closers];
+    this.closers.slice(MAX_VISIBLE).forEach((closeOldest) => closeOldest());
   }
 }
