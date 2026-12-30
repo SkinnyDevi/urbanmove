@@ -91,7 +91,10 @@ h1:focus { outline: none; }
 /* Tarjetas y listas */
 .list { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); margin: 0 0 12px; padding: 0; list-style: none; }
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
-.card header { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+.card header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+.card h2, .card h3 { margin: 0; overflow-wrap: anywhere; min-width: 0; }
+.card h2 { font-size: 1.12rem; }
+.card h3 { font-size: 1rem; }
 .card dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0 0 10px; font-size: 0.94rem; }
 .card dt { color: var(--muted); }
 .card dd { margin: 0; overflow-wrap: anywhere; }
@@ -106,6 +109,7 @@ h1:focus { outline: none; }
 .load-status small { overflow-wrap: anywhere; }
 .load-error { margin: 0; color: var(--danger); }
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-bottom: 12px; }
+.toolbar .field { flex: 1 1 140px; max-width: 280px; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 /* Formularios y botones: 44 px de alto como mínimo para poder pulsarlos con el dedo */
