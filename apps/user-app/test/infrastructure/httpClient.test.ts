@@ -205,6 +205,12 @@ describe('retries', () => {
     expect(calls).toHaveLength(1);
   });
 
+  it.each([['another-token'], [null]])('its answer is not delivered to another session (%s)', async (token) => {
+    const { http, session } = httpClient([() => ((session.current = token), json(200, { fullName: 'Laura' }))]);
+
+    await expect(http.send(GET)).rejects.toThrow(CancelledError);
+  });
+
   it('an anonymous request does not depend on the session', async () => {
     const { http, calls, time, session } = httpClient([down(), json(200, 'ok')]);
 

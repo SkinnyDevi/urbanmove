@@ -51,17 +51,23 @@ export class HttpClient {
     const attempts = request.method === 'PATCH' ? 1 : MAX_ATTEMPTS;
     for (let attempt = 1; ; attempt++) {
       try {
-        return await this.once<T>(request, token, correlationId);
+        const answer = await this.once<T>(request, token, correlationId);
+        this.assertSameSession(request, token);
+        return answer;
       } catch (error) {
         if (!(error instanceof ApiError) || !canRetry(error) || attempt >= attempts) {
           throw error;
         }
         await sleep(this.deps.scheduler, this.pauseAfter(attempt, error), request.signal);
       }
-      if (!request.anonymous && token !== this.deps.session.token()) {
-        // Ha salido o ha entrado otra persona: repetir la petición sería hacerla en nombre de quien no la pidió.
-        throw new CancelledError();
-      }
+      this.assertSameSession(request, token);
+    }
+  }
+
+  /** Si ha salido o ha entrado otra persona, ni se le entregan los datos de la anterior ni se repite la petición en su nombre. */
+  private assertSameSession(request: HttpRequest, token: string | null): void {
+    if (!request.anonymous && token !== this.deps.session.token()) {
+      throw new CancelledError();
     }
   }
 
