@@ -5,6 +5,9 @@ import { jwt, NOW } from '../fixtures';
 
 const IN_AN_HOUR = NOW.getTime() / 1000 + 3600;
 
+const CANNOT_OPEN = 'No se ha podido abrir la sesión. Vuelve a entrar.';
+const CANNOT_USE = 'Esta cuenta no puede usar la app de usuario.';
+
 describe('session from token', () => {
   it('reads the user, the roles and the expiry date', () => {
     const token = jwt({ sub: 'usr-0007', roles: ['user', 'admin'], exp: IN_AN_HOUR });
@@ -18,13 +21,13 @@ describe('session from token', () => {
   });
 
   it.each([
-    ['without three parts', 'abc', /formato JWT/],
-    ['with unreadable claims', 'a.@@@.c', /No se pueden leer/],
-    ['whose claims are not an object', `a.${btoa('42')}.c`, /No se pueden leer/],
-    ['without a user', jwt({ sub: undefined }), /persona usuaria/],
-    ['of a service', jwt({ sub: 'svc-incidents' }), /persona usuaria/],
-    ['without the user role', jwt({ roles: ['maintenance'] }), /no puede usar/],
-    ['whose roles are not a list', jwt({ roles: 'user' }), /no puede usar/],
+    ['without three parts', 'abc', CANNOT_OPEN],
+    ['with unreadable claims', 'a.@@@.c', CANNOT_OPEN],
+    ['whose claims are not an object', `a.${btoa('42')}.c`, CANNOT_OPEN],
+    ['without a user', jwt({ sub: undefined }), CANNOT_USE],
+    ['of a service', jwt({ sub: 'svc-incidents' }), CANNOT_USE],
+    ['without the user role', jwt({ roles: ['maintenance'] }), CANNOT_USE],
+    ['whose roles are not a list', jwt({ roles: 'user' }), CANNOT_USE],
   ])('rejects a token %s', (_name, token, message) => {
     expect(() => sessionFromToken(token)).toThrow(InvalidSessionError);
     expect(() => sessionFromToken(token)).toThrow(message);
