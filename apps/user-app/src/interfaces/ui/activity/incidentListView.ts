@@ -74,7 +74,11 @@ function incidentItem(incident: Incident, zone: (zoneId: string) => HTMLElement)
       h(
         'h3',
         {},
-        h('a', { href: links.incidentDetail(incident.incidentId) }, `${INCIDENT_TYPE[incident.type]} · ${when(incident.reportedAt)}`),
+        h(
+          'a',
+          { class: 'activity-open', href: links.incidentDetail(incident.incidentId) },
+          `${INCIDENT_TYPE[incident.type]} · ${when(incident.reportedAt)}`,
+        ),
       ),
       h('span', { class: 'badge' }, INCIDENT_STATUS[incident.status]),
     ),

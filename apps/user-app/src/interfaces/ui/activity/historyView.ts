@@ -55,7 +55,15 @@ function rideItem(ride: Ride, zone: (zoneId: string) => HTMLElement): HTMLLIElem
     h(
       'header',
       {},
-      h('h3', {}, h('a', { href: links.rideDetail(ride.rideId) }, `${VEHICLE_TYPE[ride.vehicleType]} · ${when(ride.startedAt)}`)),
+      h(
+        'h3',
+        {},
+        h(
+          'a',
+          { class: 'activity-open', href: links.rideDetail(ride.rideId) },
+          `${VEHICLE_TYPE[ride.vehicleType]} · ${when(ride.startedAt)}`,
+        ),
+      ),
       h('span', { class: 'badge' }, RIDE_STATUS[ride.status]),
     ),
     details([

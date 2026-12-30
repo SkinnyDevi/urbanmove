@@ -15,7 +15,7 @@ export function activityItem(event: ActivityEvent, zone: (zoneId: string) => HTM
   return h(
     'li',
     { class: 'card' },
-    h('h3', {}, text.title),
+    h('header', {}, h('h3', {}, text.title)),
     details([
       ['Fecha', when(event.timestamp)],
       ['Vehículo', vehicle(event)],
