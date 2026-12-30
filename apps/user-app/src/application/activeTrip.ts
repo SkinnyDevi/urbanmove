@@ -102,7 +102,7 @@ export class ActiveTrip {
     }
     try {
       const reservation = await this.deps.actions.run({ name: `cancel-reservation:${reservationId}`, data: { reason } }, (key) =>
-        this.deps.reservations.cancel(reservationId, reason, key, { signal }),
+        this.deps.reservations.cancel({ reservationId, reason }, key, { signal }),
       );
       this.forgetReservation(reservationId);
       return { kind: 'cancelled', reservation };

@@ -46,7 +46,7 @@ function setUp(options: { rides?: ReturnType<typeof resource<Ride>>; reservation
     rides,
     reservations: {
       ...reservations,
-      cancel: async (id, reason, key) => {
+      cancel: async ({ reservationId: id, reason }, key) => {
         cancellations.push({ id, reason, key });
         const answer = answers.shift();
         if (answer instanceof Error) {

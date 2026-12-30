@@ -32,13 +32,18 @@ export interface ReservationReader {
   list(query: TripQuery<ReservationStatus>, options?: RequestOptions): Promise<Page<Reservation>>;
 }
 
+export interface Cancellation {
+  reservationId: string;
+  reason?: string;
+}
+
 export interface ReservationWriter {
   /**
    * Repetir la clave devuelve la reserva original, que puede haber dejado de estar ACTIVE: se llama desde
    * IdempotentActions.run con isActiveReservation como tercer argumento.
    */
   create(vehicleId: string, idempotencyKey: string, options?: RequestOptions): Promise<Reservation>;
-  cancel(reservationId: string, reason: string | undefined, idempotencyKey: string, options?: RequestOptions): Promise<Reservation>;
+  cancel(cancellation: Cancellation, idempotencyKey: string, options?: RequestOptions): Promise<Reservation>;
 }
 
 export interface RideReader {
@@ -54,6 +59,7 @@ export interface NewRide {
 }
 
 export interface RideEnd {
+  rideId: string;
   destinationZoneId: string;
   distanceKm?: number;
 }
@@ -61,5 +67,5 @@ export interface RideEnd {
 export interface RideWriter {
   /** Repetir la clave devuelve el viaje original, que puede estar ya FINISHED: se llama igual, con isActiveRide. */
   start(ride: NewRide, idempotencyKey: string, options?: RequestOptions): Promise<Ride>;
-  finish(rideId: string, end: RideEnd, idempotencyKey: string, options?: RequestOptions): Promise<FinishedRide>;
+  finish(end: RideEnd, idempotencyKey: string, options?: RequestOptions): Promise<FinishedRide>;
 }

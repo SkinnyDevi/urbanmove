@@ -2,6 +2,7 @@
 import type { RequestOptions } from '../application/ports/devicePorts';
 import type {
   AvailableVehicles,
+  Cancellation,
   NewRide,
   ReservationReader,
   ReservationWriter,
@@ -57,12 +58,7 @@ export class HttpReservations implements ReservationReader, ReservationWriter {
     return this.http.send({ method: 'POST', path: RESERVATIONS, body: { vehicleId }, idempotencyKey, signal });
   }
 
-  cancel(
-    reservationId: string,
-    reason: string | undefined,
-    idempotencyKey: string,
-    { signal }: RequestOptions = {},
-  ): Promise<Reservation> {
+  cancel({ reservationId, reason }: Cancellation, idempotencyKey: string, { signal }: RequestOptions = {}): Promise<Reservation> {
     return this.http.send({
       method: 'POST',
       path: `${RESERVATIONS}/${encodeURIComponent(reservationId)}/cancel`,
@@ -88,7 +84,7 @@ export class HttpRides implements RideReader, RideWriter {
     return this.http.send({ method: 'POST', path: RIDES, body: ride, idempotencyKey, signal });
   }
 
-  finish(rideId: string, end: RideEnd, idempotencyKey: string, { signal }: RequestOptions = {}): Promise<FinishedRide> {
+  finish({ rideId, ...end }: RideEnd, idempotencyKey: string, { signal }: RequestOptions = {}): Promise<FinishedRide> {
     return this.http.send({
       method: 'POST',
       path: `${RIDES}/${encodeURIComponent(rideId)}/finish`,

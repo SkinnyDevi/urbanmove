@@ -37,7 +37,7 @@ describe('periodic task', () => {
     const time = new ManualTime();
     const leaving = new AbortController();
     let ticks = 0;
-    every(time, 1000, () => ++ticks === 3 && leaving.abort(), leaving.signal);
+    every(time, { ms: 1000, signal: leaving.signal }, () => ++ticks === 3 && leaving.abort());
 
     await time.advance(2500);
     expect(ticks).toBe(2);
@@ -50,11 +50,11 @@ describe('periodic task', () => {
     const time = new ManualTime();
     const leaving = new AbortController();
     let ticks = 0;
-    every(time, 1000, () => ticks++, leaving.signal);
+    every(time, { ms: 1000, signal: leaving.signal }, () => ticks++);
 
     await time.advance(1000);
     leaving.abort();
-    every(time, 1000, () => ticks++, leaving.signal);
+    every(time, { ms: 1000, signal: leaving.signal }, () => ticks++);
     await time.advance(5000);
 
     expect(ticks).toBe(1);

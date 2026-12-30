@@ -10,8 +10,14 @@ export function sleep(scheduler: Scheduler, ms: number, signal?: AbortSignal): P
   return abandonable(elapsed, signal).finally(() => cancel());
 }
 
+export interface Period {
+  ms: number;
+  /** Al abortarla, deja de repetirse. */
+  signal: AbortSignal;
+}
+
 /** Repite la tarea cada `ms` hasta que se aborta la señal; la primera vez, pasado el primer intervalo. */
-export function every(scheduler: Scheduler, ms: number, task: () => void, signal: AbortSignal): void {
+export function every(scheduler: Scheduler, { ms, signal }: Period, task: () => void): void {
   if (signal.aborted) {
     return;
   }

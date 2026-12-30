@@ -89,7 +89,7 @@ describe('reservations', () => {
   it.each([['He cambiado de planes'], [undefined]])('cancels one with the reason %s', async (reason) => {
     const { result } = await exchange(
       HttpReservations,
-      (api) => api.cancel('res-0123', reason, KEY),
+      (api) => api.cancel({ reservationId: 'res-0123', reason }, KEY),
       ['reservations', 'cancelReservation', 200],
       cancelledReservation(),
     );
@@ -127,7 +127,7 @@ describe('rides', () => {
     async (end) => {
       const { result } = await exchange(
         HttpRides,
-        (api) => api.finish('ride-0456', end, KEY),
+        (api) => api.finish({ rideId: 'ride-0456', ...end }, KEY),
         ['rides', 'finishRide', 200],
         finishedRide(),
       );
