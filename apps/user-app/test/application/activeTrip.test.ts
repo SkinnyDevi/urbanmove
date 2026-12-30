@@ -8,7 +8,7 @@ import type { TripQuery } from '../../src/application/ports/tripPorts';
 import type { Page } from '../../src/domain/fleet';
 import type { Reservation } from '../../src/domain/reservation';
 import type { Ride } from '../../src/domain/ride';
-import { ManualTime, sequence } from '../doubles';
+import { ManualTime, sequence, settle } from '../doubles';
 import {
   activeReservation,
   activeRide,
@@ -245,6 +245,54 @@ describe('what is known about the trip', () => {
 
     await expect(slow).resolves.toEqual({ kind: 'riding', ride: RIDE });
     expect(trip.known()).toEqual({ kind: 'riding', ride: RIDE });
+  });
+});
+
+describe('searches that overlap', () => {
+  /** Dos búsquedas empezadas en orden; cada una termina cuando se le dice, con lo que se le diga. */
+  async function overlapping() {
+    const answers: Array<(ride: Ride) => void> = [];
+    const rides = { ...resource<Ride>([page<Ride>([])], {}), byId: () => new Promise<Ride>((resolve) => answers.push(resolve)) };
+    const { trip } = setUp({ rides });
+    trip.record({ kind: 'riding', ride: RIDE });
+    const older = trip.current(USER_ID);
+    const newer = trip.current(USER_ID);
+    await settle();
+    return { trip, older, newer, answerOlder: answers[0], answerNewer: answers[1] };
+  }
+
+  it('the older one ends first and does not invalidate the newer one', async () => {
+    const { trip, older, newer, answerOlder, answerNewer } = await overlapping();
+
+    answerOlder(RIDE);
+    await expect(older).resolves.toEqual({ kind: 'riding', ride: RIDE });
+    answerNewer(finishedRide());
+
+    await expect(newer).resolves.toEqual({ kind: 'none' });
+    expect(trip.known()).toEqual({ kind: 'none' });
+  });
+
+  it('the older one ends last and does not overwrite the newer one', async () => {
+    const { trip, older, newer, answerOlder, answerNewer } = await overlapping();
+
+    answerNewer(finishedRide());
+    await expect(newer).resolves.toEqual({ kind: 'none' });
+    answerOlder(RIDE);
+
+    await expect(older).resolves.toEqual({ kind: 'none' });
+    expect(trip.known()).toEqual({ kind: 'none' });
+  });
+
+  it('what is recorded meanwhile is newer than both', async () => {
+    const { trip, older, newer, answerOlder, answerNewer } = await overlapping();
+    const reserved: CurrentTrip = { kind: 'reserved', reservation: RESERVATION };
+
+    trip.record(reserved);
+    answerOlder(RIDE);
+    answerNewer(finishedRide());
+
+    await expect(Promise.all([older, newer])).resolves.toEqual([reserved, reserved]);
+    expect(trip.known()).toEqual(reserved);
   });
 });
 

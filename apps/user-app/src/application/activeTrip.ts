@@ -33,6 +33,11 @@ const noTrip = (): CurrentTrip => ({ kind: 'none' });
 
 export class ActiveTrip {
   private trip = noTrip();
+  /** Cuántas veces se ha anotado algo desde fuera: es más reciente que cualquier búsqueda que ya estuviera en marcha. */
+  private recordings = 0;
+  /** Las búsquedas se numeran al empezar: la que empezó después sabe más, termine cuando termine. */
+  private lastSearch = 0;
+  private lastSearchApplied = 0;
   private readonly listeners = new Set<(trip: CurrentTrip) => void>();
 
   constructor(private readonly deps: ActiveTripDependencies) {}
@@ -44,8 +49,8 @@ export class ActiveTrip {
 
   /** Anota lo que acaba de responder un servicio (reserva creada, viaje empezado o terminado): el listado va con retraso. */
   record(trip: CurrentTrip): void {
-    this.trip = trip;
-    this.listeners.forEach((listener) => listener(trip));
+    this.recordings++;
+    this.publish(trip);
   }
 
   subscribe(listener: (trip: CurrentTrip) => void): () => void {
@@ -55,12 +60,13 @@ export class ActiveTrip {
 
   /** Mira antes el viaje que la reserva, porque esta sigue ACTIVE hasta que reservations se entera de que empezó. */
   async current(userId: string, options: RequestOptions = {}): Promise<CurrentTrip> {
-    const before = this.trip;
+    const { recordings } = this;
+    const search = ++this.lastSearch;
     const ride = await this.findRide(userId, options);
     const reservation = ride ? null : await this.findReservation(userId, options);
-    // Si alguien ha anotado algo mientras tanto, eso es más reciente que lo que decían los listados.
-    if (this.trip === before) {
-      this.record(ride ? { kind: 'riding', ride } : reservation ? { kind: 'reserved', reservation } : noTrip());
+    if (this.recordings === recordings && search > this.lastSearchApplied) {
+      this.lastSearchApplied = search;
+      this.publish(ride ? { kind: 'riding', ride } : reservation ? { kind: 'reserved', reservation } : noTrip());
     }
     return this.trip;
   }
@@ -112,6 +118,11 @@ export class ActiveTrip {
       }
       throw error;
     }
+  }
+
+  private publish(trip: CurrentTrip): void {
+    this.trip = trip;
+    this.listeners.forEach((listener) => listener(trip));
   }
 
   private forgetReservation(reservationId: string): void {
