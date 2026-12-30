@@ -163,6 +163,7 @@ describe('closing the account', () => {
     expect(app.main().querySelector('[role="alert"] a')?.getAttribute('href')).toBe('#/viaje');
     expect(deletions(app)).toEqual([]);
     expect([progress(app), app.isMarked()]).toEqual(['', false]);
+    expect(app.broughtIntoView).toEqual([[app.alert(), { block: 'nearest' }]]);
   });
 
   it.each([

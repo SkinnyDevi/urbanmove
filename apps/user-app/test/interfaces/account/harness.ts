@@ -96,12 +96,17 @@ export async function start({ at, backend = {}, saved, marked, storage }: Start)
     locator: { locate: async () => null },
     navigation: address,
   });
+  /** Lo que se ha traído a la vista, con el texto que tenía. jsdom no desplaza nada ni tiene esta función. */
+  const broughtIntoView: Array<[text: string | null, how: unknown]> = [];
+  Element.prototype.scrollIntoView = function (how) {
+    broughtIntoView.push([this.textContent, how]);
+  };
   const root = h('div', {});
   document.body.replaceChildren(root);
   startApp({ root, core, address, features: [accountFeature, otherScreens] });
   await settle();
   const operations = () => calls.map(operationOf);
-  return { ...screenOf(root), root, core, time, address, calls, operations, storage: kept, isMarked: () => closureMarks.isMarked(USER_ID) };
+  return { ...screenOf(root), root, core, time, address, calls, operations, broughtIntoView, storage: kept, isMarked: () => closureMarks.isMarked(USER_ID) };
 }
 
 /** Lo que se ve y se puede hacer en la página, buscado como lo buscaría la persona: por su etiqueta o su texto. */

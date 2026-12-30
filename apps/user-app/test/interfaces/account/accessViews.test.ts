@@ -57,13 +57,15 @@ describe('log in', () => {
     expect(core.session.current()).toBeNull();
   });
 
-  it('a new attempt takes away the previous message', async () => {
-    const { press, alert } = await open({ [LOGIN]: [problem(401, 'invalid-credentials'), hangingReply] });
+  it('a new attempt takes away the previous message, without moving the page', async () => {
+    const { press, alert, broughtIntoView } = await open({ [LOGIN]: [problem(401, 'invalid-credentials'), hangingReply] });
     await press('Entrar');
+    expect(broughtIntoView).toEqual([[alert(), { block: 'nearest' }]]);
 
     await press('Entrar');
 
     expect(alert()).toBe('');
+    expect(broughtIntoView).toHaveLength(1);
   });
 
   it('asks for both fields before sending anything', async () => {

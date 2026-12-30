@@ -13,7 +13,13 @@ export interface FormAlert {
 /** Se anuncia al momento y sigue ahí hasta el siguiente intento: el elemento está siempre en la página, aunque vacío. */
 export function formAlert(): FormAlert {
   const element = h('div', { class: 'form-alert', role: 'alert' });
-  const show = (...content: Child[]) => replaceChildren(element, ...content);
+  const show = (...content: Child[]) => {
+    replaceChildren(element, ...content);
+    if (element.hasChildNodes()) {
+      // En un móvil puede quedar fuera de la vista: al enviar con Intro, o bajo los botones que se acaban de pulsar.
+      element.scrollIntoView({ block: 'nearest' });
+    }
+  };
   return {
     element,
     show,
