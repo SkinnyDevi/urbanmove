@@ -1,0 +1,11 @@
+/* Historial e incidencias */
+.activity-sections { display: grid; gap: 28px; }
+.activity-sections h2 { font-size: 1.12rem; margin: 0; }
+.activity-sections section { display: grid; gap: 10px; min-width: 0; }
+.activity-open, .activity-link, .activity-dead-end a { display: inline-flex; align-items: center; min-height: 44px; }
+.activity-link { padding: 9px 16px; border: 1px solid var(--control-border); border-radius: 8px; color: var(--text); text-decoration: none; }
+.activity-results { margin-top: 12px; }
+.activity-written { white-space: pre-wrap; }
+.activity-dead-end { display: grid; gap: 4px; justify-items: start; }
+.activity-dead-end p { margin: 0; }
+.activity-dead-end small { color: var(--muted); overflow-wrap: anywhere; }
