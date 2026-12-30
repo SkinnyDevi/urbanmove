@@ -12,7 +12,7 @@ import {
   page,
   USER_ID,
 } from '../fixtures';
-import { after, failure, timeout, tripWorld } from './tripDoubles';
+import { after, failure, refusedAfterACut, timeout, tripWorld } from './tripDoubles';
 
 const TEN_MINUTES = 600_000;
 const reserved = (reservation = activeReservation()) => ({ kind: 'trip', trip: { kind: 'reserved', reservation } });
@@ -60,6 +60,17 @@ describe('reserving', () => {
     reservations.list.mockResolvedValueOnce(page([])).mockResolvedValue(page([activeReservation()]));
 
     expect(await after(time, 500, reservationWorkflow.reserve(USER_ID, 'veh-0042'))).toEqual(reserved());
+  });
+
+  it('vehicle-not-available after an attempt that was cut waits for the list to show the reservation before saying it', async () => {
+    const { reservationWorkflow, reservations, time } = tripWorld();
+    const listedAt = time.now().getTime() + 7000;
+    reservations.create.mockImplementation(refusedAfterACut(time, 'vehicle-not-available'));
+    reservations.list.mockImplementation(async () => page(time.now().getTime() >= listedAt ? [activeReservation()] : []));
+
+    const result = await after(time, 10_000, reservationWorkflow.reserve(USER_ID, 'veh-0042'));
+
+    expect(result).toEqual({ kind: 'trip', trip: { kind: 'reserved', reservation: activeReservation() } });
   });
 
   it('a new key is used if the one kept from a doubtful failure brings back a cancelled reservation', async () => {

@@ -22,6 +22,10 @@ export function failure(status: number, slug: string, extra: Record<string, unkn
 
 export const timeout = () => ApiError.network(CORRELATION_ID, 'timeout');
 
+/** El primer intento se queda sin respuesta y el cliente lo corta; el segundo recibe este rechazo, a los 3,3 s. */
+export const refusedAfterACut = (time: ManualTime, slug: string) => () =>
+  new Promise<never>((_resolve, reject) => void time.after(3300, () => reject(failure(409, slug))));
+
 /** Como el del navegador: guarda texto, así que un plazo infinito se perdería. */
 function pendingTripStore(): PendingTripStore {
   let saved = 'null';

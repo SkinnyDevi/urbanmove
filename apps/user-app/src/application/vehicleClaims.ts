@@ -25,8 +25,8 @@ export type ClaimResult =
   | { kind: 'unknown'; error: ApiError };
 
 export interface ClaimDependencies {
-  trips: Pick<ActiveTrip, 'current' | 'record' | 'awaitRide' | 'awaitReservation'>;
-  expected: Pick<ExpectedTrip, 'track' | 'whereabouts'>;
+  trips: Pick<ActiveTrip, 'record' | 'awaitRide' | 'awaitReservation'>;
+  expected: Pick<ExpectedTrip, 'track' | 'isExpectedBy' | 'whereabouts'>;
   fleet: Pick<FleetWorkflow, 'markTaken'>;
 }
 
@@ -46,23 +46,29 @@ export class VehicleClaims {
   }
 
   private async afterFailure(error: ApiError, claim: Claim): Promise<ClaimResult> {
+    const isExpected = this.deps.expected.isExpectedBy(claim.userId);
+    if (isExpected) {
+      claim.onDoubt?.();
+    }
     const trip = await this.tripBehind(error, claim).catch(unknownUnlessCancelled);
     if (trip && meets(trip, claim.goal)) {
       return this.reached(trip);
     }
-    if (error.problem.kind === 'vehicle-not-available') {
-      this.deps.fleet.markTaken(claim.vehicleId);
-      return { kind: 'refused', error };
+    const isTaken = error.problem.kind === 'vehicle-not-available';
+    if (!trip && (isExpected || !isTaken)) {
+      return { kind: 'unknown', error };
     }
-    return { kind: trip ? 'refused' : 'unknown', error };
+    if (isTaken) {
+      this.deps.fleet.markTaken(claim.vehicleId);
+    }
+    return { kind: 'refused', error };
   }
 
   /** Lo que hay de verdad detrás del error, `none` si no hay nada, o null si el servicio asegura que lo hay y no aparece. */
-  private async tripBehind(error: ApiError, { userId, vehicleId, signal, onDoubt }: Claim): Promise<CurrentTrip | null> {
+  private async tripBehind(error: ApiError, { userId, vehicleId, signal }: Claim): Promise<CurrentTrip | null> {
     const { trips, expected } = this.deps;
     const { problem } = error;
     if (isDoubtful(error)) {
-      onDoubt?.();
       return expected.whereabouts(userId, { signal });
     }
     switch (problem.kind) {
@@ -77,7 +83,7 @@ export class VehicleClaims {
       case 'vehicle-not-available':
       case 'invalid-state-transition': {
         // Un primer intento sin respuesta pudo ocupar el vehículo, y entonces quien lo tiene es esta misma persona.
-        const trip = await trips.current(userId, { signal });
+        const trip = await expected.whereabouts(userId, { signal });
         return vehicleOf(trip) === vehicleId ? trip : { kind: 'none' };
       }
       default:

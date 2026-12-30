@@ -95,9 +95,16 @@ export function meets(trip: CurrentTrip, goal: TripInProgress['kind']): trip is 
 
 /** Cuánto puede tardar aún en aparecer lo que se pidió, o null si es seguro que no se ha creado. */
 function lateBy(error: unknown, elapsedMs: number): number | null {
-  if (!(error instanceof CancelledError || isDoubtful(error))) {
-    return null;
+  const wasCut = elapsedMs >= CUT_ATTEMPT_MS;
+  if (error instanceof CancelledError || isDoubtful(error)) {
+    const isUnanswered = error instanceof CancelledError || error.status === 0;
+    return isUnanswered || wasCut ? LATE_CREATION_MS : LISTING_DELAY_MS;
   }
-  const wasCut = !(error instanceof ApiError) || error.status === 0 || elapsedMs >= CUT_ATTEMPT_MS;
-  return wasCut ? LATE_CREATION_MS : LISTING_DELAY_MS;
+  return wasCut && isConflictWithItself(error) ? LISTING_DELAY_MS : null;
+}
+
+/** Rechazos que puede provocar un intento anterior de la misma petición, si llegó a ocupar el vehículo o a usar la reserva. */
+function isConflictWithItself(error: unknown): boolean {
+  const kind = error instanceof ApiError ? error.problem.kind : null;
+  return kind === 'vehicle-not-available' || kind === 'invalid-state-transition';
 }
