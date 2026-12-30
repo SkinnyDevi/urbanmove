@@ -57,6 +57,39 @@ describe('an active reservation', () => {
     expect(status()).toBe('');
   });
 
+  it('opened when the time is already up says so once it is on the page, so that it is announced', async () => {
+    const { status, time } = await openReservation({
+      getReservation: () => json(200, activeReservation({ expiresAt: '2026-12-01T08:59:00.000Z' })),
+    });
+    expect(status()).toBe('');
+
+    await time.advance(1000);
+
+    expect(status()).toBe('Se ha agotado el tiempo. Estamos comprobando la reserva…');
+  });
+
+  it('a notice is written only once, so that it is not announced every second', async () => {
+    const { main, time } = await openReservation();
+    await time.advance(TEN_MINUTES - 300_000);
+    const written = main().querySelector('.trip-status')?.firstChild;
+
+    await time.advance(5000);
+
+    expect(main().querySelector('.trip-status')?.firstChild).toBe(written);
+  });
+
+  it('if the clock turns out to be ahead and there is time left, takes back that it was up', async () => {
+    const { clock, device, status, time } = await openReservation();
+    device.aheadMs = TEN_MINUTES;
+    await time.advance(1000);
+    expect(status()).toContain('Se ha agotado el tiempo');
+
+    // Con la primera respuesta se corrige la hora.
+    await time.advance(39_000);
+
+    expect([clock(), status()]).toEqual(['09:20', '']);
+  });
+
   it('reaching zero does not expire it: the service is asked until it says so', async () => {
     const { main, clock, status, sent, services, time, root } = await openReservation();
     const askedBefore = sent('getReservation').length;

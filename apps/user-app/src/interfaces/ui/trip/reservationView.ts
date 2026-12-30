@@ -8,6 +8,7 @@ import { when } from '../labels';
 import { loadable } from '../loading';
 import { details, zoneLabel } from '../pieces';
 import { links, type SignedInContext } from '../routes';
+import { countdownNotices } from './countdown';
 import { followClaim, nothingHere, ticker, vehicleName, type TripScreens } from './tripPieces';
 
 export function reservationScreen(screens: TripScreens, context: SignedInContext): HTMLElement {
@@ -28,12 +29,6 @@ export function reservationScreen(screens: TripScreens, context: SignedInContext
   });
 }
 
-/** Lo que se anuncia al pasar por cada uno de estos segundos, de menos a más: la cuenta atrás en sí no se anuncia. */
-const WARNINGS: ReadonlyArray<readonly [number, string]> = [
-  [0, 'Se ha agotado el tiempo. Estamos comprobando la reserva…'],
-  [60, 'Queda 1 minuto de reserva.'],
-  [300, 'Quedan 5 minutos de reserva.'],
-];
 const DOUBT = 'El servicio está tardando en responder. Estamos comprobando si el viaje ha empezado…';
 /** Al volver a la pestaña tras este rato, la reserva puede haber cambiado sin que la app se enterara. */
 const AWAY_MS = 30_000;
@@ -61,7 +56,6 @@ class ReservationPanel {
   /** Se aborta al salir y también cuando la reserva se cierra: el reloj y las consultas dejan de tener sentido. */
   private readonly closed: AbortController;
   private following: AbortController;
-  private lastSeconds: number | null = null;
 
   constructor(private readonly options: PanelOptions) {
     this.closed = abortableWithin(options.context.signal);
@@ -76,13 +70,15 @@ class ReservationPanel {
     const { reservation, screens } = this.options;
     const { zoneId, expiresAt } = reservation;
     const { clock, scheduler, zones } = screens;
+    const secondsLeft = () => remaining(expiresAt, clock.now());
+    const noticeAt = countdownNotices(secondsLeft());
     replaceChildren(
       this.content,
       h('h2', {}, vehicleName(reservation)),
       ticker({
         label: 'Tiempo restante',
-        seconds: () => remaining(expiresAt, clock.now()),
-        onTick: (seconds) => this.warn(seconds),
+        seconds: secondsLeft,
+        onTick: (seconds) => this.say(noticeAt(seconds)),
         scheduler,
         signal: this.closed.signal,
       }),
@@ -99,13 +95,11 @@ class ReservationPanel {
     );
   }
 
-  private warn(seconds: number): void {
-    const last = this.lastSeconds ?? (seconds === 0 ? Infinity : seconds);
-    const crossed = WARNINGS.find(([limit]) => seconds <= limit && last > limit);
-    if (crossed) {
-      this.status.textContent = crossed[1];
+  /** Con null no se toca: reescribir lo mismo cada segundo haría que se volviera a anunciar. */
+  private say(text: string | null): void {
+    if (text !== null) {
+      this.status.textContent = text;
     }
-    this.lastSeconds = seconds;
   }
 
   private async start(): Promise<void> {

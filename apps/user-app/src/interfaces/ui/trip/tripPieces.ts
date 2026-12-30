@@ -79,7 +79,7 @@ export interface TickerOptions {
   label: string;
   /** Segundos que se enseñan ahora mismo. */
   seconds(): number;
-  /** Cada vez que se pinta, para quien tenga que reaccionar a un momento concreto. */
+  /** Cada segundo, para reaccionar a un momento concreto. Al crearlo no: lo que se escribiera entonces no se anunciaría. */
   onTick?(seconds: number): void;
   scheduler: Scheduler;
   signal: AbortSignal;
@@ -91,9 +91,12 @@ export function ticker({ label, seconds, onTick, scheduler, signal }: TickerOpti
   const paint = () => {
     const now = seconds();
     replaceChildren(time, stopwatch(now));
-    onTick?.(now);
+    return now;
   };
   paint();
-  every(scheduler, { ms: 1000, signal }, paint);
+  every(scheduler, { ms: 1000, signal }, () => {
+    const now = paint();
+    onTick?.(now);
+  });
   return h('p', { class: 'trip-clock' }, h('span', { 'aria-hidden': 'true' }, label), time);
 }
