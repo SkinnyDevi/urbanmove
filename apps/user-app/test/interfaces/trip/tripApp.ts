@@ -156,3 +156,11 @@ export function choose(control: HTMLInputElement | HTMLSelectElement, value: str
   control.value = value;
   control.dispatchEvent(new Event('change', { bubbles: true }));
 }
+
+/** Como en un navegador, que quita el foco al botón pulsado cuando se deshabilita: jsdom no lo hace. */
+export async function pressLosingFocus(button: HTMLElement): Promise<void> {
+  button.focus();
+  button.click();
+  button.blur();
+  await settle();
+}

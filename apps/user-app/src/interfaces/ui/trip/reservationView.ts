@@ -1,5 +1,5 @@
 /** Pantalla de la reserva: cuánto queda, empezar el viaje o cancelarla, y qué ha sido de ella cuando deja de estar activa. */
-import type { Closure } from '../../../application/reservationWorkflow';
+import type { Closure, FollowOptions } from '../../../application/reservationWorkflow';
 import { abortableWithin } from '../../../application/waiting';
 import { cancellationReasonProblem, remaining, type ActiveReservation } from '../../../domain/reservation';
 import { h, replaceChildren, type Link } from '../dom';
@@ -8,7 +8,7 @@ import { when } from '../labels';
 import { loadable } from '../loading';
 import { details, zoneLabel } from '../pieces';
 import { links, type SignedInContext } from '../routes';
-import { countdownNotices } from './countdown';
+import { countdownNotices, TIME_UP } from './countdown';
 import { followClaim, nothingHere, ticker, vehicleName, type TripScreens } from './tripPieces';
 
 export function reservationScreen(screens: TripScreens, context: SignedInContext): HTMLElement {
@@ -50,7 +50,7 @@ class ReservationPanel {
   });
   private readonly retry = h(
     'button',
-    { type: 'button', class: 'secondary', hidden: true, onclick: () => void this.follow(true) },
+    { type: 'button', class: 'secondary', hidden: true, onclick: () => this.checkAgain() },
     'Volver a comprobar',
   );
   /** Se aborta al salir y también cuando la reserva se cierra: el reloj y las consultas dejan de tener sentido. */
@@ -67,7 +67,7 @@ class ReservationPanel {
   private open(): void {
     this.closed = abortableWithin(this.options.context.signal);
     this.paint();
-    void this.follow(false);
+    void this.follow();
     this.checkOnReturn();
   }
 
@@ -83,7 +83,7 @@ class ReservationPanel {
       ticker({
         label: 'Tiempo restante',
         seconds: secondsLeft,
-        onTick: (seconds) => this.say(noticeAt(seconds)),
+        onTick: (seconds) => this.sayCountdown(noticeAt(seconds)),
         scheduler,
         signal: this.closed.signal,
       }),
@@ -107,23 +107,35 @@ class ReservationPanel {
     }
   }
 
+  /** Si la consulta ha fallado y se ofrece repetirla, no se está comprobando nada. */
+  private sayCountdown(notice: string | null): void {
+    const isChecking = this.retry.hidden;
+    this.say(notice === TIME_UP && !isChecking ? null : notice);
+  }
+
   private async start(): Promise<void> {
     const { screens, context } = this.options;
     const { notifier, rides } = screens;
+    const { closed } = this;
     const { vehicleId, reservationId } = this.reservation;
-    await submit({ form: this.content, fields: {}, notifier }, async () => {
-      const result = await rides.start(context.session.userId, { vehicleId, reservationId }, {
-        signal: context.signal,
-        onDoubt: () => (this.status.textContent = DOUBT),
-      });
-      const refusal = followClaim(result, { vehicleId, notifier, go: (link) => this.leaveFor(link) });
-      if (refusal && this.status.textContent === DOUBT) {
-        this.status.textContent = '';
-      }
-      if (refusal?.problem.kind === 'invalid-state-transition') {
-        void this.follow(true);
-      }
+    let isDoubtShown = false;
+    const onDoubt = () => {
+      isDoubtShown = true;
+      this.say(DOUBT);
+    };
+    const refusal = await submit({ form: this.content, fields: {}, notifier }, async () => {
+      const result = await rides.start(context.session.userId, { vehicleId, reservationId }, { signal: context.signal, onDoubt });
+      return followClaim(result, { vehicleId, notifier, go: (link) => this.leaveFor(link) });
     });
+    if (!refusal || closed.signal.aborted) {
+      return;
+    }
+    if (isDoubtShown) {
+      this.say('');
+    }
+    if (refusal.problem.kind === 'invalid-state-transition') {
+      void this.recheck();
+    }
   }
 
   private async cancel(): Promise<void> {
@@ -132,29 +144,62 @@ class ReservationPanel {
     if (!allValid([[this.reason, reason === undefined ? null : cancellationReasonProblem(reason)]])) {
       return;
     }
-    await submit({ form: this.content, fields: { reason: this.reason }, notifier: screens.notifier }, async () => {
-      const closure = await screens.reservations.cancel(this.reservation, reason, { signal: context.signal });
-      if (closure.kind === 'cancelled' && !closure.bySystem) {
-        screens.notifier.ok('Reserva cancelada.');
-        this.leaveFor(links.vehicles());
-      } else {
-        this.close(closure);
-      }
+    const { closed, reservation } = this;
+    const closure = await submit({ form: this.content, fields: { reason: this.reason }, notifier: screens.notifier }, () =>
+      screens.reservations.cancel(reservation, reason, { signal: context.signal }),
+    );
+    // Entretanto se ha podido salir de la pantalla, o la vigilancia ha visto antes cómo ha acabado.
+    if (closed.signal.aborted) {
+      return;
+    }
+    // Se cierra con los controles ya desbloqueados: si no, el foco volvería a un botón que ya no está y se perdería.
+    if (closure?.kind === 'cancelled' && !closure.bySystem) {
+      screens.notifier.ok('Reserva cancelada.');
+      this.leaveFor(links.vehicles());
+    } else if (closure) {
+      this.close(closure);
+    } else {
+      void this.recheck();
+    }
+  }
+
+  /** El botón desaparece al pulsarlo: el foco pasa al panel para no perderse. */
+  private checkAgain(): void {
+    this.content.focus();
+    void this.recheck();
+  }
+
+  /** Consulta ya y dice el resultado, porque la persona lo está esperando. */
+  private recheck(): Promise<void> {
+    let isAnswered = false;
+    this.say('Comprobando la reserva…');
+    return this.follow({
+      checkNow: true,
+      onActive: () => {
+        if (!isAnswered) {
+          isAnswered = true;
+          const { clock } = this.options.screens;
+          this.say(remaining(this.reservation.expiresAt, clock.now()) === 0 ? TIME_UP : 'La reserva sigue activa.');
+        }
+      },
     });
   }
 
   /** Vigila la reserva hasta que se cierra; llamarla otra vez sustituye a la vigilancia anterior. */
-  private async follow(checkNow: boolean): Promise<void> {
+  private async follow(options: Omit<FollowOptions, 'signal'> = {}): Promise<void> {
     const { screens } = this.options;
     this.following.abort();
     this.following = abortableWithin(this.closed.signal);
     const { signal } = this.following;
     this.retry.hidden = true;
     try {
-      this.close(await screens.reservations.whenClosed(this.reservation, { signal, checkNow }));
+      this.close(await screens.reservations.whenClosed(this.reservation, { ...options, signal }));
     } catch (error) {
-      screens.notifier.error(error);
-      this.retry.hidden = signal.aborted;
+      if (!signal.aborted) {
+        screens.notifier.error(error);
+        this.say('No se ha podido comprobar la reserva.');
+        this.retry.hidden = false;
+      }
     }
   }
 
@@ -166,16 +211,13 @@ class ReservationPanel {
       if (document.visibilityState === 'hidden') {
         leftAt = now;
       } else if (now - leftAt >= AWAY_MS) {
-        void this.follow(true);
+        void this.follow({ checkNow: true });
       }
     };
     document.addEventListener('visibilitychange', onChange, { signal: this.closed.signal });
   }
 
   private close(closure: Closure): void {
-    if (this.closed.signal.aborted) {
-      return;
-    }
     this.closed.abort();
     this.retry.hidden = true;
     if (closure.kind === 'ride-finished') {
@@ -198,13 +240,13 @@ class ReservationPanel {
     this.reason.control.value = '';
     this.reason.showError(null);
     this.open();
-    this.status.textContent = 'La reserva anterior ya no estaba activa. Esta es otra que tienes en marcha.';
+    this.say('La reserva anterior ya no estaba activa. Esta es otra que tienes en marcha.');
     this.content.focus();
   }
 
   private showEnd(text: string): void {
     const hadFocus = this.content.contains(document.activeElement);
-    this.status.textContent = text;
+    this.say(text);
     replaceChildren(this.content, h('a', { href: links.vehicles() }, 'Buscar otro vehículo'));
     if (hadFocus) {
       this.content.focus();

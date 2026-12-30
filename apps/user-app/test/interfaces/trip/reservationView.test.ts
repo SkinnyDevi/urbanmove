@@ -1,6 +1,6 @@
 /** Pantalla de la reserva sobre la app real: cuenta atrás, empezar, cancelar y cómo termina. */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { headersOf, json, problem, settle } from '../../doubles';
+import { hangingReply, headersOf, json, problem, settle } from '../../doubles';
 import {
   activeReservation,
   activeRide,
@@ -10,7 +10,7 @@ import {
   finishedRide,
   page,
 } from '../../fixtures';
-import { openApp, press, type Services } from './tripApp';
+import { openApp, press, pressLosingFocus, type Services } from './tripApp';
 
 const REASON = 'Motivo de la cancelación (opcional)';
 const TEN_MINUTES = 600_000;
@@ -167,12 +167,26 @@ describe('an active reservation', () => {
     services.getReservation = () => problem(403, 'forbidden');
     await time.advance(TEN_MINUTES);
     expect(notices()[0]).toContain('No tienes permiso para hacer esto.');
+    expect(status()).toBe('No se ha podido comprobar la reserva.');
     services.getReservation = () => json(200, expiredReservation());
 
     await press(named('Volver a comprobar'));
 
     expect(status()).toContain('ha caducado');
     expect(named('Volver a comprobar')).toBeUndefined();
+  });
+
+  it('trying again says so and keeps the focus on the screen, although its button goes away', async () => {
+    const { main, named, status, services, time } = await openReservation();
+    services.getReservation = () => problem(403, 'forbidden');
+    await time.advance(TEN_MINUTES);
+    services.getReservation = hangingReply;
+    named('Volver a comprobar').focus();
+
+    await press(named('Volver a comprobar'));
+
+    expect(status()).toBe('Comprobando la reserva…');
+    expect(document.activeElement).toBe(main().querySelector('.trip-panel'));
   });
 });
 
@@ -252,6 +266,41 @@ describe('starting the ride', () => {
     expect(status()).toContain('ha caducado');
   });
 
+  it('a reservation that turns out to be still active says so, and only once', async () => {
+    const { named, status, services, time } = await openReservation();
+    services.startRide = () => problem(409, 'invalid-state-transition', { currentState: 'EXPIRED', action: 'START_RIDE' });
+
+    await press(named('Empezar viaje'));
+    expect(status()).toBe('La reserva sigue activa.');
+    await time.advance(TEN_MINUTES + 1000);
+
+    expect(status()).toBe('Se ha agotado el tiempo. Estamos comprobando la reserva…');
+  });
+
+  it('a start in doubt says so, and stops saying it when it is refused', async () => {
+    const { named, status, services, time } = await openReservation();
+    services.startRide = () => problem(409, 'concurrent-update');
+
+    await press(named('Empezar viaje'));
+    expect(status()).toBe('El servicio está tardando en responder. Estamos comprobando si el viaje ha empezado…');
+    await time.advance(8000);
+
+    expect(status()).toBe('');
+  });
+
+  it('a refusal that arrives when the reservation has already closed does not hide how it ended', async () => {
+    const { named, status, services, time } = await openReservation({
+      getReservation: () => json(200, activeReservation({ expiresAt: '2026-12-01T09:00:02.000Z' })),
+    });
+    services.startRide = () => problem(409, 'concurrent-update');
+    await press(named('Empezar viaje'));
+    services.getReservation = () => json(200, expiredReservation());
+
+    await time.advance(9000);
+
+    expect(status()).toContain('ha caducado');
+  });
+
   it('a vehicle that cannot be used leaves the reservation there, to cancel it', async () => {
     const { named, notices, address, services } = await openReservation();
     services.startRide = () => problem(409, 'vehicle-not-available', { vehicleId: 'veh-0042', currentState: 'LOW_BATTERY' });
@@ -315,13 +364,25 @@ describe('cancelling', () => {
   });
 
   it('when it had expired, says so', async () => {
-    const { named, status, services } = await openReservation();
+    const { main, named, status, services } = await openReservation();
     services.cancelReservation = () => problem(409, 'invalid-state-transition', { currentState: 'EXPIRED', action: 'CANCEL' });
     services.getReservation = () => json(200, expiredReservation());
 
-    await press(named('Cancelar reserva'));
+    await pressLosingFocus(named('Cancelar reserva'));
 
     expect(status()).toContain('ha caducado');
+    expect(document.activeElement).toBe(main().querySelector('.trip-panel'));
+  });
+
+  it('when it cannot be cancelled, shows the error and says how the reservation is', async () => {
+    const { named, notices, status, services } = await openReservation();
+    services.cancelReservation = () => problem(409, 'concurrent-update');
+
+    await pressLosingFocus(named('Cancelar reserva'));
+
+    expect(notices()[0]).toContain('Se ha guardado otro cambio a la vez.');
+    expect(status()).toBe('La reserva sigue activa.');
+    expect(document.activeElement).toBe(named('Cancelar reserva'));
   });
 });
 

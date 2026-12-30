@@ -27,6 +27,8 @@ type Check = Closure | { kind: 'active' } | { kind: 'unknown' };
 export interface FollowOptions extends RequestOptions {
   /** Consulta ya, sin esperar a la hora de caducidad. */
   checkNow?: boolean;
+  /** Cada vez que se consulta y sigue activa. */
+  onActive?: () => void;
 }
 
 export interface ReservationDependencies {
@@ -73,13 +75,16 @@ export class ReservationWorkflow {
   }
 
   /** Espera a que deje de estar activa. Que el tiempo llegue a cero solo es la señal para empezar a preguntar. */
-  async whenClosed(reservation: ActiveReservation, { signal, checkNow = false }: FollowOptions = {}): Promise<Closure> {
+  async whenClosed(reservation: ActiveReservation, { signal, checkNow = false, onActive }: FollowOptions = {}): Promise<Closure> {
     let isDue = checkNow;
     for (let asked = 0; ; ) {
       if (isDue || this.millisecondsLeft(reservation) === 0) {
         const check = await this.check(reservation, { signal });
         if (isClosed(check)) {
           return check;
+        }
+        if (check.kind === 'active') {
+          onActive?.();
         }
         // Si no se ha podido saber, puede que ya esté cerrada: no vale esperar a que se le acabe el tiempo.
         isDue = check.kind === 'unknown';
