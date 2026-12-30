@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CancelledError } from '../../src/application/apiError';
 import { BrowserLocator, BrowserScheduler, uuidV4 } from '../../src/infrastructure/browserDevice';
-import { StoredClosureMarks, StoredToken, TolerantStorage } from '../../src/infrastructure/browserStorage';
+import { StoredClosureMarks, StoredPendingTrip, StoredToken, TolerantStorage } from '../../src/infrastructure/browserStorage';
 import { ServerClock } from '../../src/infrastructure/serverClock';
 import { ManualTime } from '../doubles';
 import { NOW } from '../fixtures';
@@ -96,6 +96,27 @@ describe('storage', () => {
     expect([token.load(), marks().isMarked('usr-1')]).toEqual([null, false]);
     expect(sessionStorage).toHaveLength(0);
   });
+
+  it('keeps in the tab the trip that has been asked for, until it is cleared', () => {
+    const store = () => new StoredPendingTrip(new TolerantStorage(() => sessionStorage));
+    expect(store().load()).toBeNull();
+
+    store().save({ userId: 'usr-1', goal: 'riding', until: 1000 });
+    expect(store().load()).toEqual({ userId: 'usr-1', goal: 'riding', until: 1000 });
+
+    store().clear();
+    expect(store().load()).toBeNull();
+    expect(sessionStorage).toHaveLength(0);
+  });
+
+  it.each(['not json', 'null', '[]', '{}', '{"userId":"usr-1","goal":"flying","until":1}', '{"userId":"usr-1","goal":"riding","until":null}'])(
+    'a pending trip that cannot be understood is like none: %s',
+    (saved) => {
+      sessionStorage.setItem('urbanmove.user.pendingTrip', saved);
+
+      expect(new StoredPendingTrip(new TolerantStorage(() => sessionStorage)).load()).toBeNull();
+    },
+  );
 
   it('works in memory when the browser blocks it', () => {
     const blocked = new TolerantStorage(() => {

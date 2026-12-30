@@ -1,7 +1,8 @@
-/** Lo que la app guarda en el navegador: el token (solo en la pestaña) y la marca de baja a medias (persistente). */
-import type { ClosureMarks, TokenStore } from '../application/ports/devicePorts';
+/** Lo que la app guarda en el navegador: el token y el trayecto pendiente (solo en la pestaña) y la marca de baja a medias. */
+import type { ClosureMarks, PendingTrip, PendingTripStore, TokenStore } from '../application/ports/devicePorts';
 
 const TOKEN_KEY = 'urbanmove.user.token';
+const PENDING_TRIP_KEY = 'urbanmove.user.pendingTrip';
 const CLOSURE_PREFIX = 'urbanmove.user.closure.';
 
 /** Si el navegador bloquea el almacenamiento, lo que no se puede escribir se guarda en memoria y se pierde al recargar. */
@@ -50,6 +51,34 @@ export class StoredToken implements TokenStore {
 
   clear(): void {
     this.storage.remove(TOKEN_KEY);
+  }
+}
+
+/** En sessionStorage: otra pestaña no espera por lo que se pidió en esta. */
+export class StoredPendingTrip implements PendingTripStore {
+  constructor(private readonly storage: TolerantStorage) {}
+
+  load(): PendingTrip | null {
+    return parsePendingTrip(this.storage.get(PENDING_TRIP_KEY));
+  }
+
+  save({ userId, goal, until }: PendingTrip): void {
+    this.storage.set(PENDING_TRIP_KEY, JSON.stringify({ userId, goal, until }));
+  }
+
+  clear(): void {
+    this.storage.remove(PENDING_TRIP_KEY);
+  }
+}
+
+/** Lo puede haber escrito otra versión de la app: si no se entiende, es como si no hubiera nada. */
+function parsePendingTrip(saved: string | null): PendingTrip | null {
+  try {
+    const { userId, goal, until } = JSON.parse(saved ?? '{}') as Record<string, unknown>;
+    const isKnownGoal = goal === 'riding' || goal === 'reserved';
+    return typeof userId === 'string' && isKnownGoal && typeof until === 'number' ? { userId, goal, until } : null;
+  } catch {
+    return null;
   }
 }
 

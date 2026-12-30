@@ -1,11 +1,11 @@
 /** Núcleo común que reciben las tres features y contrato que cumple cada una para aportar sus pantallas. */
 import { ActiveTrip } from '../application/activeTrip';
 import { IdempotentActions } from '../application/idempotentActions';
-import type { Clock, ClosureMarks, DeviceLocator, NewId, Scheduler, TokenStore } from '../application/ports/devicePorts';
+import type { Clock, ClosureMarks, DeviceLocator, NewId, PendingTripStore, Scheduler, TokenStore } from '../application/ports/devicePorts';
 import { SessionManager } from '../application/sessionManager';
 import { ZoneDirectory } from '../application/zoneDirectory';
 import { BrowserLocator, BrowserScheduler, uuidV4 } from '../infrastructure/browserDevice';
-import { StoredClosureMarks, StoredToken, TolerantStorage } from '../infrastructure/browserStorage';
+import { StoredClosureMarks, StoredPendingTrip, StoredToken, TolerantStorage } from '../infrastructure/browserStorage';
 import { HttpClient, type FetchFn } from '../infrastructure/httpClient';
 import { ServerClock } from '../infrastructure/serverClock';
 import { HttpReservations, HttpRides, HttpZoneCatalog } from '../infrastructure/tripApis';
@@ -21,6 +21,7 @@ export interface Platform {
   newId: NewId;
   scheduler: Scheduler;
   tokens: TokenStore;
+  pendingTrip: PendingTripStore;
   closureMarks: ClosureMarks;
   locator: DeviceLocator;
   navigation: Navigation;
@@ -36,6 +37,7 @@ export interface AppCore {
   actions: IdempotentActions;
   zones: ZoneDirectory;
   activeTrip: ActiveTrip;
+  pendingTrip: PendingTripStore;
   closureMarks: ClosureMarks;
   locator: DeviceLocator;
   notifier: Notifier;
@@ -52,7 +54,7 @@ export interface Feature {
 export type FeatureFactory = (core: AppCore) => Feature;
 
 export function createCore(platform: Platform): AppCore {
-  const { scheduler, newId, tokens, closureMarks, locator, navigation } = platform;
+  const { scheduler, newId, tokens, pendingTrip, closureMarks, locator, navigation } = platform;
   const clock = new ServerClock(platform.localTime);
   const session = new SessionManager({ tokens, clock, scheduler });
   const http = new HttpClient({ fetchFn: platform.fetchFn, session, clock, scheduler, newId, random: platform.random });
@@ -65,6 +67,7 @@ export function createCore(platform: Platform): AppCore {
     actions,
     zones: new ZoneDirectory(new HttpZoneCatalog(http)),
     activeTrip: new ActiveTrip({ rides: new HttpRides(http), reservations: new HttpReservations(http), actions, scheduler }),
+    pendingTrip,
     closureMarks,
     locator,
     notifier: new Notifier(scheduler),
@@ -81,6 +84,7 @@ export function browserPlatform(page: Window, navigation: Navigation): Platform 
     newId: () => uuidV4(),
     scheduler,
     tokens: new StoredToken(new TolerantStorage(() => page.sessionStorage)),
+    pendingTrip: new StoredPendingTrip(new TolerantStorage(() => page.sessionStorage)),
     closureMarks: new StoredClosureMarks(new TolerantStorage(() => page.localStorage)),
     locator: new BrowserLocator(page.navigator.geolocation, scheduler),
     navigation,

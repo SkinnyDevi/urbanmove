@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, UserFacingError } from '../../src/application/apiError';
 import { startApp } from '../../src/composition/app';
 import { browserPlatform, createCore, type AppCore, type Feature, type Platform } from '../../src/composition/core';
-import { TolerantStorage, StoredClosureMarks, StoredToken } from '../../src/infrastructure/browserStorage';
+import { TolerantStorage, StoredClosureMarks, StoredPendingTrip, StoredToken } from '../../src/infrastructure/browserStorage';
 import { h } from '../../src/interfaces/ui/dom';
 import { links, PATHS, type Route } from '../../src/interfaces/ui/routes';
 import { FakeAddressBar, headersOf, json, ManualTime, problem, sequence, settle, type Call } from '../doubles';
@@ -51,6 +51,7 @@ function start({ backend = idle, saved, at = '#/' }: { backend?: Backend; saved?
     newId: sequence('id'),
     scheduler: time,
     tokens: new StoredToken(new TolerantStorage(() => sessionStorage)),
+    pendingTrip: new StoredPendingTrip(new TolerantStorage(() => sessionStorage)),
     closureMarks: new StoredClosureMarks(new TolerantStorage(() => sessionStorage)),
     locator: { locate: async () => null },
     navigation: address,

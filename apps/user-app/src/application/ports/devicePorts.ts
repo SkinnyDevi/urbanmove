@@ -36,6 +36,21 @@ export interface ClosureMarks {
   clear(userId: string): void;
 }
 
+/** Reserva o viaje que se ha pedido sin saber todavía si se creó. */
+export interface PendingTrip {
+  userId: string;
+  goal: 'riding' | 'reserved';
+  /** Hora del servidor, en milisegundos, a partir de la cual ya no puede aparecer. */
+  until: number;
+}
+
+/** Recuerda lo pedido aunque se recargue la página: hay como mucho uno por pestaña. */
+export interface PendingTripStore {
+  load(): PendingTrip | null;
+  save(pending: PendingTrip): void;
+  clear(): void;
+}
+
 export interface DeviceLocator {
   /** null si el navegador no la ofrece (HTTP), la persona la deniega o tarda demasiado: siempre es opcional. */
   locate(options?: RequestOptions): Promise<Location | null>;
