@@ -63,23 +63,31 @@ assert_problem() {
   assert_eq "$(json_field type)" "/problems/${type}" "problem type of ${label}"
 }
 
-# Repite un GET hasta que check (una función que lee BODY_FILE) lo acepta. Un 404 cuenta como "todavía no".
-wait_for() {
-  local path="$1" label="$2"
+# poll <segundos> <ruta> <comprobación>...: repite un GET hasta que la comprobación, que lee BODY_FILE, lo acepta.
+# Un 404 es "todavía no", y un corte o un error temporal se vuelve a intentar; cualquier otra respuesta no va a cambiar.
+poll() {
+  local timeout_secs="$1" path="$2"
   shift 2
-  local deadline=$(( $(date +%s) + POLL_TIMEOUT_SECONDS ))
+  local deadline=$(( $(date +%s) + timeout_secs ))
   while [ "$(date +%s)" -le "$deadline" ]; do
-    call GET "$path"
-    if [ "$STATUS" = "200" ]; then
-      if "$@"; then
-        return 0
-      fi
-    elif [ "$STATUS" != "404" ]; then
-      fail "Unexpected HTTP ${STATUS} while waiting for ${label}"
+    if call GET "$path"; then
+      case "$STATUS" in
+        200) if "$@"; then return 0; fi ;;
+        404 | 429 | 5??) ;;
+        *) return 1 ;;
+      esac
     fi
     sleep 1
   done
-  fail "Timed out (${POLL_TIMEOUT_SECONDS}s) waiting for ${label}"
+  return 1
+}
+
+wait_for() {
+  local path="$1" label="$2"
+  shift 2
+  if ! poll "$POLL_TIMEOUT_SECONDS" "$path" "$@"; then
+    fail "Gave up waiting for ${label} (timeout=${POLL_TIMEOUT_SECONDS}s, last HTTP ${STATUS:-000})"
+  fi
 }
 
 has_status() {
