@@ -192,13 +192,14 @@ assert_problem 409 concurrent-update "PATCH /profiles/me with an old version"
 echo "    -> 200 OK (version ${VERSION} -> $(( VERSION + 1 ))) y 409 concurrent-update con la version antigua"
 
 echo "4/13 Elegir dos vehículos AVAILABLE y una zona de destino distinta de la de origen"
-call GET "/availability/availability/vehicles?status=AVAILABLE&limit=20"
+call GET "/availability/availability/vehicles?status=AVAILABLE&limit=2"
 assert_status 200 "GET /availability/vehicles"
 read -r VEHICLE ORIGIN_ZONE OTHER_VEHICLE < <(python3 - "$BODY_FILE" <<'PY'
 import json, sys
 items = json.load(open(sys.argv[1], encoding="utf-8"))["items"]
-if len(items) < 2:
-    sys.exit("Need at least 2 AVAILABLE vehicles in availability")
+# Más de 2 querría decir que la consulta (limit=2) se ha perdido por el camino
+if len(items) != 2:
+    sys.exit(f"Expected exactly 2 AVAILABLE vehicles with limit=2, got {len(items)}")
 print(items[0]["vehicleId"], items[0]["zoneId"], items[1]["vehicleId"])
 PY
 )
