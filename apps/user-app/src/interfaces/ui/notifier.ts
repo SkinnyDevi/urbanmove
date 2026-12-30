@@ -46,6 +46,10 @@ export class Notifier {
     }
   }
 
+  clear(): void {
+    this.closers.forEach((close) => close());
+  }
+
   private show(message: string, kind: NoticeKind, correlationId?: string): void {
     let cancelTimer: Cancel = () => undefined;
     const close = () => {

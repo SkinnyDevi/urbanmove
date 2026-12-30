@@ -46,6 +46,7 @@ function followSession(core: AppCore, shell: Shell): void {
     core.actions.forgetAll();
     core.zones.forget();
     core.activeTrip.record({ kind: 'none' });
+    core.notifier.clear();
     shell.showSignedIn(change.kind === 'opened');
     if (change.kind === 'opened') {
       showTripInNavigation(core, change.session.userId, ending.signal);

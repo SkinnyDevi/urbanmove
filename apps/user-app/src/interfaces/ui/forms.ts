@@ -50,15 +50,17 @@ export interface Submission {
   form: HTMLElement;
   /** Los campos por el nombre que tienen en el contrato, en el orden en que se ven. */
   fields: Readonly<Record<string, Field>>;
-  notifier: Pick<Notifier, 'error'>;
+  notifier: Pick<Notifier, 'error' | 'clear'>;
 }
 
 /**
- * Envía el formulario con sus controles bloqueados y enseña el error, si lo hay: los datos que rechaza el servicio, en sus
- * campos; cualquier otra cosa, o si el servicio rechaza algo que no está en el formulario, en un aviso.
+ * Envía el formulario con sus controles bloqueados, sin los errores ni los avisos del intento anterior, y enseña el error, si
+ * lo hay: los datos que rechaza el servicio, en sus campos; cualquier otra cosa, o si rechaza algo que no está en el
+ * formulario, en un aviso.
  */
 export async function submit({ form, fields, notifier }: Submission, send: () => Promise<void>): Promise<void> {
   Object.values(fields).forEach((sent) => sent.showError(null));
+  notifier.clear();
   try {
     await whileBusy(form, send);
   } catch (error) {

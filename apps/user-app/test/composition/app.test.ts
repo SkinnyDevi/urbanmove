@@ -1,6 +1,6 @@
 /** La app entera con un navegador falso: sesión, navegación y cómo aporta una feature sus pantallas. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError } from '../../src/application/apiError';
+import { ApiError, UserFacingError } from '../../src/application/apiError';
 import { startApp } from '../../src/composition/app';
 import { browserPlatform, createCore, type AppCore, type Feature, type Platform } from '../../src/composition/core';
 import { TolerantStorage, StoredClosureMarks, StoredToken } from '../../src/infrastructure/browserStorage';
@@ -257,6 +257,17 @@ describe('when the session changes', () => {
 
       expect(calls.filter(({ url }) => url.startsWith('/api/zones')).map(userOf)).toEqual([USER_ID, NEXT_USER]);
     });
+  });
+
+  it.each(['after closing', 'over the open one'] as const)('the notices of the previous person go away (%s)', async (how) => {
+    const { install, core, root } = start({ saved: jwt() });
+    install();
+    core.notifier.error(new UserFacingError('Algo de la persona anterior'));
+
+    reopen(core, how);
+    await settle();
+
+    expect(root.textContent).not.toContain('Algo de la persona anterior');
   });
 
   it('a bug while looking for the trip reaches the console, unlike a service that is down', async () => {

@@ -140,6 +140,17 @@ describe('notifier', () => {
     expect(time.pendingTasks()).toBe(0);
   });
 
+  it('can be cleared, leaving neither notices nor timers', () => {
+    const { notifier, time, text } = setUp();
+    notifier.ok('Hecho');
+    notifier.error(new UserFacingError('Fallo'));
+
+    notifier.clear();
+
+    expect(text()).toBe('');
+    expect(time.pendingTasks()).toBe(0);
+  });
+
   it('shows at most three notices, removing the oldest', () => {
     const { notifier, time } = setUp();
     notifier.ok('primero');
@@ -216,9 +227,9 @@ describe('sending a form', () => {
     const notified: unknown[] = [];
     document.body.append(form);
     form.querySelector('button')?.focus();
-    const send = (task: () => Promise<void>) =>
-      submit({ form, fields: { email, password }, notifier: { error: (error) => void notified.push(error) } }, task);
-    return { email, password, notified, send };
+    const notifier = { error: (error: unknown) => void notified.push(error), clear: () => void notified.splice(0) };
+    const send = (task: () => Promise<void>) => submit({ form, fields: { email, password }, notifier }, task);
+    return { form, email, password, notified, send };
   }
 
   it('takes the errors of the service to their fields, in Spanish, and the focus to the first of them', async () => {
@@ -256,13 +267,15 @@ describe('sending a form', () => {
     },
   );
 
-  it('sending again clears the errors of the previous attempt', async () => {
-    const { email, send } = registration();
-    await send(() => Promise.reject(rejection('email')));
+  it('sending again clears the errors of the previous attempt, in the fields and in the notices', async () => {
+    const { email, notified, send } = registration();
+    await send(() => Promise.reject(rejection('email', 'fullName')));
+    expect(notified).toHaveLength(1);
 
     await send(async () => undefined);
 
     expect(email.control.getAttribute('aria-invalid')).toBe('false');
+    expect(notified).toEqual([]);
   });
 });
 
