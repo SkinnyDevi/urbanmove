@@ -33,7 +33,10 @@ export interface ReservationReader {
 }
 
 export interface ReservationWriter {
-  /** Repetir la clave devuelve la reserva original, que puede haber dejado de estar ACTIVE: hay que mirar su estado. */
+  /**
+   * Repetir la clave devuelve la reserva original, que puede haber dejado de estar ACTIVE: se llama desde
+   * IdempotentActions.run con isActiveReservation como tercer argumento.
+   */
   create(vehicleId: string, idempotencyKey: string, options?: RequestOptions): Promise<Reservation>;
   cancel(reservationId: string, reason: string | undefined, idempotencyKey: string, options?: RequestOptions): Promise<Reservation>;
 }
@@ -56,7 +59,7 @@ export interface RideEnd {
 }
 
 export interface RideWriter {
-  /** Repetir la clave devuelve el viaje original, que puede estar ya FINISHED: hay que mirar su estado. */
+  /** Repetir la clave devuelve el viaje original, que puede estar ya FINISHED: se llama igual, con isActiveRide. */
   start(ride: NewRide, idempotencyKey: string, options?: RequestOptions): Promise<Ride>;
   finish(rideId: string, end: RideEnd, idempotencyKey: string, options?: RequestOptions): Promise<FinishedRide>;
 }
