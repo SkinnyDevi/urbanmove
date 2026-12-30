@@ -1,6 +1,12 @@
-/** Dobles de prueba comunes: reloj manual. */
+/** Dobles de prueba comunes: ids predecibles y reloj manual. */
 import type { Cancel, Clock, Scheduler } from '../src/application/ports/devicePorts';
 import { NOW } from './fixtures';
+
+/** Generador de ids predecibles: `key-1`, `key-2`… */
+export function sequence(prefix = 'key'): () => string {
+  let count = 0;
+  return () => `${prefix}-${++count}`;
+}
 
 /** Reloj y planificador que solo avanzan cuando el test lo dice: ningún test espera de verdad. */
 export class ManualTime implements Clock, Scheduler {
