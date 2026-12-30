@@ -1,0 +1,187 @@
+/** Piezas de la interfaz: DOM seguro, avisos, campos accesibles, bloqueo durante un envío y formatos. */
+import { afterEach, describe, expect, it } from 'vitest';
+import { ApiError, CancelledError, UserFacingError } from '../../src/application/apiError';
+import { h, replaceChildren, select } from '../../src/interfaces/ui/dom';
+import { allValid, field, whileBusy } from '../../src/interfaces/ui/forms';
+import { duration, money, stopwatch, when } from '../../src/interfaces/ui/labels';
+import { Notifier } from '../../src/interfaces/ui/notifier';
+import { ManualTime } from '../doubles';
+import { CORRELATION_ID } from '../fixtures';
+
+afterEach(() => document.body.replaceChildren());
+
+describe('dom', () => {
+  it('renders text from the services as text', () => {
+    const element = h('p', {}, '<img src=x onerror=alert(1)>');
+
+    expect(element.querySelector('img')).toBeNull();
+    expect(element.textContent).toBe('<img src=x onerror=alert(1)>');
+  });
+
+  it('wires event handlers and boolean attributes, and skips empty children', () => {
+    let clicks = 0;
+    const button = h('button', { type: 'button', disabled: false, hidden: true, onclick: () => clicks++ }, 'Ok', null, false, 3);
+
+    button.click();
+
+    expect(clicks).toBe(1);
+    expect(button.hasAttribute('disabled')).toBe(false);
+    expect(button.hidden).toBe(true);
+    expect(button.textContent).toBe('Ok3');
+  });
+
+  it('replaces the content and builds a select with its selected option', () => {
+    const list = h('div', {}, 'old');
+    replaceChildren(list, 'new', null);
+
+    expect(list.textContent).toBe('new');
+    expect(select([{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }], 'b').value).toBe('b');
+  });
+});
+
+describe('notifier', () => {
+  function setUp() {
+    const time = new ManualTime();
+    const notifier = new Notifier(time);
+    document.body.append(notifier.element);
+    return { time, notifier, text: () => notifier.element.textContent };
+  }
+
+  it('announces its notices to screen readers', () => {
+    expect(setUp().notifier.element.getAttribute('aria-live')).toBe('polite');
+  });
+
+  it('shows an error in Spanish with its correlationId, without the technical detail', () => {
+    const { notifier, text } = setUp();
+
+    notifier.error(
+      new ApiError({ status: 409, problem: { kind: 'vehicle-not-available' }, correlationId: CORRELATION_ID, detail: 'is RESERVED' }),
+    );
+
+    expect(text()).toContain('Ese vehículo ya no está disponible');
+    expect(text()).toContain(CORRELATION_ID);
+    expect(text()).not.toContain('RESERVED');
+  });
+
+  it('ignores cancellations and the 401 that closes the session', async () => {
+    const { notifier, text } = setUp();
+
+    await notifier.guard(() => Promise.reject(new CancelledError()));
+    notifier.error(new ApiError({ status: 401, problem: { kind: 'unauthorized' }, correlationId: 'c' }));
+
+    expect(text()).toBe('');
+  });
+
+  it('guards a task by showing its error', async () => {
+    const { notifier, text } = setUp();
+
+    await notifier.guard(() => Promise.reject(new UserFacingError('Elige una zona')));
+
+    expect(text()).toContain('Elige una zona');
+  });
+
+  it('removes each notice after a while, or when it is closed', async () => {
+    const { notifier, time } = setUp();
+    notifier.ok('Hecho');
+    notifier.error(new UserFacingError('Fallo'));
+
+    await time.advance(5000);
+    expect(notifier.element.children).toHaveLength(1);
+    notifier.element.querySelector('button')?.click();
+
+    expect(notifier.element.children).toHaveLength(0);
+    expect(time.pendingTasks()).toBe(0);
+  });
+});
+
+describe('form field', () => {
+  it('ties the label, the hint and the error to its control', () => {
+    const control = h('input', { type: 'email' });
+    const email = field({ id: 'email', label: 'Correo', control, hint: 'El de tu cuenta' });
+    document.body.append(email.element);
+
+    expect(email.element.querySelector('label')?.htmlFor).toBe('email');
+    expect(control.getAttribute('aria-describedby')).toBe('email-hint');
+    expect(control.getAttribute('aria-invalid')).toBe('false');
+
+    email.showError('Escribe un correo válido');
+    expect(control.getAttribute('aria-invalid')).toBe('true');
+    expect(control.getAttribute('aria-describedby')).toBe('email-hint email-error');
+    expect(document.getElementById('email-error')).toMatchObject({ textContent: 'Escribe un correo válido', hidden: false });
+
+    email.showError(null);
+    expect(control.getAttribute('aria-invalid')).toBe('false');
+    expect(document.getElementById('email-error')?.hidden).toBe(true);
+  });
+
+  it('shows all the errors together and moves the focus to the first one', () => {
+    const [name, email, password] = ['name', 'email', 'password'].map((id) => field({ id, label: id, control: h('input', {}) }));
+    document.body.append(name.element, email.element, password.element);
+
+    expect(allValid([[name, null], [email, 'mal'], [password, 'corta']])).toBe(false);
+    expect(document.activeElement).toBe(email.control);
+    expect(password.element.textContent).toContain('corta');
+    expect(allValid([[name, null], [email, null], [password, null]])).toBe(true);
+  });
+});
+
+describe('while an action is in progress', () => {
+  function formWithButton() {
+    const button = h('button', { type: 'submit' }, 'Reservar');
+    const locked = h('input', { disabled: true });
+    const form = h('form', {}, locked, button);
+    document.body.append(form);
+    button.focus();
+    return { form, button, locked };
+  }
+
+  it('the controls are disabled and a second click does nothing', async () => {
+    const { form, button, locked } = formWithButton();
+    let runs = 0;
+    let finish: () => void = () => undefined;
+    const task = () => (runs++, new Promise<void>((resolve) => (finish = resolve)));
+
+    const first = whileBusy(form, task);
+    await whileBusy(form, task);
+    expect([runs, button.disabled, form.getAttribute('aria-busy')]).toEqual([1, true, 'true']);
+    finish();
+    await first;
+
+    expect([button.disabled, form.hasAttribute('aria-busy')]).toEqual([false, false]);
+    expect(locked.disabled).toBe(true);
+  });
+
+  it('the controls come back after an error, with the focus where it was', async () => {
+    const { form, button } = formWithButton();
+    const failing = whileBusy(form, async () => {
+      button.blur();
+      throw new Error('down');
+    });
+
+    await expect(failing).rejects.toThrow('down');
+    expect(button.disabled).toBe(false);
+    expect(document.activeElement).toBe(button);
+  });
+});
+
+describe('formats', () => {
+  it('dates, or a dash when there is none', () => {
+    expect(when('2026-12-01T12:30:00.000Z')).toMatch(/^0?1\/12\/2026, \d{2}:\d{2}$/);
+    expect([when(null), when('soon')]).toEqual(['—', '—']);
+  });
+
+  it.each([
+    [0, '00:00', '0 s'],
+    [65.9, '01:05', '1 min 5 s'],
+    [1350, '22:30', '22 min 30 s'],
+    [3845, '1:04:05', '1 h 4 min'],
+    [-3, '00:00', '0 s'],
+  ])('%d seconds as %s and as %s', (seconds, clock, text) => {
+    expect(stopwatch(seconds)).toBe(clock);
+    expect(duration(seconds)).toBe(text);
+  });
+
+  it('money in euros', () => {
+    expect(money({ amount: 4.9, currency: 'EUR' }).replace(/\s/, ' ')).toBe('4,90 €');
+  });
+});
