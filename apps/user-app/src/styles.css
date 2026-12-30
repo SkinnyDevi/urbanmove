@@ -40,6 +40,8 @@
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+/* Al llevar el foco o la vista a algo, que no quede debajo de la navegación fija de abajo. */
+html { scroll-padding-bottom: calc(var(--nav-height) + 1.25rem + env(safe-area-inset-bottom)); }
 body { margin: 0; background: var(--bg); line-height: 1.45; }
 button, input, select, textarea { font: inherit; }
 a { color: var(--primary); }
@@ -72,6 +74,7 @@ h1:focus { outline: none; }
 .content > h1 { font-size: 1.35rem; margin: 0 0 14px; }
 
 @media (min-width: 720px) {
+  html { scroll-padding-bottom: 0; }
   .main-nav { position: static; border-top: 0; border-bottom: 1px solid var(--border); }
   .main-nav ul { max-width: 960px; margin: 0 auto; padding: 0 8px; justify-content: flex-start; }
   .main-nav li { flex: 0 0 auto; }
