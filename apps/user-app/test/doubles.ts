@@ -2,6 +2,7 @@
 import type { Cancel, Clock, Scheduler } from '../src/application/ports/devicePorts';
 import { HttpClient, type FetchFn } from '../src/infrastructure/httpClient';
 import { ServerClock } from '../src/infrastructure/serverClock';
+import type { AddressBar } from '../src/interfaces/ui/router';
 import { CORRELATION_ID, NOW, problemBody } from './fixtures';
 
 export interface Call {
@@ -131,4 +132,36 @@ export function httpClient(replies: Reply[], token: string | null = 'the-token')
 
 export function headersOf(call: Call): Record<string, string> {
   return call.init.headers as Record<string, string>;
+}
+
+/** Barra de direcciones falsa que avisa al momento; `history` es lo que recorrería el botón Atrás. */
+export class FakeAddressBar implements AddressBar {
+  readonly history: string[];
+  private readonly listeners: Array<() => void> = [];
+
+  constructor(initial = '') {
+    this.history = [initial];
+  }
+
+  read(): string {
+    return this.history.at(-1)!;
+  }
+
+  goTo(link: string): void {
+    this.history.push(link);
+    this.announce();
+  }
+
+  replaceWith(link: string): void {
+    this.history.splice(-1, 1, link);
+    this.announce();
+  }
+
+  onChange(listener: () => void): void {
+    this.listeners.push(listener);
+  }
+
+  private announce(): void {
+    this.listeners.forEach((listener) => listener());
+  }
 }
