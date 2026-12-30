@@ -91,6 +91,33 @@ describe('finding the active trip', () => {
     await expect(setUp().trip.current(USER_ID)).resolves.toEqual({ kind: 'none' });
   });
 
+  describe('when the reservation has become a ride that the list does not show yet', () => {
+    const converted = convertedReservation({ reservationId: RESERVATION.reservationId, rideId: RIDE.rideId });
+    const services = (ride: Ride, listed: Reservation[]) => ({
+      rides: resource<Ride>([page<Ride>([])], { [RIDE.rideId]: ride }),
+      reservations: resource<Reservation>([page(listed)], { [RESERVATION.reservationId]: converted }),
+    });
+
+    it('follows it to the ride if the reservation was known', async () => {
+      const { trip } = setUp(services(RIDE, []));
+      trip.record({ kind: 'reserved', reservation: RESERVATION });
+
+      await expect(trip.current(USER_ID)).resolves.toEqual({ kind: 'riding', ride: RIDE });
+    });
+
+    it('follows it also if a list with old data still shows it as active', async () => {
+      const { trip } = setUp(services(RIDE, [RESERVATION]));
+
+      await expect(trip.current(USER_ID)).resolves.toEqual({ kind: 'riding', ride: RIDE });
+    });
+
+    it('there is none if that ride has already finished', async () => {
+      const { trip } = setUp(services(finishedRide({ rideId: RIDE.rideId }), [RESERVATION]));
+
+      await expect(trip.current(USER_ID)).resolves.toEqual({ kind: 'none' });
+    });
+  });
+
   it('asks only for what is active and belongs to the user', async () => {
     const { trip, rides, reservations } = setUp();
 

@@ -62,13 +62,26 @@ export class ActiveTrip {
   async current(userId: string, options: RequestOptions = {}): Promise<CurrentTrip> {
     const { recordings } = this;
     const search = ++this.lastSearch;
-    const ride = await this.findRide(userId, options);
-    const reservation = ride ? null : await this.findReservation(userId, options);
+    const found = await this.search(userId, options);
     if (this.recordings === recordings && search > this.lastSearchApplied) {
       this.lastSearchApplied = search;
-      this.publish(ride ? { kind: 'riding', ride } : reservation ? { kind: 'reserved', reservation } : noTrip());
+      this.publish(found);
     }
     return this.trip;
+  }
+
+  private async search(userId: string, options: RequestOptions): Promise<CurrentTrip> {
+    const ride = await this.findRide(userId, options);
+    if (ride) {
+      return { kind: 'riding', ride };
+    }
+    const { reservation, rideId } = await this.searchReservation(userId, options);
+    if (reservation) {
+      return { kind: 'reserved', reservation };
+    }
+    // La reserva ya es un viaje que el listado todavía no mostraba: por su id se encuentra seguro.
+    const started = rideId ? await this.findRide(userId, { ...options, knownId: rideId }) : null;
+    return started ? { kind: 'riding', ride: started } : noTrip();
   }
 
   findRide(userId: string, { knownId, signal }: FindOptions = {}): Promise<ActiveRide | null> {
@@ -81,14 +94,25 @@ export class ActiveTrip {
     });
   }
 
-  findReservation(userId: string, { knownId, signal }: FindOptions = {}): Promise<ActiveReservation | null> {
-    return findActive({
+  async findReservation(userId: string, options: FindOptions = {}): Promise<ActiveReservation | null> {
+    return (await this.searchReservation(userId, options)).reservation;
+  }
+
+  /** `rideId` es el viaje en que se convirtió alguna de las que ya no están activas. */
+  private async searchReservation(userId: string, { knownId, signal }: FindOptions) {
+    let rideId: string | null = null;
+    const reservation = await findActive({
       knownId: knownId ?? (this.trip.kind === 'reserved' ? this.trip.reservation.reservationId : undefined),
       page: (cursor) => this.deps.reservations.list({ userId, statuses: ['ACTIVE'], cursor }, { signal }),
       idOf: (reservation) => reservation.reservationId,
-      byId: (id) => this.deps.reservations.byId(id, { signal }),
+      byId: async (id) => {
+        const found = await this.deps.reservations.byId(id, { signal });
+        rideId = found.rideId ?? rideId;
+        return found;
+      },
       isActive: isActiveReservation,
     });
+    return { reservation, rideId };
   }
 
   /** Para un 409 `active-ride-exists`: reintenta unos segundos porque un viaje recién empezado tarda en listarse. */
