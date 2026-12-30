@@ -88,6 +88,17 @@ describe('any event', () => {
     expect(Object.keys(seen({ eventType, payload }).facts)).toHaveLength(3);
   });
 
+  it.each([
+    ['a date that is not a date', { expiresAt: 'ayer' }],
+    ['a negative duration', { durationSeconds: -5 }],
+  ])('leaves out %s', (_name, payload) => {
+    expect(Object.keys(seen({ eventType: 'RideFinished', payload }).facts)).toEqual(['Fecha', 'Vehículo', 'Destino']);
+  });
+
+  it('a duration of 0 is a duration', () => {
+    expect(seen({ eventType: 'RideFinished', payload: { durationSeconds: 0 } }).facts.Duración).toBe('0 s');
+  });
+
   it('the technical reason of the maintenance team is not shown', () => {
     const { facts } = seen({ eventType: 'VehicleWithdrawnForMaintenance', payload: { reason: 'LOW_BATTERY' } });
 
