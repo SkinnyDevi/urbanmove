@@ -1,4 +1,4 @@
-/** Esperas cancelables con una señal: pausa, tarea periódica y promesa compartida que cada pantalla puede abandonar. */
+/** Esperas cancelables con una señal: pausa, tarea periódica, promesa compartida que se puede abandonar y señal más corta que otra. */
 import { CancelledError } from './apiError';
 import type { Cancel, Scheduler } from './ports/devicePorts';
 
@@ -33,6 +33,16 @@ export function every(scheduler: Scheduler, { ms, signal }: Period, task: () => 
   };
   let cancel = scheduler.after(ms, tick);
   signal.addEventListener('abort', () => cancel(), { once: true });
+}
+
+/** Controlador para algo que puede acabar antes que la pantalla, como una lista que se sustituye, y que se aborta con ella. */
+export function abortableWithin(parent: AbortSignal): AbortController {
+  const own = new AbortController();
+  if (parent.aborted) {
+    own.abort();
+  }
+  parent.addEventListener('abort', () => own.abort(), { once: true, signal: own.signal });
+  return own;
 }
 
 /** Rechaza con CancelledError al abortar la señal, sin cancelar el trabajo, que otras pantallas pueden estar esperando. */

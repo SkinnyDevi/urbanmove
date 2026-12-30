@@ -1,7 +1,7 @@
 /** Esperas cancelables y catálogo de zonas compartido: abandonar una pantalla no afecta a las demás. */
 import { describe, expect, it } from 'vitest';
 import { CancelledError } from '../../src/application/apiError';
-import { every, sleep } from '../../src/application/waiting';
+import { abortableWithin, every, sleep } from '../../src/application/waiting';
 import { ZoneDirectory, zoneName } from '../../src/application/zoneDirectory';
 import type { Zone } from '../../src/domain/fleet';
 import { ManualTime } from '../doubles';
@@ -29,6 +29,27 @@ describe('sleep', () => {
     await expect(during).rejects.toThrow(CancelledError);
     await expect(sleep(time, 1000, leaving.signal)).rejects.toThrow(CancelledError);
     expect(time.pendingTasks()).toBe(0);
+  });
+});
+
+describe('shorter signal', () => {
+  it('is aborted with the one of the screen, also if that was already aborted', () => {
+    const leaving = new AbortController();
+    const list = abortableWithin(leaving.signal);
+    expect(list.signal.aborted).toBe(false);
+
+    leaving.abort();
+
+    expect(list.signal.aborted).toBe(true);
+    expect(abortableWithin(leaving.signal).signal.aborted).toBe(true);
+  });
+
+  it('can end before the screen without affecting it', () => {
+    const leaving = new AbortController();
+
+    abortableWithin(leaving.signal).abort();
+
+    expect(leaving.signal.aborted).toBe(false);
   });
 });
 
