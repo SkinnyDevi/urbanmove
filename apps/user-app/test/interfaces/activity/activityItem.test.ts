@@ -1,0 +1,100 @@
+/** Cada evento de history, contado en español aunque a su payload le falte algo. */
+import { describe, expect, it } from 'vitest';
+import type { ActivityEvent, ActivityEventType } from '../../../src/domain/activity';
+import { activityItem } from '../../../src/interfaces/ui/activity/activityItem';
+import { ACTIVITY } from '../../../src/interfaces/ui/activity/labels';
+import { h } from '../../../src/interfaces/ui/dom';
+import { when } from '../../../src/interfaces/ui/labels';
+import { activityEvent } from '../../fixtures';
+import { factsOf } from './support';
+
+function seen(overrides: Partial<ActivityEvent>) {
+  const item = activityItem(activityEvent(overrides), (zoneId) => h('span', {}, `Zona ${zoneId}`));
+  return { title: item.querySelector('h3')?.textContent, facts: factsOf(item), text: item.textContent };
+}
+
+const EVENT = { Fecha: when('2026-12-01T09:02:30.000Z') };
+
+describe('events of the user', () => {
+  it('a finished ride tells where, how long and how much, as rides calculated it', () => {
+    const payload = { vehicleType: 'SCOOTER', durationSeconds: 1350, preliminaryCost: { amount: 4.91, currency: 'EUR' } };
+
+    expect(seen({ eventType: 'RideFinished', payload })).toMatchObject({
+      title: 'Viaje terminado',
+      facts: { ...EVENT, Vehículo: 'Patinete veh-0042', Destino: 'Zona mesa-y-lopez', Duración: '22 min 30 s', Coste: '4,91\u00a0€' },
+    });
+  });
+
+  it('a started ride has neither a cost nor a duration', () => {
+    const payload = { rideId: 'ride-0456', vehicleType: 'BIKE' };
+
+    expect(seen({ eventType: 'RideStarted', payload })).toMatchObject({
+      title: 'Viaje empezado',
+      facts: { ...EVENT, Vehículo: 'Bicicleta veh-0042', Origen: 'Zona mesa-y-lopez' },
+    });
+    expect(Object.keys(seen({ eventType: 'RideStarted', payload }).facts)).toEqual(['Fecha', 'Vehículo', 'Origen']);
+  });
+
+  it('a reservation tells until when it was valid', () => {
+    const expiresAt = '2026-12-01T09:15:00.000Z';
+
+    expect(seen({ eventType: 'VehicleReserved', payload: { expiresAt } })).toMatchObject({
+      title: 'Vehículo reservado',
+      facts: { 'Válida hasta': when(expiresAt) },
+    });
+  });
+
+  it('a cancellation shows the reason that the user wrote', () => {
+    const { title, facts } = seen({ eventType: 'ReservationCancelled', payload: { reason: 'He cambiado de planes' } });
+
+    expect([title, facts.Motivo]).toEqual(['Reserva cancelada', 'He cambiado de planes']);
+  });
+
+  it('a cancellation by the system is explained without its technical reason', () => {
+    const reason = 'SYSTEM_COMPENSATION: vehicle taken by concurrent ride ride-0458';
+    const { facts, text } = seen({ eventType: 'ReservationCancelled', payload: { reason } });
+
+    expect(facts.Motivo).toBe('La canceló el sistema porque coincidía con un viaje');
+    expect(text).not.toMatch(/SYSTEM_COMPENSATION|ride-0458/);
+  });
+});
+
+describe('any event', () => {
+  const types = Object.keys(ACTIVITY) as ActivityEventType[];
+
+  it('has its own title', () => {
+    const titles = types.map((eventType) => seen({ eventType }).title);
+
+    expect(titles).toHaveLength(12);
+    expect(new Set(titles).size).toBe(12);
+  });
+
+  it.each(types)('%s does without everything that is optional', (eventType) => {
+    const { facts } = seen({ eventType, vehicleId: null, zoneId: null, payload: {} });
+
+    expect(facts).toEqual(EVENT);
+  });
+
+  it.each(types)('%s ignores what it does not understand', (eventType) => {
+    const payload = {
+      vehicleType: 'constructor',
+      durationSeconds: 'long',
+      preliminaryCost: { amount: '4', currency: 'EUR' },
+      expiresAt: 7,
+      reason: { text: 'x' },
+    };
+
+    expect(seen({ eventType, payload }).facts).toMatchObject({ ...EVENT, Vehículo: 'veh-0042' });
+    expect(Object.keys(seen({ eventType, payload }).facts)).toHaveLength(3);
+  });
+
+  it('the technical reason of the maintenance team is not shown', () => {
+    const { facts } = seen({ eventType: 'VehicleWithdrawnForMaintenance', payload: { reason: 'LOW_BATTERY' } });
+
+    expect(facts).not.toHaveProperty('Motivo');
+  });
+
+  it('of a type that the app does not know yet still has a text', () => {
+    expect(seen({ eventType: 'SomethingNew' as ActivityEventType }).title).toBe('Otra actividad');
+  });
+});
