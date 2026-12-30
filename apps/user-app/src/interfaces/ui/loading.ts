@@ -60,7 +60,7 @@ export function pagedList<T>({ page, item, empty, signal }: PagedList<T>): HTMLE
   };
   const add = ({ items, nextCursor }: Page<T>): Loaded => {
     const added = items.map(item);
-    added.forEach((element) => element.setAttribute('tabindex', '-1'));
+    added[0]?.setAttribute('tabindex', '-1');
     list.append(...added);
     const hasMore = Boolean(nextCursor);
     const news = outcome({ added: added.length, shown: list.children.length, hasMore, empty });
@@ -110,7 +110,7 @@ function loadingArea(content: HTMLElement, signal: AbortSignal, load: () => Prom
     }
     running = true;
     button.setAttribute('aria-disabled', 'true');
-    // Los lectores de pantalla solo anuncian lo que cambia cuando la zona ya está en la página.
+    // Deja que la pantalla se ponga en la página, para que «Cargando…» sea un cambio de esta zona y no su texto inicial.
     await Promise.resolve();
     replaceChildren(status, 'Cargando…');
     try {

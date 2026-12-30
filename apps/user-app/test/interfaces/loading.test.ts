@@ -42,7 +42,7 @@ describe('data of a screen', () => {
     return { element, requests, leaving, name: () => element.querySelector('.name')?.textContent };
   }
 
-  it('says that it is loading once it is in the page, so that screen readers announce it, and then shows the data', async () => {
+  it('says that it is loading once it is in the page, and then shows the data', async () => {
     const { element, requests, name } = open();
     expect(seen(element).status).toBe('');
     await settle();
@@ -169,7 +169,9 @@ describe('paged list', () => {
     await answer(page(['b', 'c']));
 
     expect(seen(element)).toEqual({ status: 'Se han añadido 2 elementos.', button: null, items: ['a', 'b', 'c'] });
-    expect(document.activeElement?.textContent).toBe('b');
+    const [first, second, third] = element.querySelectorAll('li');
+    expect(document.activeElement).toBe(second);
+    expect([first, second, third].map((item) => item.getAttribute('tabindex'))).toEqual(['-1', '-1', null]);
   });
 
   it('when the last page is empty, the focus stays in the list', async () => {
