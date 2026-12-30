@@ -2,7 +2,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ActivityEvent, ActivityEventType } from '../../../src/domain/activity';
 import { activityItem } from '../../../src/interfaces/ui/activity/activityItem';
-import { ACTIVITY } from '../../../src/interfaces/ui/activity/labels';
 import { h } from '../../../src/interfaces/ui/dom';
 import { when } from '../../../src/interfaces/ui/labels';
 import { activityEvent } from '../../fixtures';
@@ -60,13 +59,41 @@ describe('events of the user', () => {
 });
 
 describe('any event', () => {
-  const types = Object.keys(ACTIVITY) as ActivityEventType[];
+  /** Escrita aparte de la app, para que un cambio de texto sea siempre a propósito. */
+  const TITLES: Record<ActivityEventType, string> = {
+    VehicleReserved: 'Vehículo reservado',
+    ReservationCancelled: 'Reserva cancelada',
+    ReservationExpired: 'Reserva caducada',
+    RideStarted: 'Viaje empezado',
+    RideFinished: 'Viaje terminado',
+    VehiclePurchased: 'Vehículo nuevo en la flota',
+    VehicleBatteryLow: 'Vehículo con la batería baja',
+    VehicleWithdrawnForMaintenance: 'Vehículo retirado para mantenimiento',
+    VehicleReturnedToService: 'Vehículo de vuelta en servicio',
+    RelocationOrderCreated: 'Traslado de vehículos pedido',
+    RelocationOrderCompleted: 'Traslado de vehículos completado',
+    VehicleRetired: 'Vehículo dado de baja de la flota',
+  };
+  const types = Object.keys(TITLES) as ActivityEventType[];
 
-  it('has its own title', () => {
-    const titles = types.map((eventType) => seen({ eventType }).title);
+  it('is told in Spanish', () => {
+    expect(Object.fromEntries(types.map((eventType) => [eventType, seen({ eventType }).title]))).toEqual(TITLES);
+  });
 
-    expect(titles).toHaveLength(12);
-    expect(new Set(titles).size).toBe(12);
+  it.each<[ActivityEventType, string]>([
+    ['RideStarted', 'Origen'],
+    ['RideFinished', 'Destino'],
+    ['RelocationOrderCreated', 'Destino'],
+    ['RelocationOrderCompleted', 'Destino'],
+    ['VehicleReserved', 'Zona'],
+  ])('%s says that its zone is «%s»', (eventType, name) => {
+    expect(seen({ eventType, payload: {} }).facts).toHaveProperty(name, 'Zona mesa-y-lopez');
+  });
+
+  it('is dated when it happened, not when history recorded it', () => {
+    const { facts } = seen({ timestamp: '2026-12-01T09:02:30.000Z', recordedAt: '2026-12-01T11:45:00.000Z' });
+
+    expect(facts.Fecha).toBe(when('2026-12-01T09:02:30.000Z'));
   });
 
   it.each(types)('%s does without everything that is optional', (eventType) => {

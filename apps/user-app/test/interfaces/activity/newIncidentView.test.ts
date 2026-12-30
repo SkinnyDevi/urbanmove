@@ -108,6 +108,16 @@ describe('report form', () => {
     expect(sent).toEqual([]);
   });
 
+  it('if the vehicle and the type are wrong, the focus goes to the vehicle, which comes first', async () => {
+    const { form, send } = await open('');
+    form.description.value = REPORT.description;
+
+    await send();
+
+    expect([form.errorOf('vehicle'), form.errorOf('type')]).not.toContain('');
+    expect(document.activeElement).toBe(form.vehicle);
+  });
+
   it('sends the report without a location and opens the new incident by its id', async () => {
     const { fill, send, sent, answers, address, notices } = await open();
     fill();
