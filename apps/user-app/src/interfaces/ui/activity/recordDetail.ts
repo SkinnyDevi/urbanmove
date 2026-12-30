@@ -3,6 +3,7 @@ import { ApiError } from '../../../application/apiError';
 import type { RequestOptions } from '../../../application/ports/devicePorts';
 import { h, type Child, type Link } from '../dom';
 import { loadable } from '../loading';
+import { supportCode } from '../notifier';
 
 export interface RecordDetail<T> {
   /** Viene de la dirección, así que no se pide nada hasta comprobar su formato. */
@@ -42,7 +43,7 @@ function deadEnd(back: RecordDetail<unknown>['back'], message: string, correlati
     'div',
     { class: 'activity-dead-end' },
     h('p', { role: 'alert' }, message),
-    correlationId ? h('small', {}, `Código para soporte: ${correlationId}`) : null,
+    supportCode(correlationId),
     h('a', { href: back.link }, back.label),
   );
 }
