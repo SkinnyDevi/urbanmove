@@ -1,7 +1,9 @@
 /** Feature de vehículos, reserva, viaje y ruta de llegada: aquí se conectan sus flujos y pantallas. */
-import { FleetWorkflow, VehicleClaims } from '../application/fleetWorkflow';
+import { ExpectedTrip } from '../application/expectedTrip';
+import { FleetWorkflow } from '../application/fleetWorkflow';
 import { ReservationWorkflow } from '../application/reservationWorkflow';
-import { ExpectedTrip, RideWorkflow } from '../application/rideWorkflow';
+import { RideWorkflow } from '../application/rideWorkflow';
+import { VehicleClaims } from '../application/vehicleClaims';
 import { HttpAvailableVehicles, HttpReservations, HttpRides } from '../infrastructure/tripApis';
 import { links, PATHS } from '../interfaces/ui/routes';
 import { arrivalScreen } from '../interfaces/ui/trip/arrivalView';

@@ -1,10 +1,12 @@
 /** Lo que envían los flujos del trayecto de principio a fin, y los conflictos que saben resolver, según los contratos. */
 import { describe, expect, it } from 'vitest';
 import { ActiveTrip } from '../../src/application/activeTrip';
-import { FleetWorkflow, VehicleClaims } from '../../src/application/fleetWorkflow';
+import { ExpectedTrip } from '../../src/application/expectedTrip';
+import { FleetWorkflow } from '../../src/application/fleetWorkflow';
 import { IdempotentActions } from '../../src/application/idempotentActions';
 import { ReservationWorkflow } from '../../src/application/reservationWorkflow';
-import { ExpectedTrip, RideWorkflow } from '../../src/application/rideWorkflow';
+import { RideWorkflow } from '../../src/application/rideWorkflow';
+import { VehicleClaims } from '../../src/application/vehicleClaims';
 import { HttpAvailableVehicles, HttpReservations, HttpRides } from '../../src/infrastructure/tripApis';
 import { httpClient, json, problem, type Reply } from '../doubles';
 import { activeReservation, activeRide, cancelledReservation, finishedRide, problemBody, USER_ID } from '../fixtures';

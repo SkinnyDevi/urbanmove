@@ -1,6 +1,6 @@
 /** Pantalla de vehículos: los que están libres, por zona y tipo, y lo que se puede hacer con cada uno. */
 import type { CurrentTrip } from '../../../application/activeTrip';
-import type { ClaimOptions, ClaimResult } from '../../../application/fleetWorkflow';
+import type { ClaimOptions, ClaimResult } from '../../../application/vehicleClaims';
 import { abortableWithin } from '../../../application/waiting';
 import { VEHICLE_TYPES, type VehicleAvailability } from '../../../domain/fleet';
 import { h, replaceChildren, select } from '../dom';

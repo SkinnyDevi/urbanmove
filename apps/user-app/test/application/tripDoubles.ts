@@ -2,12 +2,14 @@
 import { vi } from 'vitest';
 import { ActiveTrip } from '../../src/application/activeTrip';
 import { ApiError } from '../../src/application/apiError';
-import { FleetWorkflow, VehicleClaims } from '../../src/application/fleetWorkflow';
+import { ExpectedTrip } from '../../src/application/expectedTrip';
+import { FleetWorkflow } from '../../src/application/fleetWorkflow';
 import { IdempotentActions } from '../../src/application/idempotentActions';
 import type { AvailableVehicles, ReservationReader, ReservationWriter, RideReader, RideWriter } from '../../src/application/ports/tripPorts';
 import { problemFrom } from '../../src/application/problem';
 import { ReservationWorkflow } from '../../src/application/reservationWorkflow';
-import { ExpectedTrip, RideWorkflow } from '../../src/application/rideWorkflow';
+import { RideWorkflow } from '../../src/application/rideWorkflow';
+import { VehicleClaims } from '../../src/application/vehicleClaims';
 import type { Reservation } from '../../src/domain/reservation';
 import type { Ride } from '../../src/domain/ride';
 import { ManualTime, sequence } from '../doubles';

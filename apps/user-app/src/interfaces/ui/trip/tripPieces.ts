@@ -1,10 +1,12 @@
 /** Piezas comunes de las pantallas del trayecto: lo que necesitan, adónde lleva cada resultado, ficha del vehículo y reloj. */
-import type { ActiveTrip, CurrentTrip } from '../../../application/activeTrip';
+import { vehicleOf, type ActiveTrip, type CurrentTrip, type TripInProgress } from '../../../application/activeTrip';
 import type { ApiError } from '../../../application/apiError';
-import { vehicleOf, type ClaimResult, type FleetWorkflow, type TripInProgress } from '../../../application/fleetWorkflow';
+import type { ExpectedTrip } from '../../../application/expectedTrip';
+import type { FleetWorkflow } from '../../../application/fleetWorkflow';
 import type { Clock, Scheduler } from '../../../application/ports/devicePorts';
 import type { ReservationWorkflow } from '../../../application/reservationWorkflow';
-import type { ExpectedTrip, RideWorkflow } from '../../../application/rideWorkflow';
+import type { RideWorkflow } from '../../../application/rideWorkflow';
+import type { ClaimResult } from '../../../application/vehicleClaims';
 import { every } from '../../../application/waiting';
 import type { ZoneDirectory } from '../../../application/zoneDirectory';
 import type { VehicleType } from '../../../domain/fleet';

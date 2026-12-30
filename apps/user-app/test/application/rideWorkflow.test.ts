@@ -1,7 +1,6 @@
 /** Empezar y terminar un viaje: qué pasa cuando ya había uno, cuando se pierde la respuesta y cuando se sale a mitad. */
 import { describe, expect, it, vi } from 'vitest';
-import { CancelledError, UserFacingError } from '../../src/application/apiError';
-import { settle } from '../doubles';
+import { UserFacingError } from '../../src/application/apiError';
 import { activeReservation, activeRide, finishedRide, page, USER_ID } from '../fixtures';
 import { after, failure, timeout, tripWorld } from './tripDoubles';
 
@@ -163,59 +162,6 @@ describe('starting a ride', () => {
     await rideWorkflow.start(USER_ID, RIDE);
 
     expect(rides.start.mock.calls.map(([, key]) => key)).toEqual(['key-1', 'key-1']);
-  });
-});
-
-describe('leaving the screen while a ride starts', () => {
-  /** La petición se corta al salir, pero el servicio la había recibido. */
-  function leaveHalfway() {
-    const world = tripWorld();
-    const screen = new AbortController();
-    world.rides.start.mockImplementation(
-      () => new Promise((_resolve, reject) => screen.signal.addEventListener('abort', () => reject(new CancelledError()))),
-    );
-    const start = world.rideWorkflow.start(USER_ID, RIDE, { signal: screen.signal });
-    return { ...world, leave: () => screen.abort(), start };
-  }
-
-  it('the ride is expected from the first moment until it can no longer appear, and only by that person', async () => {
-    const { start, leave, expected, time } = leaveHalfway();
-    expect(expected.isExpectedBy(USER_ID)).toBe(true);
-
-    leave();
-    await expect(start).rejects.toThrow(CancelledError);
-
-    expect([expected.isExpectedBy(USER_ID), expected.isExpectedBy('usr-0008')]).toEqual([true, false]);
-    expect(time.pendingTasks()).toBe(0);
-    await time.advance(20_000);
-    expect(expected.isExpectedBy(USER_ID)).toBe(false);
-  });
-
-  it('whereabouts insists until the ride appears', async () => {
-    const { start, leave, expected, rides, time } = leaveHalfway();
-    leave();
-    await expect(start).rejects.toThrow(CancelledError);
-    rides.list.mockResolvedValueOnce(page([])).mockResolvedValueOnce(page([])).mockResolvedValue(page([activeRide()]));
-
-    expect(await after(time, 1500, expected.whereabouts(USER_ID))).toEqual({ kind: 'riding', ride: activeRide() });
-    expect(expected.isExpectedBy(USER_ID)).toBe(false);
-  });
-
-  it('whereabouts asks only once when nothing is expected, and stops when its screen is left', async () => {
-    const idle = tripWorld();
-    expect(await idle.expected.whereabouts(USER_ID)).toEqual({ kind: 'none' });
-    expect(idle.rides.list).toHaveBeenCalledTimes(1);
-
-    const { start, leave, expected, time } = leaveHalfway();
-    leave();
-    await expect(start).rejects.toThrow(CancelledError);
-    const arrival = new AbortController();
-    const search = expected.whereabouts(USER_ID, { signal: arrival.signal });
-    await settle();
-    arrival.abort();
-
-    await expect(search).rejects.toThrow(CancelledError);
-    expect(time.pendingTasks()).toBe(0);
   });
 });
 

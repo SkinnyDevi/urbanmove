@@ -1,11 +1,11 @@
 /** Reserva de la persona: hacerla, cancelarla y saber cómo ha terminado, que lo decide siempre el servicio. */
 import { cancelledBySystem, isActiveReservation, remaining, type ActiveReservation, type Reservation } from '../domain/reservation';
-import type { ActiveTrip } from './activeTrip';
-import { ApiError, UserFacingError } from './apiError';
-import { isDoubtful, type ClaimOptions, type ClaimResult, type TripInProgress, type VehicleClaims } from './fleetWorkflow';
+import type { ActiveTrip, TripInProgress } from './activeTrip';
+import { ApiError, isDoubtful, UserFacingError } from './apiError';
 import type { IdempotentActions } from './idempotentActions';
 import type { Clock, RequestOptions, Scheduler } from './ports/devicePorts';
 import type { ReservationReader, ReservationWriter } from './ports/tripPorts';
+import type { ClaimOptions, ClaimResult, VehicleClaims } from './vehicleClaims';
 import { sleep } from './waiting';
 
 /** La hora estimada del servidor se corrige sobre la marcha: se vuelve a mirar cuánto queda al menos así de a menudo. */
