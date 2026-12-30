@@ -68,10 +68,11 @@ function start({ backend = idle, saved, at = '#/' }: { backend?: Backend; saved?
 describe('app', () => {
   beforeEach(() => sessionStorage.clear());
 
-  it('without a session asks to log in and shows neither the navigation nor the way out', () => {
+  it('without a session asks to log in and shows neither the navigation nor the way out', async () => {
     const { install, address, root, calls } = start();
 
     install();
+    await settle();
 
     expect(address.read()).toBe('#/entrar');
     expect(root.querySelector('nav')?.hidden).toBe(true);
@@ -105,15 +106,17 @@ describe('app', () => {
     expect(root.querySelector(`nav a[href="${link}"]`)?.textContent).toBe(label);
   });
 
-  it('marks the current section, also in its detail pages', () => {
+  it('marks the current section, also in its detail pages', async () => {
     const { install, address, root } = start({ saved: jwt() });
     const current = () => [...root.querySelectorAll('[aria-current="page"]')].map((link) => link.textContent);
     install();
     expect(current()).toEqual([]);
 
     address.goTo(links.incidentDetail('inc-1'));
+    await settle();
     expect(current()).toEqual(['Incidencias']);
     address.goTo(links.history());
+    await settle();
 
     expect(current()).toEqual(['Historial']);
   });

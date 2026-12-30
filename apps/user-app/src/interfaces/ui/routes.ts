@@ -46,7 +46,7 @@ export interface ScreenContext {
   query: URLSearchParams;
   /** Se aborta al salir de la pantalla o cerrar la sesión: hay que pasarla a toda petición y espera. */
   signal: AbortSignal;
-  /** Deja de tener efecto cuando la pantalla ya no está. */
+  /** Navegar da por terminada esta pantalla al momento; después, o si ya no está, no tiene efecto. */
   navigation: Navigation;
 }
 
@@ -102,7 +102,12 @@ function paramsOf(pattern: string, path: string): Record<string, string> | null 
   const params: Record<string, string> = {};
   for (const [index, segment] of expected.entries()) {
     if (segment.startsWith(':')) {
-      params[segment.slice(1)] = decode(actual[index]);
+      const value = decode(actual[index]);
+      if (value === '.' || value === '..') {
+        // Como id en la ruta de una petición, el navegador lo interpretaría como «esta carpeta» o «la de arriba».
+        return null;
+      }
+      params[segment.slice(1)] = value;
     } else if (segment !== actual[index]) {
       return null;
     }

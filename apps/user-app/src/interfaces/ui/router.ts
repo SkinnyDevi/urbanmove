@@ -50,11 +50,19 @@ export class BrowserAddressBar implements AddressBar {
   }
 }
 
+/** Pantalla a la que volver tras la entrada. */
+interface Destination {
+  link: string;
+  /** De quién era la sesión en la que se veía; null si se pidió sin sesión, y entonces vale para cualquiera. */
+  userId: string | null;
+}
+
 export class Router {
   private leaving = new AbortController();
+  /** Dirección de la pantalla que está viva; null desde que se deja hasta que se pinta la siguiente. */
+  private shownAddress: string | null = null;
   private shownBefore = false;
-  /** Adónde quería ir quien tuvo que pasar antes por la entrada. */
-  private returnTo: string | null = null;
+  private returnTo: Destination | null = null;
 
   constructor(private readonly options: RouterOptions) {
     const paths = options.routes.map((route) => route.path);
@@ -65,26 +73,42 @@ export class Router {
   }
 
   start(): void {
-    this.options.address.onChange(() => this.resolve());
-    this.options.session.subscribe((change) => this.onSessionChange(change));
+    this.options.address.onChange(() => this.onAddressChange());
+    let userId = this.options.session.current()?.userId ?? null;
+    this.options.session.subscribe((change) => {
+      this.onSessionChange(change, userId);
+      userId = change.kind === 'opened' ? change.session.userId : null;
+    });
     this.resolve();
   }
 
-  private onSessionChange(change: SessionChange): void {
+  /** El navegador avisa una vez por cada cambio, aunque la pantalla de la última dirección ya esté puesta. */
+  private onAddressChange(): void {
+    if (this.options.address.read() !== this.shownAddress) {
+      this.resolve();
+    }
+  }
+
+  private onSessionChange(change: SessionChange, previousUserId: string | null): void {
     if (change.kind === 'closed') {
       this.leave();
+      this.returnTo = null;
       if (change.reason === 'logout' || change.reason === 'account-closed') {
         this.redirect(links.login());
         return;
       }
     }
-    this.resolve();
+    this.resolve(previousUserId);
   }
 
-  private resolve(): void {
+  /** `previousUserId`: de quién era la sesión que se acaba de cerrar con esta dirección a la vista. */
+  private resolve(previousUserId: string | null = null): void {
     const address = parseHash(this.options.address.read());
     const match = matchRoute(this.options.routes, address.path);
     const session = this.options.session.current();
+    if (match?.route.access === 'signed-in' && !session) {
+      this.returnTo = { link: this.options.address.read() || links.home(), userId: previousUserId };
+    }
     const redirection = match && this.redirectionFor(match.route, address.path, session);
     if (redirection) {
       this.redirect(redirection);
@@ -94,25 +118,41 @@ export class Router {
   }
 
   private redirectionFor(route: Route, path: string, session: Session | null): string | null {
-    if (route.access === 'signed-in' && !session) {
-      this.returnTo = this.options.address.read();
-      return links.login();
+    if (!session) {
+      return route.access === 'signed-in' ? links.login() : null;
     }
-    if (route.access === 'public' && session) {
-      const target = this.returnTo ?? links.home();
-      this.returnTo = null;
-      return target;
+    if (route.access === 'public') {
+      return this.takeReturnTo(session);
     }
-    const required = session && this.options.guards.map((guard) => guard(session)).find((link) => link !== null);
+    const required = this.options.guards.map((guard) => guard(session)).find((link) => link !== null);
     return required && parseHash(required).path !== path ? required : null;
   }
 
+  private takeReturnTo(session: Session): string {
+    const destination = this.returnTo;
+    this.returnTo = null;
+    return destination && (destination.userId ?? session.userId) === session.userId ? destination.link : links.home();
+  }
+
   private redirect(link: string): void {
-    if (this.options.address.read() === link) {
+    if (!this.move(link, 'replaceWith')) {
       this.resolve();
-    } else {
-      this.options.address.replaceWith(link);
     }
+  }
+
+  /**
+   * Cambia la dirección y deja la pantalla actual, porque el navegador tarda en avisar y entretanto podría pintarse o
+   * volver a navegar. Si la dirección ya era esa el navegador no avisará nunca: la pantalla sigue viva y devuelve false.
+   */
+  private move(link: string, how: keyof Navigation): boolean {
+    const { address } = this.options;
+    const before = address.read();
+    address[how](link);
+    if (address.read() === before) {
+      return false;
+    }
+    this.leave();
+    return true;
   }
 
   private show({ route, params }: RouteMatch, { path, query }: Address, session: Session | null): void {
@@ -127,6 +167,7 @@ export class Router {
     const heading = h('h1', { tabindex: -1 }, route.title);
     this.options.outlet.replaceChildren(heading, content);
     document.title = `${route.title} · UrbanMove`;
+    this.shownAddress = this.options.address.read();
     this.options.onShown(path);
     if (this.shownBefore) {
       heading.focus();
@@ -138,14 +179,14 @@ export class Router {
   private leave(): void {
     this.leaving.abort();
     this.leaving = new AbortController();
+    this.shownAddress = null;
     this.options.outlet.replaceChildren();
   }
 
   private navigationWhile(signal: AbortSignal): Navigation {
-    const { address } = this.options;
     return {
-      goTo: (link) => void (signal.aborted || address.goTo(link)),
-      replaceWith: (link) => void (signal.aborted || address.replaceWith(link)),
+      goTo: (link) => void (signal.aborted || this.move(link, 'goTo')),
+      replaceWith: (link) => void (signal.aborted || this.move(link, 'replaceWith')),
     };
   }
 }

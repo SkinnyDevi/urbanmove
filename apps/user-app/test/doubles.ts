@@ -134,7 +134,10 @@ export function headersOf(call: Call): Record<string, string> {
   return call.init.headers as Record<string, string>;
 }
 
-/** Barra de direcciones falsa que avisa al momento; `history` es lo que recorrería el botón Atrás. */
+/**
+ * Barra de direcciones falsa que se comporta como la del navegador: la dirección cambia al momento, pero avisa en una
+ * tarea posterior y solo si de verdad ha cambiado. `history` es lo que recorrería el botón Atrás.
+ */
 export class FakeAddressBar implements AddressBar {
   readonly history: string[];
   private readonly listeners: Array<() => void> = [];
@@ -148,20 +151,21 @@ export class FakeAddressBar implements AddressBar {
   }
 
   goTo(link: string): void {
-    this.history.push(link);
-    this.announce();
+    this.change(link, () => this.history.push(link));
   }
 
   replaceWith(link: string): void {
-    this.history.splice(-1, 1, link);
-    this.announce();
+    this.change(link, () => this.history.splice(-1, 1, link));
   }
 
   onChange(listener: () => void): void {
     this.listeners.push(listener);
   }
 
-  private announce(): void {
-    this.listeners.forEach((listener) => listener());
+  private change(link: string, apply: () => void): void {
+    if (link !== this.read()) {
+      apply();
+      setImmediate(() => this.listeners.forEach((listener) => listener()));
+    }
   }
 }

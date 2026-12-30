@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { SessionManager } from '../../src/application/sessionManager';
 import { h } from '../../src/interfaces/ui/dom';
 import { BrowserAddressBar, Router, type SessionGuard } from '../../src/interfaces/ui/router';
-import { links, matchRoute, parseHash, PATHS, type Route, type SignedInContext } from '../../src/interfaces/ui/routes';
+import { links, matchRoute, parseHash, PATHS, type Route, type ScreenContext, type SignedInContext } from '../../src/interfaces/ui/routes';
 import { FakeAddressBar, ManualTime, settle } from '../doubles';
 import { jwt, USER_ID } from '../fixtures';
 
@@ -56,8 +56,13 @@ describe('addresses', () => {
       expect(idOf(links.rideDetail(id))).toBe(id);
     }
     expect(idOf('#/historial/viajes/%E0%A4%A')).toBe('%E0%A4%A');
+    expect(idOf('#/historial/viajes/v1.2')).toBe('v1.2');
     expect(parseHash(links.newIncident('veh 1&x=2')).query.get('vehiculo')).toBe('veh 1&x=2');
     expect(links.newIncident()).toBe('#/incidencias/nueva');
+  });
+
+  it.each(['.', '..', '%2e%2e', '%2E'])('%s is not a parameter: in the path of a request it would climb to another one', (id) => {
+    expect(matchRoute([signedIn(PATHS.rideDetail)], `/historial/viajes/${id}`)).toBeNull();
   });
 });
 
@@ -70,12 +75,15 @@ describe('router', () => {
     document.title = '';
   });
 
-  function start({
-    at = '#/perfil',
-    open = true,
-    routes = [],
-    guards = [],
-  }: { at?: string; open?: boolean; routes?: Route[]; guards?: SessionGuard[] } = {}) {
+  interface Start {
+    at?: string;
+    open?: boolean;
+    routes?: Route[];
+    guards?: SessionGuard[];
+  }
+
+  /** Arranca el router y deja que el navegador falso avise de las redirecciones. */
+  async function start({ at = '#/perfil', open = true, routes = [], guards = [] }: Start = {}) {
     const address = new FakeAddressBar(at);
     const time = new ManualTime();
     const session = new SessionManager({ tokens: { load: () => null, save: () => undefined, clear: () => undefined }, clock: time, scheduler: time });
@@ -93,110 +101,173 @@ describe('router', () => {
       outlet,
       onShown: (path) => shown.push(path),
     }).start();
+    await settle();
     return { address, session, shown };
   }
 
-  it('paints the screen under its heading, with the title of the page', () => {
-    const { shown } = start();
+  it('paints the screen under its heading, with the title of the page', async () => {
+    const { shown } = await start();
 
     expect(outlet.innerHTML).toBe('<h1 tabindex="-1">Pantalla /perfil</h1><p>/perfil</p>');
     expect(document.title).toBe('Pantalla /perfil · UrbanMove');
     expect(shown).toEqual(['/perfil']);
   });
 
-  it('moves the focus to the heading when the screen changes, but not on the first one', () => {
-    const { address } = start();
+  it('moves the focus to the heading when the screen changes, but not on the first one', async () => {
+    const { address } = await start();
     expect(document.activeElement).toBe(document.body);
 
     address.goTo(links.history());
+    await settle();
 
     expect(document.activeElement).toBe(outlet.querySelector('h1'));
     expect(document.activeElement?.textContent).toBe('Pantalla /historial');
   });
 
-  it('gives the screen its parameters, its query and the session', () => {
+  it('gives the screen its parameters, its query and the session', async () => {
     let received: SignedInContext | undefined;
     const detail = signedIn(PATHS.rideDetail, (context) => ((received = context), h('p', {})));
 
-    start({ at: '#/historial/viajes/ride-1?desde=perfil', routes: [detail] });
+    await start({ at: '#/historial/viajes/ride-1?desde=perfil', routes: [detail] });
 
     expect(received?.params).toEqual({ id: 'ride-1' });
     expect(received?.query.get('desde')).toBe('perfil');
     expect(received?.session.userId).toBe(USER_ID);
   });
 
-  it('an unknown address says so and offers the way home', () => {
-    start({ at: '#/nada' });
+  it('an unknown address says so and offers the way home', async () => {
+    await start({ at: '#/nada' });
 
     expect(outlet.querySelector('h1')?.textContent).toBe('Página no encontrada');
     expect(outlet.querySelector('a')?.getAttribute('href')).toBe('#/');
   });
 
-  it('does not accept two screens for the same address', () => {
-    expect(() => start({ routes: [signedIn('/x'), signedIn('/x')] })).toThrow('/x');
+  it('does not accept two screens for the same address', async () => {
+    await expect(start({ routes: [signedIn('/x'), signedIn('/x')] })).rejects.toThrow('/x');
   });
 
   describe('session', () => {
-    it('without one, sends to the login and afterwards back to where the user was going', () => {
-      const { address, session } = start({ at: '#/historial?a=1', open: false });
+    it.each([
+      ['a deep link', '#/historial?a=1', '#/historial?a=1'],
+      ['the address of the app without a hash', '', '#/'],
+    ])('without one, sends to the login and afterwards back to %s', async (_name, at, back) => {
+      const { address, session } = await start({ at, open: false });
       expect(address.history).toEqual(['#/entrar']);
+      expect(outlet.textContent).toContain('/entrar');
 
       session.open(jwt());
+      await settle();
 
-      expect(address.history).toEqual(['#/historial?a=1']);
-      expect(outlet.textContent).toContain('/historial');
+      expect(address.history).toEqual([back]);
+      expect(outlet.textContent).not.toContain('/entrar');
     });
 
-    it('with one, the public screens lead to the home', () => {
-      expect(start({ at: '#/entrar' }).address.read()).toBe('#/');
-      expect(start({ at: '#/registro' }).address.read()).toBe('#/');
+    it('with one, the public screens lead to the home', async () => {
+      expect((await start({ at: '#/entrar' })).address.read()).toBe('#/');
+      expect((await start({ at: '#/registro' })).address.read()).toBe('#/');
     });
 
-    it('expired, it asks to log in and then returns to the same screen', () => {
-      const { address, session } = start();
+    it('a login screen that also goes home does not lose where the user was going', async () => {
+      let login: ScreenContext | undefined;
+      const entrance: Route = { ...publicRoute(PATHS.login), access: 'public', render: (context) => ((login = context), h('p', {})) };
+      const { address, session } = await start({ at: '#/historial', open: false, routes: [entrance] });
+
+      session.open(jwt());
+      login?.navigation.goTo(links.home());
+      await settle();
+
+      expect(address.read()).toBe('#/historial');
+    });
+
+    it('expired, it asks to log in and then returns the same person to the same screen', async () => {
+      const { address, session } = await start();
 
       session.close('expired');
+      await settle();
       expect(address.read()).toBe('#/entrar');
       session.open(jwt());
+      await settle();
 
       expect(address.read()).toBe('#/perfil');
     });
 
-    it.each(['logout', 'account-closed'] as const)('after %s the next login starts at the home', (reason) => {
-      const { address, session } = start();
+    it('expired, another person starts at the home and not at the screen of the previous one', async () => {
+      const { address, session } = await start({ at: '#/historial' });
 
-      session.close(reason);
-      expect(address.read()).toBe('#/entrar');
-      session.open(jwt());
+      session.close('expired');
+      await settle();
+      session.open(jwt({ sub: 'usr-0008' }));
+      await settle();
 
       expect(address.read()).toBe('#/');
     });
 
-    it('a guard can hold the user on a screen until something is finished', () => {
+    it('an address opened after the session ended is for whoever logs in', async () => {
+      const { address, session } = await start();
+      session.close('logout');
+      await settle();
+
+      address.goTo(links.history());
+      await settle();
+      session.open(jwt({ sub: 'usr-0008' }));
+      await settle();
+
+      expect(address.read()).toBe('#/historial');
+    });
+
+    it('returns only once to where the user was going', async () => {
+      const { address, session } = await start({ at: '#/historial', open: false });
+      session.open(jwt());
+      await settle();
+
+      address.goTo(links.login());
+      await settle();
+
+      expect(address.read()).toBe('#/');
+    });
+
+    it.each(['logout', 'account-closed'] as const)('after %s the next login starts at the home', async (reason) => {
+      const { address, session } = await start();
+
+      session.close(reason);
+      await settle();
+      expect(address.read()).toBe('#/entrar');
+      session.open(jwt());
+      await settle();
+
+      expect(address.read()).toBe('#/');
+    });
+
+    it('a guard can hold the user on a screen until something is finished', async () => {
       let unfinished = true;
-      const { address } = start({ at: '#/historial', guards: [() => null, () => (unfinished ? links.profile() : null)] });
+      const { address } = await start({ at: '#/historial', guards: [() => null, () => (unfinished ? links.profile() : null)] });
       expect(address.read()).toBe('#/perfil');
 
       address.goTo(links.history());
+      await settle();
       expect(address.read()).toBe('#/perfil');
       unfinished = false;
       address.goTo(links.history());
+      await settle();
 
       expect(address.read()).toBe('#/historial');
     });
   });
 
   describe('life of a screen', () => {
-    it('its signal is aborted when it is left, when it is reopened and when the session closes', () => {
+    it('its signal is aborted when it is left, when it is reopened and when the session closes', async () => {
       const signals: AbortSignal[] = [];
       const history = signedIn(PATHS.history, ({ signal }) => (signals.push(signal), h('p', {})));
-      const { address, session } = start({ at: '#/historial', routes: [history] });
+      const { address, session } = await start({ at: '#/historial', routes: [history] });
       expect(signals[0].aborted).toBe(false);
 
       address.goTo(links.profile());
+      await settle();
       expect(signals[0].aborted).toBe(true);
       address.goTo(links.history());
+      await settle();
       address.goTo('#/historial?pagina=2');
+      await settle();
       expect(signals.map((signal) => signal.aborted)).toEqual([true, true, false]);
       session.close('logout');
 
@@ -214,9 +285,10 @@ describe('router', () => {
         });
         return element;
       });
-      const { address } = start({ at: '#/historial', routes: [slow] });
+      const { address } = await start({ at: '#/historial', routes: [slow] });
 
       address.goTo(links.profile());
+      await settle();
       finish();
       await settle();
 
@@ -224,26 +296,63 @@ describe('router', () => {
       expect(outlet.textContent).toBe('Pantalla /perfil/perfil');
     });
 
-    it('a screen can redirect while it is being built, without being painted', () => {
+    it('a screen can redirect while it is being built, without being painted', async () => {
       const landing = signedIn(PATHS.home, ({ navigation }) => {
         navigation.replaceWith(links.history());
         return h('p', {}, 'landing');
       });
 
-      const { address, shown } = start({ at: '#/', routes: [landing] });
+      const started = start({ at: '#/', routes: [landing] });
+      expect(outlet.textContent).toBe('');
+      const { address, shown } = await started;
 
       expect(address.history).toEqual(['#/historial']);
       expect(shown).toEqual(['/historial']);
-      expect(outlet.textContent).not.toContain('landing');
     });
 
-    it('closing the session removes its data from the page at once', () => {
+    it('once it asks to navigate it is over: it is aborted and cannot navigate again', async () => {
+      const contexts: SignedInContext[] = [];
+      const history = signedIn(PATHS.history, (context) => (contexts.push(context), h('p', {})));
+      const { address } = await start({ at: '#/historial', routes: [history] });
+
+      contexts[0].navigation.goTo(links.profile());
+      expect(contexts[0].signal.aborted).toBe(true);
+      contexts[0].navigation.goTo(links.home());
+      await settle();
+
+      expect(address.history).toEqual(['#/historial', '#/perfil']);
+    });
+
+    it.each(['goTo', 'replaceWith'] as const)('%s to the address it already has leaves it alive', async (move) => {
+      const contexts: SignedInContext[] = [];
+      const history = signedIn(PATHS.history, (context) => (contexts.push(context), h('p', {}, 'Datos')));
+      await start({ at: '#/historial', routes: [history] });
+
+      contexts[0].navigation[move](links.history());
+      await settle();
+
+      expect(contexts).toHaveLength(1);
+      expect(contexts[0].signal.aborted).toBe(false);
+      expect(outlet.textContent).toContain('Datos');
+    });
+
+    it('two changes of address in a row show the last one, once', async () => {
+      const { address, shown } = await start();
+
+      address.goTo(links.home());
+      address.goTo(links.history());
+      await settle();
+
+      expect(shown).toEqual(['/perfil', '/historial']);
+    });
+
+    it('closing the session removes its data from the page at once', async () => {
       const secret = signedIn(PATHS.history, () => h('p', {}, 'Datos personales'));
-      const { session } = start({ at: '#/historial', routes: [secret] });
+      const { session } = await start({ at: '#/historial', routes: [secret] });
 
       session.close('rejected');
 
-      expect(outlet.textContent).not.toContain('Datos personales');
+      expect(outlet.textContent).toBe('');
     });
   });
 });
