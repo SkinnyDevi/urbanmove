@@ -1,0 +1,102 @@
+/** Esperas cancelables y catálogo de zonas compartido: abandonar una pantalla no afecta a las demás. */
+import { describe, expect, it } from 'vitest';
+import { CancelledError } from '../../src/application/apiError';
+import { every, sleep } from '../../src/application/waiting';
+import { ZoneDirectory, zoneName } from '../../src/application/zoneDirectory';
+import type { Zone } from '../../src/domain/fleet';
+import { ManualTime } from '../doubles';
+import { zone } from '../fixtures';
+
+describe('sleep', () => {
+  it('ends when the time has passed', async () => {
+    const time = new ManualTime();
+    let awake = false;
+    void sleep(time, 1000).then(() => (awake = true));
+
+    await time.advance(999);
+    expect(awake).toBe(false);
+    await time.advance(1);
+    expect(awake).toBe(true);
+  });
+
+  it('is cancelled by the signal, before or during the wait, and leaves no timer behind', async () => {
+    const time = new ManualTime();
+    const leaving = new AbortController();
+    const during = sleep(time, 1000, leaving.signal);
+
+    leaving.abort();
+
+    await expect(during).rejects.toThrow(CancelledError);
+    await expect(sleep(time, 1000, leaving.signal)).rejects.toThrow(CancelledError);
+    expect(time.pendingTasks()).toBe(0);
+  });
+});
+
+describe('periodic task', () => {
+  it('repeats until the signal is aborted, also from inside the task', async () => {
+    const time = new ManualTime();
+    const leaving = new AbortController();
+    let ticks = 0;
+    every(time, 1000, () => ++ticks === 3 && leaving.abort(), leaving.signal);
+
+    await time.advance(2500);
+    expect(ticks).toBe(2);
+    await time.advance(10_000);
+    expect(ticks).toBe(3);
+    expect(time.pendingTasks()).toBe(0);
+  });
+
+  it('stops between ticks and never starts with an aborted signal', async () => {
+    const time = new ManualTime();
+    const leaving = new AbortController();
+    let ticks = 0;
+    every(time, 1000, () => ticks++, leaving.signal);
+
+    await time.advance(1000);
+    leaving.abort();
+    every(time, 1000, () => ticks++, leaving.signal);
+    await time.advance(5000);
+
+    expect(ticks).toBe(1);
+    expect(time.pendingTasks()).toBe(0);
+  });
+});
+
+describe('zone directory', () => {
+  it('asks for the zones only once', async () => {
+    let requests = 0;
+    const zones = new ZoneDirectory({ all: async () => (requests++, [zone()]) });
+
+    await Promise.all([zones.all(), zones.all()]);
+    await zones.all();
+
+    expect(requests).toBe(1);
+  });
+
+  it('asks again after a failure', async () => {
+    const answers = [Promise.reject(new Error('down')), Promise.resolve([zone()])];
+    const zones = new ZoneDirectory({ all: () => answers.shift()! });
+
+    await expect(zones.all()).rejects.toThrow('down');
+    await expect(zones.all()).resolves.toEqual([zone()]);
+  });
+
+  it('a screen that leaves does not cancel the request the others are waiting for', async () => {
+    let answer: (zones: Zone[]) => void = () => undefined;
+    const zones = new ZoneDirectory({ all: () => new Promise((resolve) => (answer = resolve)) });
+    const leaving = new AbortController();
+    const abandoned = zones.all({ signal: leaving.signal });
+    const waiting = zones.all();
+
+    leaving.abort();
+    answer([zone()]);
+
+    await expect(abandoned).rejects.toThrow(CancelledError);
+    await expect(waiting).resolves.toEqual([zone()]);
+  });
+
+  it('names a zone, or shows its id when it is not in the catalogue', () => {
+    expect(zoneName([zone()], 'tafira')).toBe('Campus de Tafira (ULPGC)');
+    expect(zoneName([zone()], 'triana')).toBe('triana');
+  });
+});
