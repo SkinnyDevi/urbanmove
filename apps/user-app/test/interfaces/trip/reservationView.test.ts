@@ -141,16 +141,25 @@ describe('an active reservation', () => {
     expect(address.read()).toBe('#/historial/viajes/ride-0456');
   });
 
-  it('replaced by another one made elsewhere, shows that one', async () => {
+  it('replaced by another one made elsewhere, shows that one, says so and takes the focus to it', async () => {
     const other = activeReservation({ reservationId: 'res-9', vehicleId: 'veh-0009', expiresAt: '2026-12-01T09:20:00.000Z' });
-    const { main, clock, services, time } = await openReservation();
+    const { headings, labelled, main, clock, sent, services, status, time } = await openReservation();
     services.listReservations = () => json(200, page([other]));
     services.getReservation = ({ url }) => json(200, url.endsWith('/res-9') ? other : expiredReservation());
+    labelled(REASON).value = 'Ya no la necesito';
 
     await time.advance(TEN_MINUTES);
 
-    expect(main().querySelector('h2')?.textContent).toBe('Patinete veh-0009');
+    expect(headings()).toEqual(['H1 Mi reserva', 'H2 Patinete veh-0009']);
     expect(clock()).toBe('10:00');
+    expect(status()).toBe('La reserva anterior ya no estaba activa. Esta es otra que tienes en marcha.');
+    expect(document.activeElement).toBe(main().querySelector('.trip-panel'));
+    expect(labelled(REASON).value).toBe('');
+    services.getReservation = () => json(200, expiredReservation({ reservationId: 'res-9' }));
+    services.listReservations = () => json(200, page([]));
+    await time.advance(TEN_MINUTES);
+    expect(sent('getReservation').at(-1)?.url).toContain('/res-9');
+    expect(status()).toContain('ha caducado');
   });
 
   it('if it cannot be checked, says so and lets the person try again', async () => {

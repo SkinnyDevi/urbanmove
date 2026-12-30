@@ -54,22 +54,27 @@ class ReservationPanel {
     'Volver a comprobar',
   );
   /** Se aborta al salir y también cuando la reserva se cierra: el reloj y las consultas dejan de tener sentido. */
-  private readonly closed: AbortController;
-  private following: AbortController;
+  private closed = new AbortController();
+  private following = new AbortController();
+  private reservation: ActiveReservation;
 
   constructor(private readonly options: PanelOptions) {
-    this.closed = abortableWithin(options.context.signal);
-    this.following = abortableWithin(this.closed.signal);
     this.element = h('div', {}, this.status, this.retry, this.content);
+    this.reservation = options.reservation;
+    this.open();
+  }
+
+  private open(): void {
+    this.closed = abortableWithin(this.options.context.signal);
     this.paint();
     void this.follow(false);
     this.checkOnReturn();
   }
 
   private paint(): void {
-    const { reservation, screens } = this.options;
+    const { reservation } = this;
     const { zoneId, expiresAt } = reservation;
-    const { clock, scheduler, zones } = screens;
+    const { clock, scheduler, zones } = this.options.screens;
     const secondsLeft = () => remaining(expiresAt, clock.now());
     const noticeAt = countdownNotices(secondsLeft());
     replaceChildren(
@@ -103,9 +108,9 @@ class ReservationPanel {
   }
 
   private async start(): Promise<void> {
-    const { screens, context, reservation } = this.options;
+    const { screens, context } = this.options;
     const { notifier, rides } = screens;
-    const { vehicleId, reservationId } = reservation;
+    const { vehicleId, reservationId } = this.reservation;
     await submit({ form: this.content, fields: {}, notifier }, async () => {
       const result = await rides.start(context.session.userId, { vehicleId, reservationId }, {
         signal: context.signal,
@@ -122,13 +127,13 @@ class ReservationPanel {
   }
 
   private async cancel(): Promise<void> {
-    const { screens, context, reservation } = this.options;
+    const { screens, context } = this.options;
     const reason = this.reason.control.value.trim() || undefined;
     if (!allValid([[this.reason, reason === undefined ? null : cancellationReasonProblem(reason)]])) {
       return;
     }
     await submit({ form: this.content, fields: { reason: this.reason }, notifier: screens.notifier }, async () => {
-      const closure = await screens.reservations.cancel(reservation, reason, { signal: context.signal });
+      const closure = await screens.reservations.cancel(this.reservation, reason, { signal: context.signal });
       if (closure.kind === 'cancelled' && !closure.bySystem) {
         screens.notifier.ok('Reserva cancelada.');
         this.leaveFor(links.vehicles());
@@ -140,13 +145,13 @@ class ReservationPanel {
 
   /** Vigila la reserva hasta que se cierra; llamarla otra vez sustituye a la vigilancia anterior. */
   private async follow(checkNow: boolean): Promise<void> {
-    const { screens, reservation } = this.options;
+    const { screens } = this.options;
     this.following.abort();
     this.following = abortableWithin(this.closed.signal);
     const { signal } = this.following;
     this.retry.hidden = true;
     try {
-      this.close(await screens.reservations.whenClosed(reservation, { signal, checkNow }));
+      this.close(await screens.reservations.whenClosed(this.reservation, { signal, checkNow }));
     } catch (error) {
       screens.notifier.error(error);
       this.retry.hidden = signal.aborted;
@@ -180,9 +185,21 @@ class ReservationPanel {
     } else if (closure.trip.kind === 'riding') {
       this.leaveFor(links.ride());
     } else {
-      // Otra reserva hecha en otro sitio: la dirección es esta misma, así que navegar no cambiaría nada.
-      this.element.replaceWith(new ReservationPanel({ ...this.options, reservation: closure.trip.reservation }).element);
+      this.replaceBy(closure.trip.reservation);
     }
+  }
+
+  /**
+   * Otra reserva hecha en otro sitio. La dirección es esta misma, así que navegar no cambiaría nada, y hay que decirlo: quien
+   * iba a cancelar la anterior podría cancelar esta sin darse cuenta.
+   */
+  private replaceBy(other: ActiveReservation): void {
+    this.reservation = other;
+    this.reason.control.value = '';
+    this.reason.showError(null);
+    this.open();
+    this.status.textContent = 'La reserva anterior ya no estaba activa. Esta es otra que tienes en marcha.';
+    this.content.focus();
   }
 
   private showEnd(text: string): void {
