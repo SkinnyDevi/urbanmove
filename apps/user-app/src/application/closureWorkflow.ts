@@ -6,8 +6,9 @@ import type { Session } from '../domain/session';
 import type { ActiveTrip, CurrentTrip } from './activeTrip';
 import { ApiError, UserFacingError } from './apiError';
 import type { AccountCloser, AdminDirectory, ProfileEraser, ProfileReader } from './ports/accountPorts';
-import type { ClosureMarks, RequestOptions } from './ports/devicePorts';
+import type { ClosureMarks, RequestOptions, Scheduler } from './ports/devicePorts';
 import type { SessionManager } from './sessionManager';
+import { sleep } from './waiting';
 
 export type ClosureResult =
   | { kind: 'closed' }
@@ -32,9 +33,11 @@ export interface ClosureDependencies {
   profiles: ProfileEraser & ProfileReader;
   marks: ClosureMarks;
   session: Pick<SessionManager, 'close'>;
+  scheduler: Scheduler;
 }
 
 const MAX_CANCELLATIONS = 3;
+const LATE_ERASURE_MS = 5000;
 
 export class ClosureWorkflow {
   constructor(private readonly deps: ClosureDependencies) {}
@@ -60,18 +63,33 @@ export class ClosureWorkflow {
     return this.closeAccount(userId, options);
   }
 
-  /** Deja la baja si el perfil sigue ahí; false si ya está borrado, y entonces solo queda terminarla. */
-  async keepAccount(userId: string, options: RequestOptions = {}): Promise<boolean> {
+  /**
+   * Deja la baja si el perfil sigue ahí; si no aparece devuelve false, y solo queda terminarla. Se mira dos veces porque un
+   * borrado que se cortó sin respuesta se puede aplicar un poco después.
+   */
+  async abandon(userId: string, options: RequestOptions = {}): Promise<boolean> {
+    const { marks, scheduler } = this.deps;
+    if (!(await this.hasProfile(options))) {
+      return false;
+    }
+    await sleep(scheduler, LATE_ERASURE_MS, options.signal);
+    if (!(await this.hasProfile(options))) {
+      return false;
+    }
+    marks.clear(userId);
+    return true;
+  }
+
+  private async hasProfile(options: RequestOptions): Promise<boolean> {
     try {
       await this.deps.profiles.mine(options);
+      return true;
     } catch (error) {
       if (error instanceof ApiError && error.status === 404) {
         return false;
       }
       throw error;
     }
-    this.deps.marks.clear(userId);
-    return true;
   }
 
   private async eraseProfile(userId: string, options: ClosureOptions): Promise<void> {

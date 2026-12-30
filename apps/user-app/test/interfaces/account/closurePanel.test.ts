@@ -1,7 +1,7 @@
 /** La baja en la pantalla del perfil: confirmación, avisos de cada paso, lo que la impide y cómo se retoma. */
 import { afterEach, describe, expect, it } from 'vitest';
 import { hangingReply, json, noContent, problem, settle, type Reply } from '../../doubles';
-import { account, activeReservation, activeRide, cancelledReservation, convertedReservation, CORRELATION_ID, expiredReservation, jwt, page, USER_ID } from '../../fixtures';
+import { account, activeReservation, activeRide, cancelledReservation, convertedReservation, CORRELATION_ID, expiredReservation, jwt, page, profile, USER_ID } from '../../fixtures';
 import { start, type Backend, type Start } from './harness';
 
 const ERASE = 'DELETE /profiles/me';
@@ -199,24 +199,31 @@ describe('a closure left half done', () => {
     expect(app.control('Nombre completo').value).toBe('Laura Santana');
   });
 
-  it('can be left if the profile turns out to be there', async () => {
+  it('can be left if the profile turns out to be there, after saying that it is being checked', async () => {
     const app = await open({}, { marked: true });
 
     await app.press('Conservar mi cuenta');
+    expect(progress(app)).toContain('Comprobando si tu perfil sigue ahí');
+    expect(app.isMarked()).toBe(true);
+    await app.time.advance(5000);
 
-    expect(app.notices()[0]).toContain('Tu cuenta sigue abierta');
+    expect(app.notices()[0]).toContain('Has dejado la baja: al comprobarlo, tu perfil seguía ahí.');
     expect(app.control('Nombre completo').value).toBe('Laura Santana');
     expect(app.main().contains(document.activeElement)).toBe(true);
     expect(app.isMarked()).toBe(false);
   });
 
-  it('but not once the profile is erased', async () => {
-    const app = await open({ 'GET /profiles/me': [problem(404, 'not-found')] }, { marked: true });
+  it.each([
+    ['is not there', [problem(404, 'not-found')]],
+    ['is erased late by the request that was cut', [json(200, profile()), problem(404, 'not-found')]],
+  ])('but not if the profile %s, without claiming more than that', async (_name, reads) => {
+    const app = await open({ 'GET /profiles/me': reads }, { marked: true });
 
     await app.press('Conservar mi cuenta');
+    await app.time.advance(5000);
 
-    expect(app.alert()).toContain('ya está borrado y no se puede recuperar');
-    expect(app.isMarked()).toBe(true);
+    expect(app.alert()).toBe('Tu perfil no aparece, así que no se puede dejar la baja: solo queda terminarla.');
+    expect([progress(app), app.isMarked(), heading(app)]).toEqual(['', true, HALF_DONE]);
   });
 
   it('a ride started elsewhere can be finished, and then the closure is resumed', async () => {

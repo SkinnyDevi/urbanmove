@@ -15,7 +15,7 @@ export const accountFeature: FeatureFactory = ({ http, scheduler, session, actio
   const accounts = new HttpAccounts(http);
   const profiles = new HttpProfiles(http);
   const access = { access: new AccessWorkflow({ accounts, actions, session }), notifier };
-  const closure = new ClosureWorkflow({ activeTrip, accounts, profiles, marks: closureMarks, session });
+  const closure = new ClosureWorkflow({ activeTrip, accounts, profiles, marks: closureMarks, session, scheduler });
   const profile = { profiles: new ProfileWorkflow({ profiles, scheduler }), closure, zones, notifier };
   return {
     routes: [

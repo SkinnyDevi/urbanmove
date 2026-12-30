@@ -72,14 +72,16 @@ export class ClosurePanel {
     this.alert.show(...(result ? explanationOf(result) : []));
   }
 
-  private async keep(): Promise<void> {
+  private async abandon(): Promise<void> {
     const { closure, notifier, session, signal } = this.options;
-    const kept = await this.send(() => closure.keepAccount(session.userId, { signal }));
-    if (kept) {
-      notifier.ok('Tu cuenta sigue abierta y tu perfil está como lo dejaste.');
+    this.progress.textContent = 'Comprobando si tu perfil sigue ahí. Tardará unos segundos…';
+    const abandoned = await this.send(() => closure.abandon(session.userId, { signal }));
+    this.progress.textContent = '';
+    if (abandoned) {
+      notifier.ok('Has dejado la baja: al comprobarlo, tu perfil seguía ahí.');
       this.options.onKept();
-    } else if (kept === false) {
-      this.alert.show(h('p', {}, 'Tu perfil ya está borrado y no se puede recuperar: solo queda terminar la baja.'));
+    } else if (abandoned === false) {
+      this.alert.show(h('p', {}, 'Tu perfil no aparece, así que no se puede dejar la baja: solo queda terminarla.'));
     }
   }
 
@@ -90,7 +92,7 @@ export class ClosurePanel {
   private offerToFinish(): void {
     this.finishing = true;
     this.heading.textContent = 'Termina la baja de tu cuenta';
-    replaceChildren(this.body, ...finishBody(() => void this.close(), () => void this.keep()));
+    replaceChildren(this.body, ...finishBody(() => void this.close(), () => void this.abandon()));
   }
 
   private send<T>(task: () => Promise<T>): Promise<T | undefined> {

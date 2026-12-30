@@ -6,8 +6,10 @@ import { ClosureWorkflow } from '../../src/application/closureWorkflow';
 import type { Problem } from '../../src/application/problem';
 import type { UserAccount } from '../../src/domain/account';
 import type { Page } from '../../src/domain/fleet';
+import type { Profile } from '../../src/domain/profile';
 import type { ActiveRide } from '../../src/domain/ride';
 import { sessionFromToken } from '../../src/domain/session';
+import { ManualTime, settle } from '../doubles';
 import { account, activeReservation, activeRide, cancelledReservation, jwt, page, profile, USER_ID } from '../fixtures';
 
 const failure = (status: number, kind: Exclude<Problem['kind'], 'validation'>) =>
@@ -30,12 +32,13 @@ interface Script {
   admins?: Array<Page<UserAccount> | Error>;
   erase?: Error[];
   close?: Error[];
-  profileRead?: Error;
+  profileReads?: Array<Profile | Error>;
   marked?: boolean;
 }
 
 /** Apunta en `log` todo lo que hace la baja, en orden. */
-function setUp({ trips = [FREE], cancels = [], convertedRide = null, admins = [], erase = [], close = [], profileRead, marked }: Script = {}) {
+function setUp({ trips = [FREE], cancels = [], convertedRide = null, admins = [], erase = [], close = [], profileReads = [], marked }: Script = {}) {
+  const time = new ManualTime();
   const log: string[] = [];
   const signals = new Set<AbortSignal | undefined>();
   const marks = new Set<string>(marked ? [USER_ID] : []);
@@ -62,7 +65,7 @@ function setUp({ trips = [FREE], cancels = [], convertedRide = null, admins = []
     },
     profiles: {
       eraseMine: async (options) => take<void>('erase profile', options, erase),
-      mine: async (options) => take('profile?', options, [profileRead ?? profile()]),
+      mine: async (options) => take('profile?', options, profileReads.length > 0 ? profileReads : [profile()]),
     },
     marks: {
       mark: (id) => (log.push('mark'), void marks.add(id)),
@@ -70,8 +73,9 @@ function setUp({ trips = [FREE], cancels = [], convertedRide = null, admins = []
       clear: (id) => (log.push('clear mark'), void marks.delete(id)),
     },
     session: { close: (reason) => void log.push(`session: ${reason}`) },
+    scheduler: time,
   });
-  return { closure, log, signals, isPending: () => closure.isPending(USER_ID) };
+  return { closure, time, log, signals, isPending: () => closure.isPending(USER_ID) };
 }
 
 const DELETION = ['mark', 'erase profile', 'mark', 'close account', 'clear mark', 'session: account-closed'];
@@ -274,20 +278,52 @@ describe('a closure left half done', () => {
     expect(isPending()).toBe(true);
   });
 
-  it('can be left if the profile is still there', async () => {
-    const { closure, isPending } = setUp({ marked: true });
+  it('can be left if the profile is still there after a while', async () => {
+    const { closure, log, time, isPending } = setUp({ marked: true });
+    const leaving = closure.abandon(USER_ID);
 
-    expect(await closure.keepAccount(USER_ID)).toBe(true);
+    await time.advance(4999);
+    expect(isPending()).toBe(true);
+    await time.advance(1);
+
+    expect(await leaving).toBe(true);
     expect(isPending()).toBe(false);
+    expect(log).toEqual(['profile?', 'profile?', 'clear mark']);
   });
 
   it.each([
-    ['erased', failure(404, 'not-found')],
-    ['unknown', failure(503, 'dependency-unavailable')],
-  ])('but not if it is %s', async (_name, profileRead) => {
-    const { closure, isPending } = setUp({ marked: true, profileRead });
+    ['is not there', [failure(404, 'not-found')]],
+    ['was about to be erased', [profile(), failure(404, 'not-found')]],
+  ])('but not if the profile %s', async (_name, profileReads) => {
+    const { closure, time, isPending } = setUp({ marked: true, profileReads });
+    const leaving = closure.abandon(USER_ID);
+    await time.advance(5000);
 
-    expect(await closure.keepAccount(USER_ID).catch(() => 'failed')).toBe(profileRead.status === 404 ? false : 'failed');
+    expect(await leaving).toBe(false);
     expect(isPending()).toBe(true);
+  });
+
+  it.each([
+    ['at first', [failure(503, 'dependency-unavailable')]],
+    ['after a while', [profile(), failure(503, 'dependency-unavailable')]],
+  ])('nor if it cannot be checked %s', async (_name, profileReads) => {
+    const { closure, time, isPending } = setUp({ marked: true, profileReads });
+    const outcome = expect(closure.abandon(USER_ID)).rejects.toMatchObject({ status: 503 });
+    await time.advance(5000);
+
+    await outcome;
+    expect(isPending()).toBe(true);
+  });
+
+  it('leaving the screen in the meantime does not leave the closure', async () => {
+    const { closure, time, isPending } = setUp({ marked: true });
+    const screen = new AbortController();
+    const outcome = expect(closure.abandon(USER_ID, { signal: screen.signal })).rejects.toThrow(CancelledError);
+    await settle();
+
+    screen.abort();
+    await outcome;
+
+    expect([isPending(), time.pendingTasks()]).toEqual([true, 0]);
   });
 });
