@@ -2,37 +2,40 @@
 import type { Session } from '../../domain/session';
 import type { Link } from './dom';
 
-/** Dirección de cada pantalla sin la `#`; un tramo con `:` es un parámetro. */
+/** Dirección de cada pantalla sin la `#`, agrupadas por la feature que la registra; un tramo con `:` es un parámetro. */
 export const PATHS = {
+  // tripFeature: vehículos, reserva y viaje. La de inicio lleva a lo que esté en marcha.
   home: '/',
-  login: '/entrar',
-  register: '/registro',
   vehicles: '/vehiculos',
   reservation: '/reserva',
   ride: '/viaje',
+  // accountFeature: acceso, perfil y baja.
+  login: '/entrar',
+  register: '/registro',
+  profile: '/perfil',
+  // activityFeature: historial e incidencias.
   history: '/historial',
   rideDetail: '/historial/viajes/:id',
   incidents: '/incidencias',
   newIncident: '/incidencias/nueva',
   incidentDetail: '/incidencias/:id',
-  profile: '/perfil',
 } as const;
 
 /** Enlaces para `href`, `goTo` y `replaceWith`. */
 export const links = {
   home: () => `#${PATHS.home}`,
-  login: () => `#${PATHS.login}`,
-  register: () => `#${PATHS.register}`,
   vehicles: () => `#${PATHS.vehicles}`,
   reservation: () => `#${PATHS.reservation}`,
   ride: () => `#${PATHS.ride}`,
+  login: () => `#${PATHS.login}`,
+  register: () => `#${PATHS.register}`,
+  profile: () => `#${PATHS.profile}`,
   history: () => `#${PATHS.history}`,
   rideDetail: (rideId: string) => `#${PATHS.rideDetail.replace(':id', () => encodeURIComponent(rideId))}`,
   incidents: () => `#${PATHS.incidents}`,
   newIncident: (vehicleId?: string) =>
     `#${PATHS.newIncident}${vehicleId === undefined ? '' : `?vehiculo=${encodeURIComponent(vehicleId)}`}`,
   incidentDetail: (incidentId: string) => `#${PATHS.incidentDetail.replace(':id', () => encodeURIComponent(incidentId))}`,
-  profile: () => `#${PATHS.profile}`,
 } satisfies Record<keyof typeof PATHS, (id: string) => Link>;
 
 export interface Navigation {

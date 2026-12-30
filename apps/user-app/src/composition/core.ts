@@ -31,7 +31,6 @@ export interface AppCore {
   /** Hora del servidor. */
   clock: Clock;
   scheduler: Scheduler;
-  newId: NewId;
   /** `open(token)` tras el login y `close(motivo)`: el router y el marco reaccionan solos. */
   session: SessionManager;
   actions: IdempotentActions;
@@ -44,7 +43,7 @@ export interface AppCore {
   navigation: Navigation;
 }
 
-/** Lo que aporta cada hilo: sus pantallas y, si hace falta, una condición que se comprueba antes de cada una. */
+/** Parte de la app con sus propias pantallas y, si hace falta, una condición que el router comprueba antes de cada una. */
 export interface Feature {
   routes: readonly Route[];
   guard?: SessionGuard;
@@ -62,7 +61,6 @@ export function createCore(platform: Platform): AppCore {
     http,
     clock,
     scheduler,
-    newId,
     session,
     actions,
     zones: new ZoneDirectory(new HttpZoneCatalog(http)),
