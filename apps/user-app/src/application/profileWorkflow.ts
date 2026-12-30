@@ -1,19 +1,8 @@
-/** Ver y editar el perfil propio: espera a que exista tras el alta y nunca pisa ni pierde un cambio al guardar. */
+/** Guardar el perfil propio sin pisar ni perder ningún cambio. */
 import { changesBetween, type EditableProfile, type Profile, type ProfileChanges } from '../domain/profile';
 import { ApiError } from './apiError';
 import type { ProfileEditor, ProfileReader } from './ports/accountPorts';
-import type { RequestOptions, Scheduler } from './ports/devicePorts';
-import { sleep } from './waiting';
-
-export type ProfileLookup =
-  | { kind: 'found'; profile: Profile }
-  /** Aún no ha llegado el alta desde identity, o el perfil se borró en una baja que quedó a medias: desde aquí no se distinguen. */
-  | { kind: 'missing' };
-
-export interface LookupOptions extends RequestOptions {
-  /** El perfil todavía no existe y se va a esperar por él. Se llama una sola vez. */
-  onPreparing?(): void;
-}
+import type { RequestOptions } from './ports/devicePorts';
 
 /** Lo que se está editando. */
 export interface Editing {
@@ -37,31 +26,8 @@ export type SaveResult =
   /** No hubo respuesta clara y no consta que los cambios estén guardados, pero pueden estarlo o llegar a estarlo. */
   | ({ kind: 'unknown'; doubtful: ProfileChanges } & Unsaved);
 
-export interface ProfileDependencies {
-  profiles: ProfileReader & ProfileEditor;
-  scheduler: Scheduler;
-}
-
-/** 15 s en total: identity reintenta cada 5 s los eventos que no pudo publicar, así que cubre un par de intentos. */
-const PREPARING_PAUSES_MS = [1000, 2000, 3000, 4000, 5000];
-
 export class ProfileWorkflow {
-  constructor(private readonly deps: ProfileDependencies) {}
-
-  async load({ signal, onPreparing }: LookupOptions = {}): Promise<ProfileLookup> {
-    for (const [attempt, pause] of PREPARING_PAUSES_MS.entries()) {
-      const profile = await this.find({ signal });
-      if (profile) {
-        return { kind: 'found', profile };
-      }
-      if (attempt === 0) {
-        onPreparing?.();
-      }
-      await sleep(this.deps.scheduler, pause, signal);
-    }
-    const profile = await this.find({ signal });
-    return profile ? { kind: 'found', profile } : { kind: 'missing' };
-  }
+  constructor(private readonly profiles: ProfileReader & ProfileEditor) {}
 
   async save({ profile, doubtful = {} }: Editing, desired: EditableProfile, options: RequestOptions = {}): Promise<SaveResult> {
     const typed = changesBetween(profile, desired);
@@ -78,7 +44,7 @@ export class ProfileWorkflow {
   private async saveInDoubt(known: Profile, changes: ProfileChanges, options: RequestOptions): Promise<SaveResult> {
     let latest: Profile;
     try {
-      latest = await this.deps.profiles.mine(options);
+      latest = await this.profiles.mine(options);
     } catch (error) {
       if (error instanceof ApiError && error.isTransient()) {
         return unknown(known, changes, error);
@@ -90,7 +56,7 @@ export class ProfileWorkflow {
 
   private async send(base: Profile, changes: ProfileChanges, options: RequestOptions): Promise<SaveResult> {
     try {
-      return { kind: 'saved', profile: await this.deps.profiles.update({ ...changes, version: base.version }, options) };
+      return { kind: 'saved', profile: await this.profiles.update({ ...changes, version: base.version }, options) };
     } catch (error) {
       if (!(error instanceof ApiError) || !(isConflict(error) || error.isTransient())) {
         throw error;
@@ -110,7 +76,7 @@ export class ProfileWorkflow {
   /** null si no se puede leer y solo queda la duda; con un conflicto no la hay, y se cuenta tal cual. */
   private async reread(reason: ApiError, options: RequestOptions): Promise<Profile | null> {
     try {
-      return await this.deps.profiles.mine(options);
+      return await this.profiles.mine(options);
     } catch (error) {
       if (!(error instanceof ApiError) || error.closedSession) {
         throw error;
@@ -119,17 +85,6 @@ export class ProfileWorkflow {
         throw reason;
       }
       return null;
-    }
-  }
-
-  private async find(options: RequestOptions): Promise<Profile | null> {
-    try {
-      return await this.deps.profiles.mine(options);
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 404) {
-        return null;
-      }
-      throw error;
     }
   }
 }

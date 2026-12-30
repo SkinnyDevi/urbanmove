@@ -1,19 +1,16 @@
-/** Perfil propio: la espera tras el alta y qué pasa con lo escrito cuando no se puede guardar a la primera. */
+/** Guardar el perfil propio: qué se envía y qué pasa con lo escrito cuando no se puede guardar a la primera. */
 import { describe, expect, it } from 'vitest';
 import { ApiError, CancelledError } from '../../src/application/apiError';
 import type { Problem } from '../../src/application/problem';
 import { editable, ProfileWorkflow } from '../../src/application/profileWorkflow';
 import type { Profile, ProfileUpdate } from '../../src/domain/profile';
-import { ManualTime, settle } from '../doubles';
 import { profile } from '../fixtures';
 
 const failure = (status: number, kind: Exclude<Problem['kind'], 'validation'>, extra: { closedSession?: boolean } = {}) =>
   new ApiError({ status, problem: { kind }, correlationId: 'c', ...extra });
-const notYet = () => failure(404, 'not-found');
 
 /** Contesta por orden; la última lectura se repite. */
 function setUp({ reads = [profile()], updates = [] }: { reads?: Array<Profile | Error>; updates?: Array<Profile | Error> } = {}) {
-  const time = new ManualTime();
   const sent: ProfileUpdate[] = [];
   let readCount = 0;
   const answer = (next: Profile | Error | undefined) => {
@@ -26,62 +23,8 @@ function setUp({ reads = [profile()], updates = [] }: { reads?: Array<Profile | 
     mine: async () => (readCount++, answer(reads.length > 1 ? reads.shift() : reads[0])),
     update: async (update: ProfileUpdate) => (sent.push(update), answer(updates.shift())),
   };
-  return { workflow: new ProfileWorkflow({ profiles, scheduler: time }), time, sent, reads: () => readCount };
+  return { workflow: new ProfileWorkflow(profiles), sent, reads: () => readCount };
 }
-
-describe('loading the profile', () => {
-  it('does not wait if it is there', async () => {
-    const { workflow, time } = setUp();
-    let preparing = 0;
-
-    expect(await workflow.load({ onPreparing: () => preparing++ })).toEqual({ kind: 'found', profile: profile() });
-    expect([preparing, time.pendingTasks()]).toEqual([0, 0]);
-  });
-
-  it('waits for a profile that has just been created, saying so once', async () => {
-    const { workflow, time, reads } = setUp({ reads: [notYet(), notYet(), profile()] });
-    let preparing = 0;
-    const loading = workflow.load({ onPreparing: () => preparing++ });
-
-    await settle();
-    expect([preparing, reads()]).toEqual([1, 1]);
-    await time.advance(3000);
-
-    expect(await loading).toEqual({ kind: 'found', profile: profile() });
-    expect([preparing, reads(), time.pendingTasks()]).toEqual([1, 3, 0]);
-  });
-
-  it('gives up after a while', async () => {
-    const { workflow, time, reads } = setUp({ reads: [notYet()] });
-    const loading = workflow.load();
-
-    await time.advance(15_000);
-
-    expect(await loading).toEqual({ kind: 'missing' });
-    expect([reads(), time.pendingTasks()]).toEqual([6, 0]);
-  });
-
-  it('any other error is not a missing profile', async () => {
-    const { workflow, reads } = setUp({ reads: [failure(503, 'dependency-unavailable')] });
-
-    await expect(workflow.load()).rejects.toMatchObject({ status: 503 });
-    expect(reads()).toBe(1);
-  });
-
-  it('leaving the screen stops the wait', async () => {
-    const { workflow, time, reads } = setUp({ reads: [notYet()] });
-    const leaving = new AbortController();
-    const loading = workflow.load({ signal: leaving.signal });
-    const outcome = expect(loading).rejects.toThrow(CancelledError);
-    await settle();
-
-    leaving.abort();
-    await outcome;
-    await time.advance(60_000);
-
-    expect([reads(), time.pendingTasks()]).toEqual([1, 0]);
-  });
-});
 
 describe('saving the profile', () => {
   const desired = { ...editable(profile()), fullName: 'Laura S.', phone: null };

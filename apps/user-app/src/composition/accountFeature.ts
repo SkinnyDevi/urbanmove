@@ -1,6 +1,7 @@
 /** Feature de acceso, perfil y baja de la cuenta: aquí se conectan sus adaptadores, flujos y pantallas. */
 import { AccessWorkflow } from '../application/accessWorkflow';
 import { ClosureWorkflow } from '../application/closureWorkflow';
+import { ProfileFinder } from '../application/profileFinder';
 import { ProfileWorkflow } from '../application/profileWorkflow';
 import { HttpAccounts, HttpProfiles } from '../infrastructure/accountApis';
 import { loginView, registerView } from '../interfaces/ui/account/accessViews';
@@ -16,7 +17,8 @@ export const accountFeature: FeatureFactory = ({ http, scheduler, session, actio
   const profiles = new HttpProfiles(http);
   const access = { access: new AccessWorkflow({ accounts, actions, session }), notifier };
   const closure = new ClosureWorkflow({ activeTrip, accounts, profiles, marks: closureMarks, session, scheduler });
-  const profile = { profiles: new ProfileWorkflow({ profiles, scheduler }), closure, zones, notifier };
+  const finder = new ProfileFinder({ profiles, scheduler });
+  const profile = { finder, workflow: new ProfileWorkflow(profiles), closure, zones, notifier };
   return {
     routes: [
       { path: PATHS.login, title: 'Entrar', access: 'public', render: (context) => loginView(access, context) },

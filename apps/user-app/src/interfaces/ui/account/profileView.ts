@@ -1,6 +1,7 @@
 /** Pantalla del perfil: esperar a que exista, verlo, editarlo y darse de baja, o terminar una baja que quedó a medias. */
 import type { ClosureWorkflow } from '../../../application/closureWorkflow';
-import type { ProfileLookup, ProfileWorkflow } from '../../../application/profileWorkflow';
+import type { ProfileFinder, ProfileLookup } from '../../../application/profileFinder';
+import type { ProfileWorkflow } from '../../../application/profileWorkflow';
 import type { ZoneDirectory } from '../../../application/zoneDirectory';
 import { h, replaceChildren } from '../dom';
 import { loadable } from '../loading';
@@ -11,7 +12,8 @@ import { ClosurePanel, type ClosureOffer } from './closurePanel';
 import { profileForm } from './profileForm';
 
 export interface ProfileScreenParts {
-  profiles: ProfileWorkflow;
+  finder: ProfileFinder;
+  workflow: ProfileWorkflow;
   closure: ClosureWorkflow;
   zones: ZoneDirectory;
   notifier: Notifier;
@@ -75,7 +77,7 @@ export class ProfileScreen {
     };
     this.status.textContent = '';
     try {
-      return await this.parts.profiles.load({ signal: this.context.signal, onPreparing });
+      return await this.parts.finder.find({ signal: this.context.signal, onPreparing });
     } catch (error) {
       this.status.textContent = '';
       throw error;
@@ -91,7 +93,7 @@ export class ProfileScreen {
       this.closure.offer(FINISH_LEAVING);
     } else {
       this.status.textContent = hasWaited ? 'Tu perfil ya está listo.' : '';
-      const { profiles: workflow, zones, notifier } = this.parts;
+      const { workflow, zones, notifier } = this.parts;
       replaceChildren(this.rest, profileForm({ profile: found.profile, workflow, zones, notifier, signal: this.context.signal }));
       this.closure.offer(LEAVE);
     }
