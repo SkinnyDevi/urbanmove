@@ -38,12 +38,13 @@ describe('history', () => {
     expect(asked).toEqual({ trips: [{ userId: USER_ID }], events: [{ userId: USER_ID }] });
   });
 
-  it('each section has its name and warns that the activity may be late', async () => {
-    const { tripsSection, eventsSection } = await open();
+  it('each section has its name, and before them it warns that both may be late', async () => {
+    const { element, tripsSection, eventsSection } = await open();
     const nameOf = (section: HTMLElement) => document.getElementById(section.getAttribute('aria-labelledby')!)?.textContent;
 
     expect([nameOf(tripsSection), nameOf(eventsSection)]).toEqual(['Viajes', 'Actividad']);
-    expect(eventsSection.textContent).toContain('puede tardar unos segundos en aparecer');
+    expect(element.firstElementChild?.textContent).toContain('puede tardar unos segundos en aparecer en tus viajes y en tu actividad');
+    expect(element.firstElementChild?.nextElementSibling).toBe(tripsSection);
   });
 
   it('each ride and each event is a heading below the one of its section', async () => {

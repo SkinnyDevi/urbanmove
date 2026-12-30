@@ -34,17 +34,18 @@ export function historyView({ rides, activity, zones }: HistoryDependencies, { s
     empty: 'Todavía no hay actividad.',
     signal,
   });
-  const delay = h('p', { class: 'hint' }, 'Lo que acabas de hacer puede tardar unos segundos en aparecer aquí.');
   return h(
     'div',
     { class: 'activity-sections' },
+    // Los dos servicios listan con retraso.
+    h('p', { class: 'hint' }, 'Lo que acabas de hacer puede tardar unos segundos en aparecer en tus viajes y en tu actividad.'),
     section('history-rides', 'Viajes', trips),
-    section('history-activity', 'Actividad', delay, events),
+    section('history-activity', 'Actividad', events),
   );
 }
 
-function section(id: string, title: string, ...content: HTMLElement[]): HTMLElement {
-  return h('section', { 'aria-labelledby': id }, h('h2', { id }, title), ...content);
+function section(id: string, title: string, list: HTMLElement): HTMLElement {
+  return h('section', { 'aria-labelledby': id }, h('h2', { id }, title), list);
 }
 
 function rideItem(ride: Ride, zone: (zoneId: string) => HTMLElement): HTMLLIElement {
