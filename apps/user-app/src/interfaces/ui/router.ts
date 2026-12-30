@@ -125,7 +125,14 @@ export class Router {
       return this.takeReturnTo(session);
     }
     const required = this.options.guards.map((guard) => guard(session)).find((link) => link !== null);
-    return required && parseHash(required).path !== path ? required : null;
+    if (required === undefined) {
+      return null;
+    }
+    const target = parseHash(required).path;
+    if (matchRoute(this.options.routes, target)?.route.access !== 'signed-in') {
+      throw new Error(`A guard leads to ${required}, which is not a screen with a session`);
+    }
+    return target === path ? null : required;
   }
 
   private takeReturnTo(session: Session): string {
@@ -159,13 +166,16 @@ export class Router {
     this.leave();
     const { signal } = this.leaving;
     const context: ScreenContext = { params, query, signal, navigation: this.navigationWhile(signal) };
-    const content = route.access === 'signed-in' ? session && route.render({ ...context, session }) : route.render(context);
+    const content = render(route, context, session);
     // La propia pantalla puede haber redirigido mientras se construía.
-    if (signal.aborted || !content) {
+    if (signal.aborted) {
       return;
     }
+    if (content === null) {
+      this.leaving.abort();
+    }
     const heading = h('h1', { tabindex: -1 }, route.title);
-    this.options.outlet.replaceChildren(heading, content);
+    this.options.outlet.replaceChildren(heading, content ?? brokenScreen());
     document.title = `${route.title} · UrbanMove`;
     this.shownAddress = this.options.address.read();
     this.options.onShown(path);
@@ -189,4 +199,21 @@ export class Router {
       replaceWith: (link) => void (signal.aborted || this.move(link, 'replaceWith')),
     };
   }
+}
+
+/** null si la pantalla falla al construirse: es un error de programación, así que se deja en la consola. */
+function render(route: Route, context: ScreenContext, session: Session | null): HTMLElement | null {
+  try {
+    if (route.access === 'public') {
+      return route.render(context);
+    }
+    return session && route.render({ ...context, session });
+  } catch (error) {
+    console.error(error);
+    return null;
+  }
+}
+
+function brokenScreen(): HTMLElement {
+  return h('p', {}, 'No se ha podido abrir esta pantalla. ', h('a', { href: links.home() }, 'Ir al inicio'));
 }

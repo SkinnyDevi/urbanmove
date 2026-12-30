@@ -1,5 +1,5 @@
 /** Router: direcciones, guardas de sesión, ciclo de vida de cada pantalla y foco. */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SessionManager } from '../../src/application/sessionManager';
 import { h } from '../../src/interfaces/ui/dom';
 import { BrowserAddressBar, Router, type SessionGuard } from '../../src/interfaces/ui/router';
@@ -252,6 +252,13 @@ describe('router', () => {
 
       expect(address.read()).toBe('#/historial');
     });
+
+    it.each([
+      ['public', links.login()],
+      ['unknown', '#/nada'],
+    ])('a guard that leads to a %s screen is an error, not an endless loop', async (_name, link) => {
+      await expect(start({ guards: [() => link] })).rejects.toThrow(`A guard leads to ${link}`);
+    });
   });
 
   describe('life of a screen', () => {
@@ -353,6 +360,28 @@ describe('router', () => {
       session.close('rejected');
 
       expect(outlet.textContent).toBe('');
+    });
+
+    it('that fails while it is being built says so under its title, and the error reaches the console', async () => {
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const bug = new TypeError('x is undefined');
+      let left: AbortSignal | undefined;
+      const broken = signedIn(PATHS.history, ({ signal }) => {
+        left = signal;
+        throw bug;
+      });
+
+      const { address } = await start({ at: '#/historial', routes: [broken] });
+
+      expect(outlet.querySelector('h1')?.textContent).toBe('Pantalla /historial');
+      expect(outlet.textContent).toContain('No se ha podido abrir esta pantalla');
+      expect(outlet.querySelector('a')?.getAttribute('href')).toBe('#/');
+      expect(left?.aborted).toBe(true);
+      expect(logged).toHaveBeenCalledWith(bug);
+      logged.mockRestore();
+      address.goTo(links.profile());
+      await settle();
+      expect(outlet.textContent).toBe('Pantalla /perfil/perfil');
     });
   });
 });
