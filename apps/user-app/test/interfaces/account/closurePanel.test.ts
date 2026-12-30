@@ -63,6 +63,80 @@ describe('closing the account', () => {
     expect(progress(app)).toBe('Reserva cancelada. Perfil borrado.');
   });
 
+  it('announces it outside of what is marked as busy, where screen readers would not say it', async () => {
+    const app = await open({ [CLOSE]: [hangingReply] });
+    const region = app.main().querySelector('.closure > [role="status"]')!;
+    const announced: Array<[string | null, boolean]> = [];
+    new MutationObserver(() => announced.push([region.textContent, region.closest('[aria-busy="true"]') !== null])).observe(region, {
+      childList: true,
+    });
+
+    await confirm(app);
+
+    expect(announced).toEqual([['Comprobando si puedes darte de baja…', false], ['Perfil borrado.', false]]);
+    expect(app.main().querySelector('.closure > [role="alert"]')?.closest('[aria-busy="true"]')).toBeNull();
+    expect(app.main().querySelectorAll('.closure [aria-busy="true"]')).toHaveLength(1);
+  });
+
+  it('its section is named after what it offers', async () => {
+    const app = await open();
+    const named = () => document.getElementById(app.main().querySelector('.closure')?.getAttribute('aria-labelledby') ?? '')?.textContent;
+
+    expect(named()).toBe('Dar de baja la cuenta');
+  });
+
+  it('nothing else can be used in the meantime, and it can again afterwards', async () => {
+    let answer: (response: Response) => void = () => undefined;
+    const app = await open({ [ERASE]: [() => new Promise<Response>((resolve) => (answer = resolve))] });
+    app.fill({ 'Nombre completo': 'Ana' });
+    await confirm(app);
+
+    await app.press('Guardar');
+    expect(app.operations()).not.toContain('PATCH /profiles/me');
+    expect(app.button('Guardar').matches(':disabled')).toBe(true);
+    answer(problem(403, 'forbidden'));
+    await settle();
+
+    expect(app.button('Guardar').matches(':disabled')).toBe(false);
+    expect(document.activeElement).toBe(app.button(CONFIRM));
+    expect(app.control('Nombre completo').value).toBe('Ana');
+  });
+
+  it('nor can a save that was running unlock the form', async () => {
+    let saved: (response: Response) => void = () => undefined;
+    const app = await open({ 'PATCH /profiles/me': [() => new Promise<Response>((resolve) => (saved = resolve))], [ERASE]: [hangingReply] });
+    app.fill({ 'Nombre completo': 'Ana' });
+    await app.press('Guardar');
+    await confirm(app);
+
+    saved(json(200, profile({ fullName: 'Ana', version: 3 })));
+    await settle();
+
+    expect(app.button('Guardar').matches(':disabled')).toBe(true);
+  });
+
+  it('looking for the profile again cannot take away the result of the closure', async () => {
+    let answer: (response: Response) => void = () => undefined;
+    const app = await open(
+      {
+        'GET /profiles/me': Array.from({ length: 6 }, () => problem(404, 'not-found')),
+        'GET /users': [() => new Promise<Response>((resolve) => (answer = resolve))],
+      },
+      { saved: ADMIN },
+    );
+    await app.time.advance(15_000);
+    await app.press('Terminar la baja');
+    await app.press(CONFIRM);
+
+    await app.press('Volver a intentarlo');
+    answer(json(200, page([account({ roles: ['user', 'admin'] })])));
+    await settle();
+
+    expect(app.alert()).toContain('última cuenta administradora activa');
+    expect(app.alert()).not.toContain('ya está borrado');
+    expect(deletions(app)).toEqual([]);
+  });
+
   it('a double click does it once', async () => {
     const app = await open({ [ERASE]: [hangingReply] });
     await app.press('Darme de baja');
@@ -224,6 +298,27 @@ describe('a closure left half done', () => {
 
     expect(app.alert()).toBe('Tu perfil no aparece, así que no se puede dejar la baja: solo queda terminarla.');
     expect([progress(app), app.isMarked(), heading(app)]).toEqual(['', true, HALF_DONE]);
+  });
+
+  it('is no longer offered as pending if another tab has left it, and says what has happened', async () => {
+    const app = await open(
+      { 'GET /rides': [json(200, page([])), json(200, page([activeRide()]))], 'GET /rides/ride-0456': [json(200, activeRide())] },
+      { marked: true },
+    );
+    app.core.closureMarks.clear(USER_ID);
+
+    await app.press('Terminar la baja');
+
+    expect([heading(app), app.control('Nombre completo').value]).toEqual(['Dar de baja la cuenta', 'Laura Santana']);
+    expect(app.alert()).toContain('Tienes un viaje en curso');
+    expect(app.main().contains(document.activeElement)).toBe(true);
+  });
+
+  it('does not say what is not known: neither that the profile is erased nor what will happen on this device', async () => {
+    const app = await open({}, { marked: true });
+
+    expect(app.main().textContent).toContain('no consta que terminara');
+    expect(app.main().textContent).not.toMatch(/borrado|al volver a entrar/);
   });
 
   it('a ride started elsewhere can be finished, and then the closure is resumed', async () => {

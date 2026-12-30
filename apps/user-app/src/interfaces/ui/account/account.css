@@ -1,6 +1,7 @@
 /* Pantallas de acceso, perfil y baja. */
 .account { display: grid; gap: 20px; }
 .account p { margin: 0; }
+.account fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .account [tabindex='-1']:focus:not(:focus-visible), .account[tabindex='-1']:focus { outline: none; }
 .account input[readonly] { background: transparent; color: var(--muted); }
 

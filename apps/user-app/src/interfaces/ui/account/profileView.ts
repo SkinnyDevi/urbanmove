@@ -24,7 +24,7 @@ const LEAVE: ClosureOffer = {
 };
 const FINISH_LEAVING: ClosureOffer = {
   title: '¿Te estabas dando de baja?',
-  explanation: 'Si empezaste la baja y no llegó a terminar, tu perfil ya está borrado y solo falta cerrar la cuenta.',
+  explanation: 'Si empezaste la baja y no llegó a terminar, puedes terminarla desde aquí.',
   action: 'Terminar la baja',
 };
 const MISSING =
@@ -34,22 +34,39 @@ export class ProfileScreen {
   readonly element = h('div', { class: 'account', tabindex: -1 });
   /** Anuncia la espera por un perfil recién creado y en qué ha quedado. */
   private readonly status = h('p', { role: 'status' });
+  /** Todo menos la baja. Deshabilitarlo entero no se mezcla con el bloqueo del formulario mientras se envía. */
+  private readonly rest = h('fieldset', { role: 'presentation' });
+  private readonly closure: ClosurePanel;
 
   constructor(
     private readonly parts: ProfileScreenParts,
     private readonly context: SignedInContext,
   ) {
-    if (parts.closure.isPending(context.session.userId)) {
-      replaceChildren(this.element, this.closureWith(LEAVE));
-    } else {
-      this.showProfile();
-    }
+    const { closure, notifier } = parts;
+    const { session, signal } = context;
+    this.closure = new ClosurePanel({
+      closure,
+      notifier,
+      session,
+      signal,
+      onBusy: (busy) => {
+        this.rest.disabled = busy;
+      },
+      onPendingChanged: () => this.paint().focus(),
+    });
+    this.paint();
   }
 
-  private showProfile(): void {
-    const { signal } = this.context;
-    const content = loadable({ load: () => this.lookUp(), render: (found) => this.contentOf(found), signal });
+  /** Con una baja a medias, lo demás de la pantalla no sirve. Devuelve adónde va el foco si se repinta. */
+  private paint(): { focus(): void } {
+    if (this.parts.closure.isPending(this.context.session.userId)) {
+      this.closure.offerToFinish();
+      replaceChildren(this.element, this.closure.element);
+      return this.closure;
+    }
+    const content = loadable({ load: () => this.lookUp(), render: (found) => this.contentOf(found), signal: this.context.signal });
     replaceChildren(this.element, this.status, content);
+    return this.element;
   }
 
   private async lookUp(): Promise<ProfileLookup> {
@@ -66,35 +83,19 @@ export class ProfileScreen {
   }
 
   private contentOf(found: ProfileLookup): HTMLElement {
+    const hasWaited = this.status.textContent !== '';
     if (found.kind === 'missing') {
       this.status.textContent = MISSING;
-      return h('div', { class: 'account' }, h('div', {}, retryButton(() => this.reload())), this.closureWith(FINISH_LEAVING));
+      // El botón que se acaba de pulsar desaparece, así que el foco pasa a la pantalla.
+      replaceChildren(this.rest, retryButton(() => this.paint().focus()));
+      this.closure.offer(FINISH_LEAVING);
+    } else {
+      this.status.textContent = hasWaited ? 'Tu perfil ya está listo.' : '';
+      const { profiles: workflow, zones, notifier } = this.parts;
+      replaceChildren(this.rest, profileForm({ profile: found.profile, workflow, zones, notifier, signal: this.context.signal }));
+      this.closure.offer(LEAVE);
     }
-    const hasWaited = this.status.textContent !== '';
-    this.status.textContent = hasWaited ? 'Tu perfil ya está listo.' : '';
-    const { profiles: workflow, zones, notifier } = this.parts;
-    const form = profileForm({ profile: found.profile, workflow, zones, notifier, signal: this.context.signal });
-    return h('div', { class: 'account' }, form, this.closureWith(LEAVE));
-  }
-
-  /** El botón que se acaba de pulsar desaparece, así que el foco pasa a la pantalla. */
-  private reload(): void {
-    this.showProfile();
-    this.element.focus();
-  }
-
-  private closureWith(offer: ClosureOffer): HTMLElement {
-    const { closure, notifier } = this.parts;
-    const panel = new ClosurePanel({
-      closure,
-      notifier,
-      session: this.context.session,
-      signal: this.context.signal,
-      offer,
-      onHalfDone: () => replaceChildren(this.element, panel.element),
-      onKept: () => this.reload(),
-    });
-    return panel.element;
+    return h('div', { class: 'account' }, this.rest, this.closure.element);
   }
 }
 

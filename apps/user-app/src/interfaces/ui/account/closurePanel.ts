@@ -18,12 +18,10 @@ export interface ClosurePanelOptions {
   notifier: Notifier;
   session: Session;
   signal: AbortSignal;
-  /** Cómo se ofrece la baja mientras no esté empezada. */
-  offer: ClosureOffer;
-  /** La baja ha empezado y no ha terminado: lo demás de la pantalla ya no sirve. */
-  onHalfDone(): void;
-  /** La persona se queda y su perfil sigue como estaba. */
-  onKept(): void;
+  /** Hay algo de la baja en marcha: mientras tanto no se puede usar lo demás de la pantalla. */
+  onBusy(busy: boolean): void;
+  /** La baja ha quedado a medias, o ha dejado de estarlo: lo que se enseña ya no corresponde. */
+  onPendingChanged(): void;
 }
 
 const STEP_DONE: Record<ClosureStep, string> = {
@@ -37,18 +35,28 @@ export class ClosurePanel {
   private readonly body = h('div', { class: 'closure-body' });
   private readonly progress = h('p', { class: 'hint', role: 'status' });
   private readonly alert = formAlert();
-  /** Ya se ha confirmado la baja y solo se ofrece terminarla. */
+  /** Se está ofreciendo terminar la baja, no empezarla. */
   private finishing = false;
 
   constructor(private readonly options: ClosurePanelOptions) {
     const { heading, body, progress, alert } = this;
     this.element = h('section', { class: 'closure', 'aria-labelledby': heading.id }, heading, body, progress, alert.element);
-    if (this.isHalfDone()) {
-      this.offerToFinish();
-    } else {
-      heading.textContent = options.offer.title;
-      replaceChildren(body, ...offerBody(options.offer, () => void this.close()));
-    }
+  }
+
+  offer(offer: ClosureOffer): void {
+    this.finishing = false;
+    this.heading.textContent = offer.title;
+    replaceChildren(this.body, ...offerBody(offer, () => void this.close()));
+  }
+
+  offerToFinish(): void {
+    this.finishing = true;
+    this.heading.textContent = 'Termina la baja de tu cuenta';
+    replaceChildren(this.body, ...finishBody(() => void this.close(), () => void this.abandon()));
+  }
+
+  focus(): void {
+    this.heading.focus();
   }
 
   private async close(): Promise<void> {
@@ -58,46 +66,46 @@ export class ClosurePanel {
       done.push(STEP_DONE[step]);
       this.progress.textContent = done.join(' ');
     };
-    this.progress.textContent = 'Comprobando si puedes darte de baja…';
-    const result = await this.send(() => closure.close(session, { signal, onStep }));
-    if (signal.aborted) {
-      return;
+    const result = await this.run('Comprobando si puedes darte de baja…', () => closure.close(session, { signal, onStep }));
+    if (!signal.aborted) {
+      this.finishRun(done.join(' '), result ? explanationOf(result) : []);
     }
-    this.progress.textContent = done.join(' ');
-    if (this.isHalfDone() && !this.finishing) {
-      this.offerToFinish();
-      this.options.onHalfDone();
-      this.heading.focus();
-    }
-    this.alert.show(...(result ? explanationOf(result) : []));
   }
 
   private async abandon(): Promise<void> {
     const { closure, notifier, session, signal } = this.options;
-    this.progress.textContent = 'Comprobando si tu perfil sigue ahí. Tardará unos segundos…';
-    const abandoned = await this.send(() => closure.abandon(session.userId, { signal }));
-    this.progress.textContent = '';
+    const checking = 'Comprobando si tu perfil sigue ahí. Tardará unos segundos…';
+    const abandoned = await this.run(checking, () => closure.abandon(session.userId, { signal }));
+    if (signal.aborted) {
+      return;
+    }
     if (abandoned) {
       notifier.ok('Has dejado la baja: al comprobarlo, tu perfil seguía ahí.');
-      this.options.onKept();
-    } else if (abandoned === false) {
-      this.alert.show(h('p', {}, 'Tu perfil no aparece, así que no se puede dejar la baja: solo queda terminarla.'));
+    }
+    this.finishRun('', abandoned === false ? [h('p', {}, PROFILE_MISSING)] : []);
+  }
+
+  private async run<T>(announcement: string, task: () => Promise<T>): Promise<T | undefined> {
+    const { notifier, onBusy } = this.options;
+    this.alert.clear();
+    this.progress.textContent = announcement;
+    onBusy(true);
+    try {
+      // Solo los botones: dentro de lo que se marca como ocupado, los lectores de pantalla callan lo que cambia.
+      return await submit({ form: this.body, fields: {}, notifier }, task);
+    } finally {
+      onBusy(false);
     }
   }
 
-  private isHalfDone(): boolean {
-    return this.options.closure.isPending(this.options.session.userId);
-  }
-
-  private offerToFinish(): void {
-    this.finishing = true;
-    this.heading.textContent = 'Termina la baja de tu cuenta';
-    replaceChildren(this.body, ...finishBody(() => void this.close(), () => void this.abandon()));
-  }
-
-  private send<T>(task: () => Promise<T>): Promise<T | undefined> {
-    this.alert.clear();
-    return submit({ form: this.element, fields: {}, notifier: this.options.notifier }, task);
+  /** Lo que se ofrece sale siempre de la marca, que también ha podido cambiar en otra pestaña. */
+  private finishRun(progress: string, explanation: Child[]): void {
+    const { closure, session, onPendingChanged } = this.options;
+    this.progress.textContent = progress;
+    if (closure.isPending(session.userId) !== this.finishing) {
+      onPendingChanged();
+    }
+    this.alert.show(...explanation);
   }
 }
 
@@ -122,7 +130,7 @@ function offerBody({ explanation, action }: ClosureOffer, onConfirm: () => void)
 
 function finishBody(onFinish: () => void, onKeep: () => void): HTMLElement[] {
   return [
-    h('p', {}, 'Empezaste a darte de baja y no llegó a terminar. Puedes acabar ahora o en otro momento: al volver a entrar llegarás aquí.'),
+    h('p', {}, 'Empezaste a darte de baja y no consta que terminara. Puedes terminarla ahora o, si tu perfil sigue ahí, conservar tu cuenta.'),
     h('div', { class: 'actions' }, button('danger', 'Terminar la baja', onFinish), button('secondary', 'Conservar mi cuenta', onKeep)),
   ];
 }
@@ -141,6 +149,7 @@ function explanationOf(result: ClosureResult): Child[] {
   }
 }
 
+const PROFILE_MISSING = 'Tu perfil no aparece, así que no se puede dejar la baja: solo queda terminarla.';
 const LAST_ADMIN =
   'Esta es la última cuenta administradora activa y no se puede dar de baja. En este intento no se ha borrado nada. ' +
   'Cuando haya otra cuenta administradora, vuelve a intentarlo.';
