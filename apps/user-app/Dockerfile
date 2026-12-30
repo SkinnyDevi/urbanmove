@@ -12,8 +12,11 @@ RUN npm test && npm run build
 
 # --- 2. Ejecución -------------------------------------------------------------
 FROM nginx:1.27.3-alpine
-# DNS de Docker; en ECS se cambia por el de la VPC (p. ej. 169.254.169.253) con la variable DNS_RESOLVER
-ENV DNS_RESOLVER=127.0.0.11
+# Valores para Docker, donde el nombre del servicio basta. nginx pregunta directamente al DNS, sin dominios de búsqueda
+# ni /etc/hosts, así que en ECS hacen falta el DNS de la VPC (p. ej. 169.254.169.253) y el dominio completo de Cloud Map,
+# con su punto inicial (p. ej. .urbanmove.local).
+ENV DNS_RESOLVER=127.0.0.11 \
+    SERVICE_DOMAIN=
 COPY nginx.conf /etc/nginx/templates/default.conf.template
 COPY --from=build /app/dist /usr/share/nginx/html
 EXPOSE 80
