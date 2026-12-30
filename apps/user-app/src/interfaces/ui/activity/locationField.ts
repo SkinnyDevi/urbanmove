@@ -14,11 +14,18 @@ export interface LocationFieldOptions {
   signal: AbortSignal;
 }
 
+export interface TakenLocation {
+  location?: Location;
+  /** Se pidió pero no llegó antes de enviar: hay que decirlo, porque esta pantalla se cierra al terminar el envío. */
+  missed: boolean;
+}
+
 export class LocationField {
   readonly field: Field;
   private readonly box = h('input', { type: 'checkbox', onchange: () => this.toggle() });
   private readonly status = h('p', { class: 'hint', role: 'status' });
   private location: Location | undefined;
+  private missed = false;
   /** Búsqueda en marcha. Cada una tiene su señal, que se aborta al abandonarla y al dejar la pantalla. */
   private search = new AbortController();
 
@@ -33,14 +40,16 @@ export class LocationField {
   }
 
   /** Lo que se va a enviar. Una búsqueda sin terminar se abandona: llegaría tarde y cambiaría los datos de un reintento. */
-  take(): Location | undefined {
+  take(): TakenLocation {
     if (this.box.checked && !this.location) {
       this.remove('La ubicación no ha llegado a tiempo: la incidencia va sin ella.');
+      this.missed = true;
     }
-    return this.location;
+    return { location: this.location, missed: this.missed };
   }
 
   private toggle(): void {
+    this.missed = false;
     if (this.box.checked) {
       void this.locate();
     } else {

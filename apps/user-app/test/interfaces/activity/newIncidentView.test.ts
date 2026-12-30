@@ -119,7 +119,7 @@ describe('report form', () => {
     expect(sent).toEqual([{ report: { ...REPORT, location: undefined }, key: 'key-1' }]);
     // Atrás no vuelve al formulario ya enviado.
     expect(address.history).toEqual(['#/incidencias/inc-0089']);
-    expect(notices.textContent).toContain('Incidencia enviada');
+    expect(notices.textContent).toContain('Incidencia enviada. Gracias por avisar.');
   });
 
   it('sending with the keyboard does not reload the page', async () => {
@@ -297,6 +297,39 @@ describe('location of the incident', () => {
 
     expect(sent.map(({ report }) => report.location)).toEqual([undefined, undefined]);
     expect(sent.map(({ key }) => key)).toEqual(['key-1', 'key-1']);
+  });
+
+  it('the final notice says that the location did not arrive in time, also after a retry', async () => {
+    const { form, fill, send, answers, notices } = await open();
+    fill();
+    await tick(form.location);
+    await send();
+    answers[0].fail(ApiError.network(CORRELATION_ID, 'timeout'));
+    await settle();
+
+    await send();
+    answers[1].answer(incidents.open());
+    await settle();
+
+    expect(notices.textContent).toContain('Incidencia enviada sin tu ubicación, que no llegó a tiempo.');
+  });
+
+  it('the final notice says nothing about the location if the next search did find it', async () => {
+    const { form, fill, send, answers, positions, notices } = await open();
+    fill();
+    await tick(form.location);
+    await send();
+    answers[0].fail(ApiError.network(CORRELATION_ID, 'timeout'));
+    await settle();
+
+    await tick(form.location);
+    positions[1].answer(HERE);
+    await settle();
+    await send();
+    answers[1].answer(incidents.open());
+    await settle();
+
+    expect(notices.textContent).toContain('Incidencia enviada. Gracias por avisar.');
   });
 
   it('an abandoned search does not overwrite the next one', async () => {

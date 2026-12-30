@@ -59,8 +59,9 @@ export class NewIncidentView {
     let unknownVehicle = false;
     await submit({ form: this.element, fields: this.fields(), notifier }, async () => {
       try {
-        const { incidentId } = await workflow.report({ ...report, location: this.location.take() }, { signal });
-        notifier.ok('Incidencia enviada. Gracias por avisar.');
+        const { location, missed } = this.location.take();
+        const { incidentId } = await workflow.report({ ...report, location }, { signal });
+        notifier.ok(`Incidencia enviada${missed ? ' sin tu ubicación, que no llegó a tiempo' : ''}. Gracias por avisar.`);
         navigation.replaceWith(links.incidentDetail(incidentId));
       } catch (error) {
         unknownVehicle = error instanceof ApiError && error.problem.kind === 'not-found';
