@@ -90,6 +90,7 @@ describe('app', () => {
 
     expect(address.read()).toBe('#/');
     expect(root.querySelector('nav')?.hidden).toBe(false);
+    expect(root.querySelector('nav')?.getAttribute('aria-label')).toBe('Principal');
     expect(nav()).toEqual(['Vehículos', 'Historial', 'Incidencias', 'Perfil']);
     expect(headersOf(calls[0]).Authorization).toBe(`Bearer ${jwt()}`);
   });
