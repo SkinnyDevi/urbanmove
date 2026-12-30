@@ -1,7 +1,7 @@
 /** La baja en la pantalla del perfil: confirmación, avisos de cada paso, lo que la impide y cómo se retoma. */
 import { afterEach, describe, expect, it } from 'vitest';
-import { hangingReply, json, problem, settle, type Reply } from '../../doubles';
-import { account, activeReservation, activeRide, cancelledReservation, convertedReservation, CORRELATION_ID, expiredReservation, jwt, page } from '../../fixtures';
+import { hangingReply, json, noContent, problem, settle, type Reply } from '../../doubles';
+import { account, activeReservation, activeRide, cancelledReservation, convertedReservation, CORRELATION_ID, expiredReservation, jwt, page, USER_ID } from '../../fixtures';
 import { start, type Backend, type Start } from './harness';
 
 const ERASE = 'DELETE /profiles/me';
@@ -175,6 +175,28 @@ describe('a closure left half done', () => {
     await app.press('Terminar la baja');
     expect(deletions(app)).toEqual([ERASE, CLOSE]);
     expect(app.address.read()).toBe('#/entrar');
+  });
+
+  it('is still pending even if another tab leaves the closure while the profile is being erased', async () => {
+    let erased: (response: Response) => void = () => undefined;
+    const app = await open({ [ERASE]: [() => new Promise<Response>((resolve) => (erased = resolve))], [CLOSE]: down() });
+    await confirm(app);
+    app.core.closureMarks.clear(USER_ID);
+
+    erased(noContent());
+    await app.time.advance(5000);
+
+    expect([app.isMarked(), heading(app)]).toEqual([true, HALF_DONE]);
+  });
+
+  it('is not left when the service refuses to erase the profile: everything stays as it was', async () => {
+    const app = await open({ [ERASE]: [problem(403, 'forbidden')] });
+
+    await confirm(app);
+
+    expect(app.notices()[0]).toContain('No tienes permiso');
+    expect([app.isMarked(), heading(app)]).toEqual([false, 'Dar de baja la cuenta']);
+    expect(app.control('Nombre completo').value).toBe('Laura Santana');
   });
 
   it('can be left if the profile turns out to be there', async () => {

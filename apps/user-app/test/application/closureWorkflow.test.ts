@@ -74,7 +74,7 @@ function setUp({ trips = [FREE], cancels = [], convertedRide = null, admins = []
   return { closure, log, signals, isPending: () => closure.isPending(USER_ID) };
 }
 
-const DELETION = ['mark', 'erase profile', 'close account', 'clear mark', 'session: account-closed'];
+const DELETION = ['mark', 'erase profile', 'mark', 'close account', 'clear mark', 'session: account-closed'];
 
 describe('closing the account', () => {
   it('marks it, erases the profile, closes the account and then the session, in that order', async () => {
@@ -248,6 +248,20 @@ describe('a closure left half done', () => {
 
     await expect(closure.close(user)).rejects.toThrow();
     expect(log).not.toContain('close account');
+  });
+
+  it('is not one if the erasure is refused for sure', async () => {
+    const { closure, isPending } = setUp({ erase: [failure(403, 'forbidden')] });
+
+    await expect(closure.close(user)).rejects.toMatchObject({ status: 403 });
+    expect(isPending()).toBe(false);
+  });
+
+  it('is still one if that happens when resuming it', async () => {
+    const { closure, isPending } = setUp({ erase: [failure(403, 'forbidden')], marked: true });
+
+    await expect(closure.close(user)).rejects.toMatchObject({ status: 403 });
+    expect(isPending()).toBe(true);
   });
 
   it('can be left if the profile is still there', async () => {

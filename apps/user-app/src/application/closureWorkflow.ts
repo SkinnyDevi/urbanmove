@@ -49,17 +49,14 @@ export class ClosureWorkflow {
    * tiene que poder terminarlo; la reserva se cancela al final, cuando ya se sabe que nada más impide la baja.
    */
   async close({ userId, roles }: Session, options: ClosureOptions = {}): Promise<ClosureResult> {
-    const { activeTrip, marks, profiles } = this.deps;
-    const trip = await activeTrip.current(userId, { signal: options.signal });
+    const trip = await this.deps.activeTrip.current(userId, { signal: options.signal });
     if (trip.kind !== 'riding' && roles.includes('admin') && !(await this.hasAnotherAdmin(userId, options))) {
       return { kind: 'last-admin', profileErased: false };
     }
     if ((await this.releaseReservation(userId, trip, options)) === 'riding') {
       return { kind: 'riding' };
     }
-    marks.mark(userId);
-    await profiles.eraseMine(options);
-    options.onStep?.('profile-erased');
+    await this.eraseProfile(userId, options);
     return this.closeAccount(userId, options);
   }
 
@@ -75,6 +72,24 @@ export class ClosureWorkflow {
     }
     this.deps.marks.clear(userId);
     return true;
+  }
+
+  private async eraseProfile(userId: string, options: ClosureOptions): Promise<void> {
+    const { marks, profiles } = this.deps;
+    const wasPending = this.isPending(userId);
+    marks.mark(userId);
+    try {
+      await profiles.eraseMine(options);
+    } catch (error) {
+      // Rechazado con seguridad no hay nada a medias; si ya lo había, o no se sabe si se ha borrado, sigue pendiente.
+      if (!wasPending && error instanceof ApiError && !error.isTransient()) {
+        marks.clear(userId);
+      }
+      throw error;
+    }
+    // Otra pestaña ha podido quitarla entretanto, y ahora ya no hay vuelta atrás.
+    marks.mark(userId);
+    options.onStep?.('profile-erased');
   }
 
   private async closeAccount(userId: string, options: ClosureOptions): Promise<ClosureResult> {
