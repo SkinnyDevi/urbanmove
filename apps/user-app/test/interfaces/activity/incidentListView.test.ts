@@ -83,6 +83,21 @@ describe('incidents', () => {
     expect(document.activeElement).toBe(type);
   });
 
+  it.each([
+    ['Estado', 'OPEN'],
+    ['Tipo', 'BREAKDOWN'],
+  ])('announces how many there are after changing «%s», but not when the screen opens', async (label, value) => {
+    const { element, choose, answer } = await open();
+    const announced = () => element.querySelector('[role="status"]')?.textContent;
+    await answer(page([incidents.open()]));
+    expect(announced()).toBe('');
+
+    await choose(label, value);
+    await answer(page([incidents.open(), incidents.open()]));
+
+    expect(announced()).toBe('2 resultados.');
+  });
+
   it('changing the filter cancels the previous list, which can no longer paint anything', async () => {
     const { element, requests, choose, answer } = await open();
 

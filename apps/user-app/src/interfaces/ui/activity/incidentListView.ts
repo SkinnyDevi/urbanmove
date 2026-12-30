@@ -23,7 +23,7 @@ export function incidentListView({ incidents, zones }: IncidentListDependencies,
   const results = h('div', { class: 'activity-results' });
   /** Señal de la lista que se ve: se aborta al sustituirla por otra y al dejar la pantalla. */
   let shown = new AbortController();
-  const search = () => {
+  const search = (isNewSearch: boolean) => {
     shown.abort();
     shown = abortableWithin(signal);
     const statuses = STATUSES.filter((known) => known === statusFilter.control.value);
@@ -34,13 +34,14 @@ export function incidentListView({ incidents, zones }: IncidentListDependencies,
         item: (incident) => incidentItem(incident, zone),
         label: 'incidencias',
         empty: statuses.length > 0 || type ? 'No tienes incidencias con ese filtro.' : 'No has informado de ninguna incidencia.',
+        isNewSearch,
         signal: shown.signal,
       }),
     );
   };
-  const statusFilter = filter({ id: 'incidents-status', label: 'Estado', texts: INCIDENT_STATUS, onChange: search });
-  const typeFilter = filter({ id: 'incidents-type', label: 'Tipo', texts: INCIDENT_TYPE, onChange: search });
-  search();
+  const statusFilter = filter({ id: 'incidents-status', label: 'Estado', texts: INCIDENT_STATUS, onChange: () => search(true) });
+  const typeFilter = filter({ id: 'incidents-type', label: 'Tipo', texts: INCIDENT_TYPE, onChange: () => search(true) });
+  search(false);
   return h(
     'div',
     {},
