@@ -22,6 +22,9 @@ POLL_TIMEOUT_SECONDS="${POLL_TIMEOUT_SECONDS:-60}"
 MAX_POST_ATTEMPTS="${MAX_POST_ATTEMPTS:-5}"
 # Plazo de cada espera al limpiar tras un fallo: más que el peor caso de un POST /rides que siguiera en marcha.
 CLEANUP_TIMEOUT_SECONDS="${CLEANUP_TIMEOUT_SECONDS:-30}"
+EXPECTED_CSP="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+EXPECTED_PERMISSIONS="geolocation=(self), camera=(), microphone=(), payment=()"
+HEADERS_FILE="$(mktemp)"
 ACCESS_TOKEN=""
 USER_ID=""
 # Lo que hay que deshacer si el script no llega al final
@@ -38,6 +41,26 @@ call() {
   http_call "$method" "${API_URL}${path}" \
     -H "Authorization: Bearer ${ACCESS_TOKEN}" \
     -H "X-Correlation-Id: $(uuid4)" "$@"
+}
+
+# GET sin token que deja además las cabeceras de la respuesta en HEADERS_FILE.
+fetch() {
+  http_call GET "$@" -D "$HEADERS_FILE"
+}
+
+# Valor de una cabecera; si llega repetida, una línea por cada una.
+header() {
+  tr -d '\r' < "$HEADERS_FILE" | sed -n "s/^$1: //Ip"
+}
+
+# assert_headers <petición> <Cache-Control>: las cabeceras que pone nginx, enteras y una sola vez.
+assert_headers() {
+  local label="$1" cache_control="$2"
+  assert_eq "$(header Content-Security-Policy)" "$EXPECTED_CSP" "CSP of ${label}"
+  assert_eq "$(header X-Content-Type-Options)" "nosniff" "X-Content-Type-Options of ${label}"
+  assert_eq "$(header Referrer-Policy)" "no-referrer" "Referrer-Policy of ${label}"
+  assert_eq "$(header Permissions-Policy)" "$EXPECTED_PERMISSIONS" "Permissions-Policy of ${label}"
+  assert_eq "$(header Cache-Control)" "$cache_control" "Cache-Control of ${label}"
 }
 
 # Sin respuesta, con un error temporal o con un choque de escrituras se repite la misma petición con la misma clave.
@@ -201,6 +224,7 @@ finish() {
     release_vehicle
   fi
   cleanup
+  rm -f "$HEADERS_FILE"
   exit "$exit_code"
 }
 
@@ -211,32 +235,35 @@ trap 'exit 129' HUP
 
 # --- Flujo --------------------------------------------------------------------
 
-echo "1/13 La página, su CSP, /health y las rutas que nginx no reenvía"
-PAGE_HEADERS="$(curl -sS --max-time 10 -o "$BODY_FILE" -D - "${APP_URL}/" | tr -d '\r')"
-CSP="$(sed -n 's/^content-security-policy: //Ip' <<<"$PAGE_HEADERS")"
-for directive in "default-src 'self'" "object-src 'none'" "base-uri 'none'" "form-action 'self'" "frame-ancestors 'none'"; do
-  grep -qF -- "$directive" <<<"$CSP" || fail "CSP of / lacks ${directive}: ${CSP}"
-done
-if grep -q "unsafe" <<<"$CSP"; then
-  fail "CSP of / allows unsafe sources: ${CSP}"
-fi
+echo "1/13 La página, sus activos, las cabeceras de nginx, /health y las rutas que no reenvía"
+fetch "${APP_URL}/"
+assert_status 200 "GET /"
+assert_headers "GET /" "no-cache"
 grep -q '<div id="app">' "$BODY_FILE" || fail "GET / did not return the app page"
 SCRIPT_PATH="$(grep -o '/assets/[^"]*\.js' "$BODY_FILE" | head -n 1)"
-http_call GET "${APP_URL}${SCRIPT_PATH}"
+fetch "${APP_URL}${SCRIPT_PATH}"
 assert_status 200 "GET ${SCRIPT_PATH}"
+assert_headers "GET ${SCRIPT_PATH}" "public, max-age=31536000, immutable"
+fetch "${APP_URL}/assets/missing.js"
+assert_status 404 "GET /assets/missing.js"
+assert_headers "GET /assets/missing.js" "no-store"
 http_call GET "${APP_URL}/health"
 assert_status 200 "GET /health"
 assert_eq "$(json_field service)" "user-app" "service in GET /health"
 # Sin token, un servicio respondería 401: el 404 demuestra que la petición no ha salido de nginx.
-for path in /unknown/things /maintenance/maintenance-orders "/zones/zones%0d%0aX-Smoke:1" "/zones/zones%3Fa=1" \
+for path in /unknown/things /maintenance/maintenance-orders /zones/health "/zones/zones%0d%0aX-Smoke:1" "/zones/zones%3Fa=1" \
   "/zones/zones%23a" "/zones/zo%20nes" "/rides/..%2Fidentity/users" "/rides/%2e%2e/identity/users"; do
   http_call GET "${API_URL}${path}" --path-as-is -w '%{http_code} %{content_type}'
   assert_status "404 application/problem+json" "GET /api${path}"
   assert_eq "$(json_field type)" "/problems/not-found" "problem type of GET /api${path}"
 done
-http_call GET "${API_URL}/zones/zones"
+CORRELATION_ID="$(uuid4)"
+fetch "${API_URL}/zones/zones" -H "X-Correlation-Id: ${CORRELATION_ID}"
 assert_problem 401 unauthorized "GET /zones without a token"
-echo "    -> 200 con CSP estricta, 404 problem+json en las rutas rechazadas y 401 de zones sin token"
+assert_headers "GET /zones without a token" "no-store"
+assert_eq "$(json_field correlationId)" "$CORRELATION_ID" "correlationId that reached zones"
+assert_eq "$(header X-Correlation-Id)" "$CORRELATION_ID" "X-Correlation-Id answered by zones"
+echo "    -> cabeceras exactas en la página, los activos y la API; 404 problem+json en las rutas rechazadas"
 
 echo "2/13 POST /auth/register + POST /auth/login"
 register_and_login_user "${API_URL}/identity" "app-smoke"
