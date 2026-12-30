@@ -10,7 +10,7 @@ import { historyView } from '../../../src/interfaces/ui/activity/historyView';
 import { when } from '../../../src/interfaces/ui/labels';
 import { settle } from '../../doubles';
 import { activeRide, activityEvent, CORRELATION_ID, finishedRide, page, USER_ID } from '../../fixtures';
-import { buttonNamed, deferred, factsOf, failure, openScreen, press, zones } from './support';
+import { buttonNamed, deferred, factsOf, failure, headingsOf, openScreen, press, zones } from './support';
 
 afterEach(() => document.body.replaceChildren());
 
@@ -44,6 +44,17 @@ describe('history', () => {
 
     expect([nameOf(tripsSection), nameOf(eventsSection)]).toEqual(['Viajes', 'Actividad']);
     expect(eventsSection.textContent).toContain('puede tardar unos segundos en aparecer');
+  });
+
+  it('each ride and each event is a heading below the one of its section', async () => {
+    const { element, trips, events } = await open();
+
+    trips[0].answer(page<Ride>([finishedRide()]));
+    events[0].answer(page([activityEvent()]));
+    await settle();
+
+    const ride = `H3 Patinete · ${when(finishedRide().startedAt)}`;
+    expect(headingsOf(element)).toEqual(['H2 Viajes', ride, 'H2 Actividad', 'H3 Viaje terminado']);
   });
 
   it('shows each ride with its zones by name and the cost that rides gives, and leads to its detail', async () => {

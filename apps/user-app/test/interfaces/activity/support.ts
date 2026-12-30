@@ -63,6 +63,11 @@ export function labelsOf(root: ParentNode): string[] {
   return [...root.querySelectorAll<HTMLInputElement>('input, select, textarea')].map((control) => control.labels?.[0]?.textContent ?? '');
 }
 
+/** Nivel y texto de cada encabezado, en orden. El h1 lo pone el router. */
+export function headingsOf(root: ParentNode): string[] {
+  return [...root.querySelectorAll('h1, h2, h3, h4, h5, h6')].map((heading) => `${heading.tagName} ${heading.textContent}`);
+}
+
 export function linksOf(root: ParentNode): Array<string | null> {
   return [...root.querySelectorAll('a')].map((link) => link.getAttribute('href'));
 }

@@ -72,7 +72,7 @@ function incidentItem(incident: Incident, zone: (zoneId: string) => HTMLElement)
       'header',
       {},
       h(
-        'h3',
+        'h2',
         {},
         h(
           'a',

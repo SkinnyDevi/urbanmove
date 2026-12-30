@@ -9,7 +9,7 @@ import { incidentListView } from '../../../src/interfaces/ui/activity/incidentLi
 import { when } from '../../../src/interfaces/ui/labels';
 import { settle } from '../../doubles';
 import { CORRELATION_ID, incidents, page, USER_ID } from '../../fixtures';
-import { buttonNamed, deferred, factsOf, labelsOf, openScreen, press, zones } from './support';
+import { buttonNamed, deferred, factsOf, headingsOf, labelsOf, openScreen, press, zones } from './support';
 
 afterEach(() => document.body.replaceChildren());
 
@@ -46,6 +46,14 @@ describe('incidents', () => {
     expect(element.querySelector('.badge')?.textContent).toBe('Abierta');
     expect(factsOf(element)).toEqual({ Vehículo: 'veh-0042', Zona: 'Campus de Tafira (ULPGC)' });
     expect(element.querySelector('a[href="#/incidencias/nueva"]')).not.toBeNull();
+  });
+
+  it('each incident is a heading right below the one of the screen', async () => {
+    const { element, answer } = await open();
+
+    await answer(page([incidents.open()]));
+
+    expect(headingsOf(element)).toEqual([`H2 Avería · ${when(incidents.open().reportedAt)}`]);
   });
 
   it('the filters have a label and offer every value', async () => {
