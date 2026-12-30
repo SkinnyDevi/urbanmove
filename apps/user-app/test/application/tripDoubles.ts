@@ -6,6 +6,7 @@ import { FleetWorkflow, VehicleClaims } from '../../src/application/fleetWorkflo
 import { IdempotentActions } from '../../src/application/idempotentActions';
 import type { AvailableVehicles, ReservationReader, ReservationWriter, RideReader, RideWriter } from '../../src/application/ports/tripPorts';
 import { problemFrom } from '../../src/application/problem';
+import { ReservationWorkflow } from '../../src/application/reservationWorkflow';
 import { ExpectedTrip, RideWorkflow } from '../../src/application/rideWorkflow';
 import type { Reservation } from '../../src/domain/reservation';
 import type { Ride } from '../../src/domain/ride';
@@ -46,6 +47,7 @@ export function tripWorld() {
     trips,
     fleet,
     expected,
+    reservationWorkflow: new ReservationWorkflow({ reservations, claims, trips, actions, clock: time, scheduler: time }),
     rideWorkflow: new RideWorkflow({ rides, claims, trips, actions, scheduler: time }),
   };
 }
