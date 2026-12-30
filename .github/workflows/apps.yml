@@ -5,11 +5,13 @@ on:
     branches: [main, develop]
     paths:
       - 'apps/**'
+      - 'docs/contracts/**'
       - '.github/workflows/apps.yml'
   pull_request:
     branches: [main, develop]
     paths:
       - 'apps/**'
+      - 'docs/contracts/**'
       - '.github/workflows/apps.yml'
   workflow_dispatch:
 
@@ -55,6 +57,13 @@ jobs:
               if p.is_dir() and (p / "package.json").is_file()
           )
 
+          # Las apps con tests de contrato leen docs/contracts/: también les afecta un cambio allí
+          contract_apps = {
+              app
+              for app in all_apps
+              if "test:contract" in json.loads((apps_root / app / "package.json").read_text(encoding="utf-8")).get("scripts", {})
+          }
+
           event_name = os.environ.get("EVENT_NAME", "")
           ref_name = os.environ.get("REF_NAME", "")
           head_sha = os.environ.get("HEAD_SHA", "HEAD")
@@ -88,9 +97,11 @@ jobs:
                   if ".github/workflows/apps.yml" in changed:
                       selected = select_all("apps workflow changed")
                   else:
+                      contracts_changed = any(path.startswith("docs/contracts/") for path in changed)
                       selected = [
                           app for app in all_apps
                           if any(path.startswith(f"apps/{app}/") for path in changed)
+                          or (contracts_changed and app in contract_apps)
                       ]
                       print(f"Selected changed client apps: {selected}")
 
@@ -134,6 +145,15 @@ jobs:
       - name: Run tests
         working-directory: apps/${{ matrix.app }}
         run: npm test
+
+      - name: Contract tests (if defined)
+        working-directory: apps/${{ matrix.app }}
+        run: |
+          if node -e 'const p=require("./package.json"); process.exit(p.scripts && p.scripts["test:contract"] ? 0 : 1)'; then
+            npm run test:contract
+          else
+            echo "No test:contract script defined; skipping"
+          fi
 
       - name: Build production bundle
         working-directory: apps/${{ matrix.app }}
