@@ -51,7 +51,10 @@ export function emailProblem(email: string): string | null {
   return textProblem(email, EMAIL_LIMITS) ?? (EMAIL.test(email) ? null : 'Escribe un correo válido, como nombre@ejemplo.com');
 }
 
-/** Para el alta: identity no recorta la contraseña, así que los espacios valen. Al entrar basta con que haya algo escrito: el resto lo decide identity. */
+/**
+ * Para el alta: identity no recorta la contraseña, así que los espacios valen. Al entrar basta con que haya algo escrito:
+ * el resto lo decide identity.
+ */
 export function passwordProblem(password: string): string | null {
   return lengthProblem(password, PASSWORD_LIMITS);
 }
