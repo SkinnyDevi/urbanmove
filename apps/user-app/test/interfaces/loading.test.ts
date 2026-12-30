@@ -156,7 +156,7 @@ describe('paged list', () => {
     expect(document.activeElement).toBe(element.querySelector('button'));
     await answer(page(['b'], 'c2'));
 
-    expect(seen(element)).toEqual({ status: '', button: 'Cargar más', items: ['a', 'b'] });
+    expect(seen(element)).toEqual({ status: 'Se ha añadido 1 elemento.', button: 'Cargar más', items: ['a', 'b'] });
     expect(document.activeElement).toBe(element.querySelector('button'));
     expect(requests.map(({ cursor }) => cursor)).toEqual([undefined, 'c1']);
   });
@@ -168,7 +168,7 @@ describe('paged list', () => {
     await press();
     await answer(page(['b', 'c']));
 
-    expect(seen(element)).toEqual({ status: '', button: null, items: ['a', 'b', 'c'] });
+    expect(seen(element)).toEqual({ status: 'Se han añadido 2 elementos.', button: null, items: ['a', 'b', 'c'] });
     expect(document.activeElement?.textContent).toBe('b');
   });
 
@@ -179,7 +179,7 @@ describe('paged list', () => {
     await press();
     await answer(page<string>([]));
 
-    expect(seen(element).button).toBeNull();
+    expect(seen(element)).toEqual({ status: 'No hay más.', button: null, items: ['a'] });
     expect(element.contains(document.activeElement)).toBe(true);
   });
 
@@ -223,7 +223,7 @@ describe('paged list', () => {
   it('after many empty pages asks before going on, without saying that there is nothing', async () => {
     let requests = 0;
     const element = pagedList({
-      page: async () => (requests++, page<string>([], 'again')),
+      page: async () => (++requests > 10 ? page(['a']) : page<string>([], 'again')),
       item: (name: string) => h('li', {}, name),
       empty: 'No hay nada.',
       signal: new AbortController().signal,
@@ -232,6 +232,10 @@ describe('paged list', () => {
 
     expect(requests).toBe(10);
     expect(seen(element)).toEqual({ status: 'De momento no aparece nada. Puedes seguir buscando.', button: 'Cargar más', items: [] });
+
+    element.querySelector('button')?.click();
+    await settle();
+    expect(seen(element)).toEqual({ status: 'Se ha añadido 1 elemento.', button: null, items: ['a'] });
   });
 
   it('a page that fails keeps what there was, and is the one that is retried', async () => {
@@ -245,7 +249,7 @@ describe('paged list', () => {
     await press();
     await answer(page(['b']));
 
-    expect(seen(element)).toEqual({ status: '', button: null, items: ['a', 'b'] });
+    expect(seen(element)).toEqual({ status: 'Se ha añadido 1 elemento.', button: null, items: ['a', 'b'] });
     expect(requests.map(({ cursor }) => cursor)).toEqual([undefined, 'c1', 'c1']);
   });
 
@@ -276,5 +280,24 @@ describe('paged list', () => {
     expect(seen(element).items).toEqual(['a', 'b', 'c']);
     expect(cursors).toEqual([undefined, undefined, 'c1']);
     logged.mockRestore();
+  });
+
+  it('when only empty pages arrive after some items, says so and goes on from there', async () => {
+    const cursors: Array<string | undefined> = [];
+    const element = pagedList({
+      page: async (cursor) => (cursors.push(cursor), cursor === undefined ? page(['a'], '0') : page<string>([], `${Number(cursor) + 1}`)),
+      item: (name: string) => h('li', {}, name),
+      empty: 'No hay nada.',
+      signal: new AbortController().signal,
+    });
+    await settle();
+
+    element.querySelector('button')?.click();
+    await settle();
+    expect(seen(element)).toEqual({ status: 'De momento no aparece nada más. Puedes seguir buscando.', button: 'Cargar más', items: ['a'] });
+    element.querySelector('button')?.click();
+    await settle();
+
+    expect(cursors[11]).toBe('10');
   });
 });

@@ -47,6 +47,7 @@ export function loadable<T>({ load, render, signal }: Loadable<T>): HTMLElement 
 export function pagedList<T>({ page, item, empty, signal }: PagedList<T>): HTMLElement {
   const list = h('ul', { class: 'list', tabindex: -1 });
   let cursor: string | undefined;
+  let isFirstLoad = true;
   const nextPage = async (): Promise<Page<T>> => {
     for (let visited = 1; ; visited++) {
       const found = await page(cursor, { signal });
@@ -62,16 +63,37 @@ export function pagedList<T>({ page, item, empty, signal }: PagedList<T>): HTMLE
     added.forEach((element) => element.setAttribute('tabindex', '-1'));
     list.append(...added);
     const hasMore = Boolean(nextCursor);
-    const nothing = hasMore ? 'De momento no aparece nada. Puedes seguir buscando.' : empty;
-    const message = list.children.length === 0 ? nothing : '';
+    const news = outcome({ added: added.length, shown: list.children.length, hasMore, empty });
+    // Los primeros elementos no hay que contarlos: aún no se ha pulsado «Cargar más».
+    const message = isFirstLoad && added.length > 0 ? '' : news;
     // Al final: si un elemento no se puede pintar, al reintentar se vuelve a pedir esta misma página.
     cursor = nextCursor ?? undefined;
+    isFirstLoad = false;
     return { message, hasMore, focus: added[0] ?? list };
   };
   return loadingArea(list, signal, async () => {
     const found = await nextPage();
     return () => add(found);
   });
+}
+
+interface PageOutcome {
+  added: number;
+  /** Los que hay en la lista, contando los añadidos. */
+  shown: number;
+  hasMore: boolean;
+  empty: string;
+}
+
+/** Qué ha pasado al cargar una página, para quien no ve crecer la lista. */
+function outcome({ added, shown, hasMore, empty }: PageOutcome): string {
+  if (added > 0) {
+    return added === 1 ? 'Se ha añadido 1 elemento.' : `Se han añadido ${added} elementos.`;
+  }
+  if (hasMore) {
+    return `De momento no aparece nada${shown > 0 ? ' más' : ''}. Puedes seguir buscando.`;
+  }
+  return shown > 0 ? 'No hay más.' : empty;
 }
 
 /**
