@@ -1,0 +1,127 @@
+/** Carga de los datos de una pantalla, igual en todas: cargando, error con «Reintentar», lista vacía y «Cargar más». */
+import type { RequestOptions } from '../../application/ports/devicePorts';
+import type { Page } from '../../domain/fleet';
+import { h, replaceChildren, type Child } from './dom';
+import { explain } from './notifier';
+
+export interface Loadable<T> {
+  load(options: RequestOptions): Promise<T>;
+  render(value: T): Child;
+  /** La de la pantalla: al abortarse se cancela la carga y ya no se pinta nada. */
+  signal: AbortSignal;
+}
+
+export interface PagedList<T> {
+  /** `cursor` es undefined en la primera página. */
+  page(cursor: string | undefined, options: RequestOptions): Promise<Page<T>>;
+  item(value: T): HTMLLIElement;
+  /** Qué decir cuando no hay ninguno. */
+  empty: string;
+  signal: AbortSignal;
+}
+
+/** Cómo queda la pantalla tras una carga que ha ido bien. */
+interface Loaded {
+  message: string;
+  hasMore: boolean;
+  /** Adónde va el foco si estaba en el botón y este desaparece. */
+  focus: HTMLElement;
+}
+
+/** Con un filtro, un listado puede devolver páginas vacías con cursor: se siguen unas cuantas antes de preguntar. */
+const MAX_EMPTY_PAGES = 10;
+
+/** Datos que se cargan una vez, como el detalle de un viaje. */
+export function loadable<T>({ load, render, signal }: Loadable<T>): HTMLElement {
+  const content = h('div', { tabindex: -1 });
+  return loadingArea(content, signal, async () => {
+    const value = await load({ signal });
+    return () => {
+      replaceChildren(content, render(value));
+      return { message: '', hasMore: false, focus: content };
+    };
+  });
+}
+
+/** Listado por páginas. Para cambiar de filtro se crea otro y se sustituye. */
+export function pagedList<T>({ page, item, empty, signal }: PagedList<T>): HTMLElement {
+  const list = h('ul', { class: 'list', tabindex: -1 });
+  let cursor: string | undefined;
+  const nextItems = async (): Promise<T[]> => {
+    for (let visited = 0; visited < MAX_EMPTY_PAGES; visited++) {
+      const { items, nextCursor } = await page(cursor, { signal });
+      cursor = nextCursor ?? undefined;
+      if (items.length > 0 || cursor === undefined) {
+        return items;
+      }
+    }
+    return [];
+  };
+  const add = (items: T[]): Loaded => {
+    const added = items.map(item);
+    added.forEach((element) => element.setAttribute('tabindex', '-1'));
+    list.append(...added);
+    const hasMore = cursor !== undefined;
+    const nothing = hasMore ? 'De momento no aparece nada. Puedes seguir buscando.' : empty;
+    return { message: list.children.length === 0 ? nothing : '', hasMore, focus: added[0] ?? list };
+  };
+  return loadingArea(list, signal, async () => {
+    const items = await nextItems();
+    return () => add(items);
+  });
+}
+
+/**
+ * Contenido con su línea de estado y su botón. `load` trae los datos y devuelve cómo pintarlos, que solo se usa si la
+ * pantalla sigue abierta. El botón es siempre el mismo y no se deshabilita al pulsarlo, para que conserve el foco.
+ */
+function loadingArea(content: HTMLElement, signal: AbortSignal, load: () => Promise<() => Loaded>): HTMLElement {
+  const status = h('div', { class: 'load-status', role: 'status' });
+  const button = h('button', { type: 'button', class: 'secondary', hidden: true, onclick: () => void run() });
+  let running = false;
+  const run = async (): Promise<void> => {
+    if (running) {
+      return;
+    }
+    running = true;
+    button.setAttribute('aria-disabled', 'true');
+    // Los lectores de pantalla solo anuncian lo que cambia cuando la zona ya está en la página.
+    await Promise.resolve();
+    replaceChildren(status, 'Cargando…');
+    try {
+      const paint = await load();
+      if (!signal.aborted) {
+        settleOn(paint(), status, button);
+      }
+    } catch (error) {
+      if (!signal.aborted) {
+        offerRetry(error, status, button);
+      }
+    }
+    button.removeAttribute('aria-disabled');
+    running = false;
+  };
+  void run();
+  return h('div', { class: 'loading-area' }, content, status, button);
+}
+
+function settleOn({ message, hasMore, focus }: Loaded, status: HTMLElement, button: HTMLButtonElement): void {
+  const hadFocus = document.activeElement === button;
+  replaceChildren(status, message);
+  button.textContent = 'Cargar más';
+  button.hidden = !hasMore;
+  if (hadFocus && !hasMore) {
+    focus.focus();
+  }
+}
+
+function offerRetry(error: unknown, status: HTMLElement, button: HTMLButtonElement): void {
+  const notice = explain(error);
+  replaceChildren(
+    status,
+    notice && h('p', { class: 'load-error' }, notice.message),
+    notice?.correlationId ? h('small', {}, `Código para soporte: ${notice.correlationId}`) : null,
+  );
+  button.textContent = 'Reintentar';
+  button.hidden = notice === null;
+}

@@ -97,6 +97,12 @@ h1:focus { outline: none; }
 .card dd { margin: 0; overflow-wrap: anywhere; }
 .badge { font-size: 0.82rem; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); white-space: nowrap; }
 .empty { color: var(--muted); }
+.loading-area { display: grid; gap: 8px; justify-items: start; }
+.loading-area > .list, .loading-area > div { width: 100%; }
+.loading-area [tabindex='-1']:focus:not(:focus-visible) { outline: none; }
+.load-status { color: var(--muted); }
+.load-status small { overflow-wrap: anywhere; }
+.load-error { margin: 0; color: var(--danger); }
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-bottom: 12px; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
@@ -122,4 +128,4 @@ button.primary { background: var(--primary); color: var(--primary-text); }
 button.secondary { background: transparent; color: var(--text); border-color: var(--control-border); }
 button.danger { background: transparent; color: var(--danger); border-color: var(--danger); }
 button.link { min-width: 44px; min-height: 44px; padding: 4px 8px; background: none; border: 0; color: var(--muted); cursor: pointer; }
-button:disabled { opacity: 0.55; cursor: progress; }
+button:disabled, button[aria-disabled='true'] { opacity: 0.55; cursor: progress; }
