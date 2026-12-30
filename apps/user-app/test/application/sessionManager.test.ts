@@ -106,6 +106,30 @@ describe('closing the session', () => {
     expect(changes.at(-1)).toEqual({ kind: 'closed', reason: 'expired' });
   });
 
+  it('is noticed within half a minute when the estimated server time jumps forward', async () => {
+    const time = new ManualTime();
+    let correction = 0;
+    const clock = { now: () => new Date(time.now().getTime() + correction), isSynchronized: () => true };
+    const session = new SessionManager({ tokens: memoryStore(), clock, scheduler: time });
+    session.open(jwt({ exp: (NOW.getTime() + HOUR) / 1000 }));
+
+    correction = 2 * HOUR;
+    await time.advance(30_000);
+
+    expect(session.current()).toBeNull();
+  });
+
+  it('opening another session stops watching the expiry of the previous one', async () => {
+    const { session, time } = setUp();
+    session.open(jwt({ exp: (NOW.getTime() + 10_000) / 1000 }));
+
+    session.open(jwt({ sub: 'usr-next', exp: (NOW.getTime() + HOUR) / 1000 }));
+    expect(time.pendingTasks()).toBe(1);
+    await time.advance(20_000);
+
+    expect(session.current()?.userId).toBe('usr-next');
+  });
+
   it('a token without expiry leaves no timer', () => {
     const { session, time } = setUp();
 
