@@ -91,7 +91,7 @@ describe('saving the profile', () => {
     const saved = profile({ ...changed, version: 3 });
     const { workflow, sent, reads } = setUp({ updates: [saved] });
 
-    expect(await workflow.save(profile(), desired)).toEqual({ kind: 'saved', profile: saved });
+    expect(await workflow.save({ profile: profile() }, desired)).toEqual({ kind: 'saved', profile: saved });
     expect(sent).toEqual([{ ...changed, version: 2 }]);
     expect(reads()).toBe(0);
   });
@@ -99,7 +99,7 @@ describe('saving the profile', () => {
   it('sends nothing if nothing changes', async () => {
     const { workflow, sent } = setUp();
 
-    expect(await workflow.save(profile(), editable(profile()))).toEqual({ kind: 'unchanged' });
+    expect(await workflow.save({ profile: profile() }, editable(profile()))).toEqual({ kind: 'unchanged' });
     expect(sent).toEqual([]);
   });
 
@@ -108,12 +108,12 @@ describe('saving the profile', () => {
     const reason = failure(409, 'concurrent-update');
     const { workflow, sent } = setUp({ reads: [newer], updates: [reason, profile({ version: 6 })] });
 
-    const result = await workflow.save(profile(), desired);
+    const result = await workflow.save({ profile: profile() }, desired);
 
     const draft = { ...editable(newer), ...changed };
     expect(result).toEqual({ kind: 'conflict', profile: newer, draft, reason });
     expect(sent).toHaveLength(1);
-    await workflow.save(newer, draft);
+    await workflow.save({ profile: newer }, draft);
     expect(sent[1]).toEqual({ ...changed, version: 5 });
   });
 
@@ -123,29 +123,22 @@ describe('saving the profile', () => {
       const saved = profile({ ...changed, version: 3 });
       const { workflow, sent } = setUp({ reads: [saved], updates: [reason] });
 
-      expect(await workflow.save(profile(), desired)).toEqual({ kind: 'saved', profile: saved });
+      expect(await workflow.save({ profile: profile() }, desired)).toEqual({ kind: 'saved', profile: saved });
       expect(sent).toHaveLength(1);
     },
   );
 
-  it('if after a doubtful failure only part of the changes are there, they are not taken as saved', async () => {
-    const reason = failure(0, 'network');
-    const other = profile({ fullName: 'Laura S.', version: 3 });
-    const { workflow } = setUp({ reads: [other], updates: [reason] });
+  it('a conflict that cannot be checked is told as it is', async () => {
+    const reason = failure(409, 'concurrent-update');
+    const { workflow } = setUp({ reads: [failure(503, 'dependency-unavailable')], updates: [reason] });
 
-    expect(await workflow.save(profile(), desired)).toEqual({ kind: 'not-saved', profile: other, draft: desired, reason });
-  });
-
-  it('if it cannot check either, the error is that of the save', async () => {
-    const reason = failure(0, 'network');
-
-    await expect(setUp({ reads: [failure(503, 'dependency-unavailable')], updates: [reason] }).workflow.save(profile(), desired)).rejects.toBe(reason);
+    await expect(workflow.save({ profile: profile() }, desired)).rejects.toBe(reason);
   });
 
   it.each([failure(401, 'unauthorized', { closedSession: true }), new CancelledError(), new TypeError('bug')])(
     'unless the check says something more important (%s)',
     async (error) => {
-      await expect(setUp({ reads: [error], updates: [failure(0, 'network')] }).workflow.save(profile(), desired)).rejects.toBe(error);
+      await expect(setUp({ reads: [error], updates: [failure(0, 'network')] }).workflow.save({ profile: profile() }, desired)).rejects.toBe(error);
     },
   );
 
@@ -154,8 +147,91 @@ describe('saving the profile', () => {
     async (error) => {
       const { workflow, reads } = setUp({ updates: [error] });
 
-      await expect(workflow.save(profile(), desired)).rejects.toBe(error);
+      await expect(workflow.save({ profile: profile() }, desired)).rejects.toBe(error);
       expect(reads()).toBe(0);
     },
   );
+});
+
+describe('a save without a clear answer', () => {
+  const reason = failure(0, 'network');
+  const desired = { ...editable(profile()), homeZoneId: 'vegueta' };
+  const doubtful = { homeZoneId: 'vegueta' };
+
+  it.each([reason, failure(503, 'dependency-unavailable'), failure(504, 'dependency-unavailable')])(
+    'is not taken as saved nor as lost if the changes are not there (%s)',
+    async (error) => {
+      const { workflow } = setUp({ updates: [error] });
+
+      const result = await workflow.save({ profile: profile() }, desired);
+
+      expect(result).toEqual({ kind: 'unknown', profile: profile(), draft: desired, doubtful, reason: error });
+    },
+  );
+
+  it('nor if only part of them are there', async () => {
+    const latest = profile({ homeZoneId: 'vegueta', version: 3 });
+    const { workflow } = setUp({ reads: [latest], updates: [reason] });
+
+    const result = await workflow.save({ profile: profile() }, { ...desired, phone: null });
+
+    expect(result).toMatchObject({ kind: 'unknown', profile: latest, draft: { homeZoneId: 'vegueta', phone: null } });
+  });
+
+  it('nor if it cannot be checked, and nothing written is lost', async () => {
+    const { workflow } = setUp({ reads: [failure(503, 'dependency-unavailable')], updates: [reason] });
+
+    const result = await workflow.save({ profile: profile() }, desired);
+
+    expect(result).toEqual({ kind: 'unknown', profile: profile(), draft: desired, doubtful, reason });
+  });
+
+  it('going back to the old value sends it over the change that was applied late', async () => {
+    const { workflow, sent } = setUp({ reads: [profile({ homeZoneId: 'vegueta', version: 3 })], updates: [profile({ version: 4 })] });
+
+    const result = await workflow.save({ profile: profile(), doubtful }, editable(profile()));
+
+    expect(sent).toEqual([{ homeZoneId: 'tafira', version: 3 }]);
+    expect(result).toEqual({ kind: 'saved', profile: profile({ version: 4 }) });
+  });
+
+  it('is sent even if it is already there, so that the late change can no longer be applied', async () => {
+    const { workflow, sent } = setUp({ updates: [profile({ version: 3 })] });
+
+    expect(await workflow.save({ profile: profile(), doubtful }, editable(profile()))).toMatchObject({ kind: 'saved' });
+    expect(sent).toEqual([{ homeZoneId: 'tafira', version: 2 }]);
+  });
+
+  it('and if that gets no answer either, finding the values there with the same version does not prove anything', async () => {
+    const { workflow } = setUp({ updates: [reason] });
+
+    const result = await workflow.save({ profile: profile(), doubtful }, editable(profile()));
+
+    expect(result).toMatchObject({ kind: 'unknown', doubtful: { homeZoneId: 'tafira' } });
+  });
+
+  it('sends what is new too, but leaves alone what others changed', async () => {
+    const latest = profile({ preferredVehicleType: 'BIKE', version: 5 });
+    const { workflow, sent } = setUp({ reads: [latest], updates: [latest] });
+
+    await workflow.save({ profile: profile(), doubtful }, { ...desired, phone: null });
+
+    expect(sent).toEqual([{ homeZoneId: 'vegueta', phone: null, version: 5 }]);
+  });
+
+  it('sends nothing without knowing first what is there', async () => {
+    const down = failure(503, 'dependency-unavailable');
+    const { workflow, sent } = setUp({ reads: [down] });
+
+    const result = await workflow.save({ profile: profile(), doubtful }, editable(profile()));
+
+    expect(result).toMatchObject({ kind: 'unknown', reason: down, doubtful: { homeZoneId: 'tafira' } });
+    expect(sent).toEqual([]);
+  });
+
+  it('a clear refusal of that reading is a failure', async () => {
+    const refusal = failure(403, 'forbidden');
+
+    await expect(setUp({ reads: [refusal] }).workflow.save({ profile: profile(), doubtful }, desired)).rejects.toBe(refusal);
+  });
 });

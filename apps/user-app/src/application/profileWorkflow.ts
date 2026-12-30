@@ -15,9 +15,16 @@ export interface LookupOptions extends RequestOptions {
   onPreparing?(): void;
 }
 
-/** Cuando no se ha guardado, `draft` es lo que debe quedar en el formulario: lo escrito sobre el perfil recién leído. */
-interface Unsaved {
+/** Lo que se está editando. */
+export interface Editing {
+  /** Lo último que se sabe que hay guardado. */
   profile: Profile;
+  /** Cambios enviados sin saber si se guardaron: aún se pueden aplicar, mientras no se guarde otra versión. */
+  doubtful?: ProfileChanges;
+}
+
+/** Cuando no se ha guardado, `draft` es lo que debe quedar en el formulario: lo escrito sobre el perfil recién leído. */
+interface Unsaved extends Editing {
   draft: EditableProfile;
   reason: ApiError;
 }
@@ -27,8 +34,8 @@ export type SaveResult =
   | { kind: 'unchanged' }
   /** Alguien guardó antes desde otro sitio. */
   | ({ kind: 'conflict' } & Unsaved)
-  /** No hubo respuesta clara y, al comprobarlo, los cambios no estaban. */
-  | ({ kind: 'not-saved' } & Unsaved);
+  /** No hubo respuesta clara y no consta que los cambios estén guardados, pero pueden estarlo o llegar a estarlo. */
+  | ({ kind: 'unknown'; doubtful: ProfileChanges } & Unsaved);
 
 export interface ProfileDependencies {
   profiles: ProfileReader & ProfileEditor;
@@ -54,38 +61,62 @@ export class ProfileWorkflow {
     return profile ? { kind: 'found', profile } : { kind: 'missing' };
   }
 
-  /** `current` es el perfil que se estaba editando: de él salen los cambios y la versión. */
-  async save(current: Profile, desired: EditableProfile, options: RequestOptions = {}): Promise<SaveResult> {
-    const changes = changesBetween(current, desired);
-    if (Object.keys(changes).length === 0) {
-      return { kind: 'unchanged' };
+  async save({ profile, doubtful = {} }: Editing, desired: EditableProfile, options: RequestOptions = {}): Promise<SaveResult> {
+    const typed = changesBetween(profile, desired);
+    if (!isEmpty(doubtful)) {
+      return this.saveInDoubt(profile, { ...valuesOf(doubtful, desired), ...typed }, options);
     }
+    return isEmpty(typed) ? { kind: 'unchanged' } : this.send(profile, typed, options);
+  }
+
+  /**
+   * Lo que quedó en duda se envía aunque ya coincida con lo guardado: al subir la versión, el envío anterior deja de poder
+   * aplicarse y no pisará después lo que la persona ve ahora.
+   */
+  private async saveInDoubt(known: Profile, changes: ProfileChanges, options: RequestOptions): Promise<SaveResult> {
+    let latest: Profile;
     try {
-      return { kind: 'saved', profile: await this.deps.profiles.update({ ...changes, version: current.version }, options) };
+      latest = await this.deps.profiles.mine(options);
     } catch (error) {
-      if (error instanceof ApiError && (isConflict(error) || error.isTransient())) {
-        return this.checkAfter(error, changes, options);
+      if (error instanceof ApiError && error.isTransient()) {
+        return unknown(known, changes, error);
       }
       throw error;
     }
+    return this.send(latest, changes, options);
   }
 
-  /** También un conflicto puede ser un éxito: el del intento anterior, cuya respuesta se perdió. */
-  private async checkAfter(reason: ApiError, changes: ProfileChanges, options: RequestOptions): Promise<SaveResult> {
-    const profile = await this.reload(reason, options);
-    const draft = { ...editable(profile), ...changes };
-    if (Object.keys(changesBetween(profile, draft)).length === 0) {
-      return { kind: 'saved', profile };
+  private async send(base: Profile, changes: ProfileChanges, options: RequestOptions): Promise<SaveResult> {
+    try {
+      return { kind: 'saved', profile: await this.deps.profiles.update({ ...changes, version: base.version }, options) };
+    } catch (error) {
+      if (!(error instanceof ApiError) || !(isConflict(error) || error.isTransient())) {
+        throw error;
+      }
+      const latest = await this.reread(error, options);
+      if (latest && latest.version !== base.version && isEmpty(changesBetween(latest, draftOf(latest, changes)))) {
+        // También un conflicto puede ser un éxito: el del intento anterior, cuya respuesta se perdió.
+        return { kind: 'saved', profile: latest };
+      }
+      if (latest && isConflict(error)) {
+        return { kind: 'conflict', profile: latest, draft: draftOf(latest, changes), reason: error };
+      }
+      return unknown(latest ?? base, changes, error);
     }
-    return { kind: isConflict(reason) ? 'conflict' : 'not-saved', profile, draft, reason };
   }
 
-  /** Si tampoco se puede leer, lo que importa contar es que no se ha guardado; salvo que ya no haya a quién contárselo. */
-  private async reload(reason: ApiError, options: RequestOptions): Promise<Profile> {
+  /** null si no se puede leer y solo queda la duda; con un conflicto no la hay, y se cuenta tal cual. */
+  private async reread(reason: ApiError, options: RequestOptions): Promise<Profile | null> {
     try {
       return await this.deps.profiles.mine(options);
     } catch (error) {
-      throw error instanceof ApiError && !error.closedSession ? reason : error;
+      if (!(error instanceof ApiError) || error.closedSession) {
+        throw error;
+      }
+      if (isConflict(reason)) {
+        throw reason;
+      }
+      return null;
     }
   }
 
@@ -104,6 +135,23 @@ export class ProfileWorkflow {
 export function editable(profile: Profile): EditableProfile {
   const { fullName, phone, preferredVehicleType, homeZoneId, notificationsEnabled } = profile;
   return { fullName, phone, preferredVehicleType, homeZoneId, notificationsEnabled };
+}
+
+function unknown(profile: Profile, changes: ProfileChanges, reason: ApiError): SaveResult {
+  return { kind: 'unknown', profile, draft: draftOf(profile, changes), doubtful: changes, reason };
+}
+
+function draftOf(profile: Profile, changes: ProfileChanges): EditableProfile {
+  return { ...editable(profile), ...changes };
+}
+
+/** Los mismos campos, con lo que hay ahora en el formulario. */
+function valuesOf(changes: ProfileChanges, desired: EditableProfile): ProfileChanges {
+  return Object.fromEntries(Object.entries(desired).filter(([field]) => field in changes));
+}
+
+function isEmpty(changes: ProfileChanges): boolean {
+  return Object.keys(changes).length === 0;
 }
 
 function isConflict(error: ApiError): boolean {

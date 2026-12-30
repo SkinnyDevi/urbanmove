@@ -1,5 +1,5 @@
 /** Formulario del perfil: envía solo lo que cambia y, si no se puede guardar, conserva lo que la persona ha escrito. */
-import { editable, type ProfileWorkflow, type SaveResult } from '../../../application/profileWorkflow';
+import { editable, type Editing, type ProfileWorkflow, type SaveResult } from '../../../application/profileWorkflow';
 import { zoneName, type ZoneDirectory } from '../../../application/zoneDirectory';
 import { fullNameProblem } from '../../../domain/account';
 import type { VehicleType, Zone } from '../../../domain/fleet';
@@ -22,22 +22,21 @@ export interface ProfileFormOptions {
 const CONFLICT =
   'Se ha guardado otro cambio en tu perfil mientras lo editabas. Hemos cargado los datos nuevos y mantenido lo que has escrito: ' +
   'revísalo y vuelve a guardar.';
-const NOT_SAVED = 'Tus cambios no se han guardado, pero siguen en el formulario.';
+const UNKNOWN = 'No sabemos si tus cambios se han guardado. Siguen en el formulario: vuelve a guardar para asegurarlo.';
 
 export function profileForm({ profile, workflow, zones, notifier, signal }: ProfileFormOptions): HTMLElement {
-  /** Lo último que se sabe que hay guardado. */
-  let current = profile;
+  let editing: Editing = { profile };
   const { fields, elements, read, write } = profileFields(profile, zones, signal);
   const alert = formAlert();
   const show = (result: Exclude<SaveResult, { kind: 'unchanged' }>) => {
-    current = result.profile;
+    editing = result;
     write(result.kind === 'saved' ? editable(result.profile) : result.draft);
     if (result.kind === 'saved') {
       notifier.ok('Perfil guardado.');
     } else if (result.kind === 'conflict') {
       alert.show(h('p', {}, CONFLICT), supportCode(result.reason.correlationId));
     } else {
-      alert.showError(result.reason, h('p', {}, NOT_SAVED));
+      alert.showError(result.reason, h('p', {}, UNKNOWN));
     }
   };
   const save = async (form: HTMLFormElement) => {
@@ -47,7 +46,7 @@ export function profileForm({ profile, workflow, zones, notifier, signal }: Prof
     if (!allValid([[fields.fullName, fullNameProblem(desired.fullName)], [fields.phone, phoneError]])) {
       return;
     }
-    const result = await submit({ form, fields, notifier }, () => workflow.save(current, desired, { signal }));
+    const result = await submit({ form, fields, notifier }, () => workflow.save(editing, desired, { signal }));
     if (result?.kind === 'unchanged') {
       notifier.ok('No hay cambios que guardar.');
     } else if (result) {

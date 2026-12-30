@@ -1,6 +1,7 @@
 /** Perfil: la espera tras el alta, el formulario y que nunca se pierda lo escrito. */
 import { afterEach, describe, expect, it } from 'vitest';
-import { hangingReply, json, problem, settle } from '../../doubles';
+import type { ProfileUpdate } from '../../../src/domain/profile';
+import { hangingReply, json, problem, settle, type Call, type Reply } from '../../doubles';
 import { CORRELATION_ID, jwt, profile } from '../../fixtures';
 import { start, type Backend } from './harness';
 
@@ -164,18 +165,51 @@ describe('when the save gets no answer', () => {
     expect(updatesOf(app)).toHaveLength(1);
   });
 
-  it('otherwise says so, keeps what was written and lets the user try again', async () => {
-    const app = await open({ [PATCH]: [hangingReply, json(200, profile({ fullName: 'Ana', version: 3 }))] });
+  it.each<[string, Reply, number]>([
+    ['nothing arrives', hangingReply, 3000],
+    ['the proxy answers instead of the service', problem(503, 'dependency-unavailable'), 0],
+  ])('otherwise says that it does not know, keeps what was written and lets the user try again: %s', async (_name, reply, wait) => {
+    const app = await open({ [PATCH]: [reply, json(200, profile({ fullName: 'Ana', version: 3 }))] });
     app.fill({ [NAME]: 'Ana' });
     await app.press('Guardar');
-    await app.time.advance(3000);
+    await app.time.advance(wait);
 
-    expect(app.alert()).toContain('No hay conexión');
-    expect(app.alert()).toContain('siguen en el formulario');
+    expect(app.alert()).toContain('No sabemos si tus cambios se han guardado');
+    expect(app.alert()).toContain(CORRELATION_ID);
     expect(app.control(NAME).value).toBe('Ana');
     await app.press('Guardar');
 
     expect(updatesOf(app)).toEqual([{ fullName: 'Ana', version: 2 }, { fullName: 'Ana', version: 2 }]);
+    expect([app.alert(), app.notices()[0]]).toEqual(['', expect.stringContaining('Perfil guardado.')]);
+  });
+
+  it('what the user goes back to is what ends up saved, even if the service applies the change late', async () => {
+    let stored = profile();
+    const read = () => json(200, stored);
+    const apply = ({ init }: Call) => {
+      const { version, ...changes } = JSON.parse(String(init.body)) as ProfileUpdate;
+      if (version !== stored.version) {
+        return problem(409, 'concurrent-update');
+      }
+      stored = { ...stored, ...changes, version: version + 1 };
+      return read();
+    };
+    let applyLate: () => void = () => undefined;
+    const late = (call: Call) => {
+      applyLate = () => void apply(call);
+      return hangingReply(call);
+    };
+    const app = await open({ [GET]: [read, read, read], [PATCH]: [late, apply] });
+    app.fill({ 'Zona habitual': 'vegueta' });
+    await app.press('Guardar');
+    await app.time.advance(3000);
+
+    applyLate();
+    expect(stored.homeZoneId).toBe('vegueta');
+    app.fill({ 'Zona habitual': 'tafira' });
+    await app.press('Guardar');
+
+    expect([stored.homeZoneId, stored.version]).toEqual(['tafira', 4]);
     expect(app.notices()[0]).toContain('Perfil guardado.');
   });
 });
