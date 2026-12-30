@@ -13,7 +13,10 @@ export interface ActivityQuery {
 }
 
 export interface ActivityReader {
-  /** History es una proyección asíncrona: lo que se acaba de hacer puede tardar unos segundos en aparecer. */
+  /**
+   * History es una proyección asíncrona: lo que se acaba de hacer puede tardar unos segundos en aparecer. Quien todavía no ha
+   * hecho nada tiene una página vacía, no un error.
+   */
   ofUser(query: ActivityQuery, options?: RequestOptions): Promise<Page<ActivityEvent>>;
 }
 
