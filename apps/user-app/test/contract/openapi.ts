@@ -4,6 +4,7 @@
  */
 import { headersOf, type Call } from '../doubles';
 import { ContractFiles, isObject, type Json, type Located } from './contractFiles';
+import { problemErrors } from './problems';
 
 const files = new ContractFiles();
 const METHODS = ['get', 'post', 'put', 'patch', 'delete'];
@@ -42,7 +43,7 @@ export function expectRequest(call: Call, operationId: string): void {
   const parameters = parametersOf(operation);
   fail(`Request ${operationId}`, [
     ...parameterErrors(parameters, 'path', pathValues),
-    ...parameterErrors(parameters, 'query', Object.fromEntries(url.searchParams)),
+    ...queryErrors(parameters, url.searchParams),
     ...headerErrors(operation, parameters, call),
     ...requestBodyErrors(operation, call.init.body),
   ]);
@@ -56,8 +57,12 @@ export function expectResponse(service: string, operationId: string, status: num
     throw new Error(`${service}.yaml has no response ${status} for ${operationId}`);
   }
   const schema = schemaOf(response);
-  const unexpected = body === undefined ? [] : ['the contract declares no body'];
-  fail(`Response ${operationId} ${status}`, schema ? files.errors(schema, body) : unexpected);
+  const what = `Response ${operationId} ${status}`;
+  if (!schema) {
+    fail(what, body === undefined ? [] : ['the contract declares no body']);
+    return;
+  }
+  fail(what, status >= 400 ? problemErrors(files, { response, schema, status, body }) : files.errors(schema, body));
 }
 
 function operationsOf(service: string): Operation[] {
@@ -103,6 +108,18 @@ function parameterErrors(parameters: Parameter[], place: string, values: Record<
   ];
 }
 
+/** El cliente no envía parámetros vacíos ni repetidos: cada servicio los entendería a su manera. */
+function queryErrors(parameters: Parameter[], params: URLSearchParams): string[] {
+  const names = [...params.keys()];
+  const repeated = new Set(names.filter((name, index) => names.indexOf(name) !== index));
+  const empty = [...params].filter(([, value]) => value === '');
+  return [
+    ...[...repeated].map((name) => `repeated query parameter ${name}`),
+    ...empty.map(([name]) => `empty query parameter ${name}`),
+    ...parameterErrors(parameters, 'query', Object.fromEntries(params)),
+  ];
+}
+
 /** Las listas viajan separadas por comas (`style: form`, `explode: false`) y los números, como texto. */
 function typed(text: string, schema: Json): unknown {
   if (schema.type === 'array') {
@@ -113,12 +130,14 @@ function typed(text: string, schema: Json): unknown {
 
 function headerErrors(operation: Operation, parameters: Parameter[], call: Call): string[] {
   const { Accept, Authorization, 'Content-Type': contentType, ...others } = headersOf(call);
-  const signed = Authorization?.startsWith('Bearer ') ?? false;
+  const signed = /^Bearer (?!(undefined|null)$)\S+$/.test(Authorization ?? '');
   const expectedType = call.init.body ? 'application/json' : undefined;
   return [
     ...(Accept === 'application/json' ? [] : [`Accept is ${Accept}`]),
     ...(contentType === expectedType ? [] : [`Content-Type is ${contentType}`]),
     ...(signed === operation.isPublic ? [`Authorization ${signed ? 'sent to a public operation' : 'is missing'}`] : []),
+    // El contrato lo deja opcional, pero AGENTS.md 6 obliga a propagarlo siempre.
+    ...(others['X-Correlation-Id'] ? [] : ['missing header parameter X-Correlation-Id']),
     ...parameterErrors(parameters, 'header', others),
   ];
 }

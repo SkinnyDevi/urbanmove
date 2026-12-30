@@ -1,7 +1,7 @@
 /** El propio arnés: cada tipo de incumplimiento hace fallar el test con un mensaje que dice qué está mal. */
 import { describe, expect, it } from 'vitest';
 import type { HttpRequest } from '../../src/infrastructure/httpClient';
-import { httpClient, noContent } from '../doubles';
+import { httpClient, noContent, type Call } from '../doubles';
 import { activeRide, page, problemBody, vehicle, zone } from '../fixtures';
 import { ContractFiles } from './contractFiles';
 import { expectRequest, expectResponse } from './openapi';
@@ -52,6 +52,29 @@ describe('requests', () => {
   });
 });
 
+describe('requests that the http client never sends, but another one could', () => {
+  /** Una petición correcta a la que se le cambia la dirección o alguna cabecera. */
+  const listRides = (search: string, headers: Record<string, string | undefined> = {}): Call => {
+    const valid = { Accept: 'application/json', Authorization: 'Bearer the-token', 'X-Correlation-Id': KEY };
+    const sent = Object.entries({ ...valid, ...headers }).filter(([, value]) => value !== undefined);
+    return { url: `/api/rides/rides${search}`, init: { method: 'GET', headers: Object.fromEntries(sent) as Record<string, string> } };
+  };
+
+  it('are accepted when they are correct', () => {
+    expect(() => expectRequest(listRides('?status=ACTIVE'), 'listRides')).not.toThrow();
+  });
+
+  it.each<[string, Call, RegExp]>([
+    ['a repeated query parameter', listRides('?status=PAUSED&status=ACTIVE'), /repeated query parameter status/],
+    ['an empty query parameter', listRides('?cursor='), /empty query parameter cursor/],
+    ['no X-Correlation-Id', listRides('', { 'X-Correlation-Id': undefined }), /missing header parameter X-Correlation-Id/],
+    ['a token that is not there', listRides('', { Authorization: 'Bearer undefined' }), /Authorization is missing/],
+    ['an empty token', listRides('', { Authorization: 'Bearer ' }), /Authorization is missing/],
+  ])('with %s are rejected', (_name, call, message) => {
+    expect(() => expectRequest(call, 'listRides')).toThrow(message);
+  });
+});
+
 describe('responses', () => {
   it.each<[string, () => void, RegExp]>([
     ['an unknown field', () => expectResponse('zones', 'getZone', 200, { ...zone(), colour: 'red' }), /colour/],
@@ -59,6 +82,13 @@ describe('responses', () => {
     ['an unknown field in an item of a page', () => expectResponse('availability', 'listVehicleAvailability', 200, page([{ ...vehicle(), battery: 3 }])), /battery/],
     ['an unknown field in a problem', () => expectResponse('rides', 'startRide', 409, problemBody(409, 'active-ride-exists', { rideId: 'ride-1' })), /rideId/],
     ['a badly formed id in a problem', () => expectResponse('rides', 'startRide', 409, problemBody(409, 'active-ride-exists', { existingRideId: 'r1' })), /existingRideId/],
+    ['a problem that says another status', () => expectResponse('rides', 'startRide', 409, problemBody(400, 'active-ride-exists')), /body\.status is 400/],
+    ['a problem nobody has declared', () => expectResponse('rides', 'startRide', 409, problemBody(409, 'made-up')), /does not declare \/problems\/made-up/],
+    ['a problem of another service', () => expectResponse('rides', 'startRide', 409, problemBody(409, 'email-already-registered')), /does not declare/],
+    ['a problem of another operation', () => expectResponse('identity', 'loginUser', 401, problemBody(401, 'unauthorized')), /does not declare/],
+    ['a problem without the data of its type', () => expectResponse('rides', 'startRide', 409, problemBody(409, 'vehicle-not-available')), /vehicleId/],
+    ['a transition without its state', () => expectResponse('reservations', 'cancelReservation', 409, problemBody(409, 'invalid-state-transition')), /currentState/],
+    ['a wrong type where the contract gives no list', () => expectResponse('rides', 'getRide', 404, problemBody(404, 'last-admin')), /does not declare/],
     ['a ride that is active and finished', () => expectResponse('rides', 'getRide', 200, { ...activeRide(), durationSeconds: 3 }), /durationSeconds/],
     ['a status the contract does not have', () => expectResponse('zones', 'listZones', 418, {}), /no response 418/],
     ['a body in a 204', () => expectResponse('profiles', 'deleteMyProfile', 204, {}), /declares no body/],
