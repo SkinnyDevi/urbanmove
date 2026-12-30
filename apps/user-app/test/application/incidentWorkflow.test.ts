@@ -99,6 +99,31 @@ describe('sending a report', () => {
     expect(keys).toEqual(['key-1', 'key-2']);
   });
 
+  it.each([
+    ['resolved', incidents.resolved()],
+    ['rejected', incidents.rejected()],
+  ])('if the one that got lost is already %s, reports a new one with another key', async (_status, old) => {
+    const fresh: Incident = { ...incidents.open(), incidentId: 'inc-0090' };
+    const { keys, send } = open(ApiError.network(CORRELATION_ID, 'timeout'), old, fresh);
+    await expect(send()).rejects.toThrow(ApiError);
+
+    await expect(send()).resolves.toEqual(fresh);
+
+    expect(keys).toEqual(['key-1', 'key-1', 'key-2']);
+  });
+
+  it.each([
+    ['open', incidents.open()],
+    ['in progress', incidents.inProgress()],
+  ])('if the one that got lost is still %s, returns it without reporting another', async (_status, old) => {
+    const { keys, send } = open(ApiError.network(CORRELATION_ID, 'timeout'), old);
+    await expect(send()).rejects.toThrow(ApiError);
+
+    await expect(send()).resolves.toEqual(old);
+
+    expect(keys).toEqual(['key-1', 'key-1']);
+  });
+
   it('two equal reports, the first one done, are two incidents', async () => {
     const { keys, send } = open();
 

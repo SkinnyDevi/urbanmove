@@ -1,5 +1,5 @@
 /** Informar de una incidencia: comprobar lo escrito y enviarlo una sola vez. */
-import { descriptionProblem, INCIDENT_TYPES, type Incident, type IncidentReport } from '../domain/incident';
+import { descriptionProblem, INCIDENT_TYPES, isClosed, type Incident, type IncidentReport } from '../domain/incident';
 import type { IdempotentActions } from './idempotentActions';
 import type { IncidentReporter } from './ports/activityPorts';
 import type { RequestOptions } from './ports/devicePorts';
@@ -47,8 +47,15 @@ export class IncidentWorkflow {
     private readonly actions: IdempotentActions,
   ) {}
 
-  /** Repetir los mismos datos tras un fallo dudoso no crea otra incidencia; con otros datos es una incidencia distinta. */
+  /**
+   * Repetir los mismos datos tras un fallo dudoso no crea otra incidencia, salvo que la de entonces ya esté cerrada: quien
+   * vuelve a avisar de lo mismo cuenta un problema nuevo. Con otros datos siempre es una incidencia distinta.
+   */
   report(report: IncidentReport, options: RequestOptions): Promise<Incident> {
-    return this.actions.run({ name: 'report-incident', data: report }, (key) => this.incidents.report(report, key, options));
+    return this.actions.run(
+      { name: 'report-incident', data: report },
+      (key) => this.incidents.report(report, key, options),
+      (incident) => !isClosed(incident),
+    );
   }
 }
