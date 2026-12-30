@@ -31,9 +31,22 @@ const FORBIDDEN_IN_CORE = [
   /\bnew Date\(\s*\)/,
   /\bMath\.random\b/,
   /\bcrypto\b/,
+  /\bXMLHttpRequest\b/,
+  /\bconsole\b/,
+  // La `location` del navegador, y no el campo de una incidencia: sus miembros no se llaman lat ni lon.
+  /(?<![\w.$])location\.(hash|href|host|hostname|origin|pathname|port|protocol|search|assign|reload|replace)\b/,
+  /(^|;)\s*location\s*=[^=>]/m,
 ];
 
-const FORBIDDEN_EVERYWHERE = [/\b(inner|outer)HTML\b/, /\binsertAdjacentHTML\b/, /\bdocument\.write\b/];
+const FORBIDDEN_EVERYWHERE = [
+  /\b(inner|outer)HTML\b/,
+  /\binsertAdjacentHTML\b/,
+  /\bsetHTMLUnsafe\b/,
+  /\bdocument\.write\b/,
+  /javascript:/i,
+  // Darle un valor, por propiedad o por atributo; la lista de atributos prohibidos de dom.ts solo lo nombra.
+  /\.srcdoc\b|\bsrcdoc['"]?\s*:|setAttribute\(\s*['"]srcdoc['"]/i,
+];
 
 interface SourceFile {
   /** Ruta desde src, siempre con `/`. */
@@ -134,13 +147,40 @@ describe('the boundary rules themselves', () => {
     'new Date()',
     'Math.random()',
     'crypto.randomUUID()',
+    'new XMLHttpRequest()',
+    'console.error(error)',
+    'location.hash',
+    "location = '#/perfil'",
   ])('detect in the core: %s', (text) => {
     expect(forbiddenUses({ path: 'application/a.ts', text })).toHaveLength(1);
     expect(forbiddenUses({ path: 'infrastructure/a.ts', text })).toEqual([]);
   });
 
-  it('detect HTML written in any layer, and ignore what comments say', () => {
-    expect(forbiddenUses({ path: 'interfaces/ui/a.ts', text: 'element.innerHTML = name;' })).toHaveLength(1);
-    expect(forbiddenUses({ path: 'domain/a.ts', text: '/** Sin fetch ni innerHTML. */\nconst a = new Date(b); // window' })).toEqual([]);
+  it.each([
+    'element.innerHTML = name;',
+    'element.setHTMLUnsafe(name)',
+    "h('iframe', { srcdoc: page })",
+    "h('iframe', { 'srcdoc': page })",
+    'frame.srcdoc = page',
+    "frame.setAttribute('srcdoc', page)",
+    "h('a', { href: 'javascript:void 0' })",
+  ])('detect in any layer: %s', (text) => {
+    expect(forbiddenUses({ path: 'interfaces/ui/a.ts', text })).toHaveLength(1);
+  });
+
+  it.each([
+    '/** Sin fetch ni innerHTML. */\nconst a = new Date(b); // window',
+    'interface Report { location?: Location }',
+    'const lat = report.location.lat; const { location } = report; use(location.lat);',
+    'const location = report.location;',
+    'if (report.location === null) return;',
+  ])('do not mistake for a forbidden use: %s', (text) => {
+    expect(forbiddenUses({ path: 'domain/a.ts', text })).toEqual([]);
+  });
+
+  it('let the dom name the attributes it refuses', () => {
+    const text = "interface Props { srcdoc?: never }\nconst FORBIDDEN = ['style', 'srcdoc'];";
+
+    expect(forbiddenUses({ path: 'interfaces/ui/dom.ts', text })).toEqual([]);
   });
 });
