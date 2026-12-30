@@ -1,0 +1,97 @@
+/** Piezas comunes de las pantallas del trayecto: lo que necesitan, adónde lleva cada resultado, ficha del vehículo y reloj. */
+import type { ActiveTrip, CurrentTrip } from '../../../application/activeTrip';
+import type { ApiError } from '../../../application/apiError';
+import { vehicleOf, type ClaimResult, type FleetWorkflow, type TripInProgress } from '../../../application/fleetWorkflow';
+import type { Clock, Scheduler } from '../../../application/ports/devicePorts';
+import type { ReservationWorkflow } from '../../../application/reservationWorkflow';
+import type { ExpectedTrip, RideWorkflow } from '../../../application/rideWorkflow';
+import { every } from '../../../application/waiting';
+import type { ZoneDirectory } from '../../../application/zoneDirectory';
+import type { VehicleType } from '../../../domain/fleet';
+import { h, replaceChildren, type Link } from '../dom';
+import { stopwatch, VEHICLE_TYPE } from '../labels';
+import type { Notifier } from '../notifier';
+import { links } from '../routes';
+
+export interface TripScreens {
+  fleet: FleetWorkflow;
+  reservations: ReservationWorkflow;
+  rides: RideWorkflow;
+  expected: ExpectedTrip;
+  trips: ActiveTrip;
+  zones: ZoneDirectory;
+  notifier: Notifier;
+  clock: Clock;
+  scheduler: Scheduler;
+}
+
+export function tripLink(trip: CurrentTrip): Link {
+  return { riding: links.ride, reserved: links.reservation, none: links.vehicles }[trip.kind]();
+}
+
+const ALREADY: Record<TripInProgress['kind'], string> = {
+  riding: 'Ya tenías un viaje en curso con otro vehículo. Es este.',
+  reserved: 'Ya tenías una reserva activa de otro vehículo. Es esta.',
+};
+
+export interface ClaimContext {
+  /** El vehículo que se ha pedido. */
+  vehicleId: string;
+  notifier: Pick<Notifier, 'ok' | 'error'>;
+  /** Cómo se deja la pantalla. */
+  go(link: Link): void;
+}
+
+/**
+ * Lleva al trayecto conseguido, o al que ya había. Si no se sabe si lo hay, a la pantalla de inicio, que lo comprueba y
+ * permite reintentarlo. Devuelve el error solo si el servicio lo ha rechazado, y entonces la pantalla sigue abierta.
+ */
+export function followClaim(result: ClaimResult, { vehicleId, notifier, go }: ClaimContext): ApiError | null {
+  switch (result.kind) {
+    case 'trip':
+      if (vehicleOf(result.trip) !== vehicleId) {
+        notifier.ok(ALREADY[result.trip.kind]);
+      }
+      go(tripLink(result.trip));
+      return null;
+    case 'unknown':
+      notifier.error(result.error);
+      go(links.home());
+      return null;
+    case 'refused':
+      notifier.error(result.error);
+      return result.error;
+  }
+}
+
+export function vehicleName({ vehicleType, vehicleId }: { vehicleType: VehicleType; vehicleId: string }): string {
+  return `${VEHICLE_TYPE[vehicleType]} ${vehicleId}`;
+}
+
+/** Aviso con su salida para una pantalla que no tiene nada que enseñar. */
+export function nothingHere(message: string, link: Link, label: string): HTMLElement {
+  return h('div', { class: 'trip-empty' }, h('p', {}, message), h('a', { href: link }, label));
+}
+
+export interface TickerOptions {
+  label: string;
+  /** Segundos que se enseñan ahora mismo. */
+  seconds(): number;
+  /** Cada vez que se pinta, para quien tenga que reaccionar a un momento concreto. */
+  onTick?(seconds: number): void;
+  scheduler: Scheduler;
+  signal: AbortSignal;
+}
+
+/** Reloj que cambia cada segundo. `timer` no se anuncia solo: quien usa lector de pantalla lo consulta cuando quiere. */
+export function ticker({ label, seconds, onTick, scheduler, signal }: TickerOptions): HTMLElement {
+  const time = h('span', { class: 'trip-time', role: 'timer', 'aria-label': label });
+  const paint = () => {
+    const now = seconds();
+    replaceChildren(time, stopwatch(now));
+    onTick?.(now);
+  };
+  paint();
+  every(scheduler, { ms: 1000, signal }, paint);
+  return h('p', { class: 'trip-clock' }, h('span', { 'aria-hidden': 'true' }, label), time);
+}

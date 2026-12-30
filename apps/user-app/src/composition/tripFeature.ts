@@ -1,4 +1,44 @@
 /** Feature de vehículos, reserva, viaje y ruta de llegada: aquí se conectan sus flujos y pantallas. */
-import type { FeatureFactory } from './core';
+import { FleetWorkflow, VehicleClaims } from '../application/fleetWorkflow';
+import { ReservationWorkflow } from '../application/reservationWorkflow';
+import { ExpectedTrip, RideWorkflow } from '../application/rideWorkflow';
+import { HttpAvailableVehicles, HttpReservations, HttpRides } from '../infrastructure/tripApis';
+import { links, PATHS } from '../interfaces/ui/routes';
+import { arrivalScreen } from '../interfaces/ui/trip/arrivalView';
+import { reservationScreen } from '../interfaces/ui/trip/reservationView';
+import { rideScreen } from '../interfaces/ui/trip/rideView';
+import '../interfaces/ui/trip/trip.css';
+import type { TripScreens } from '../interfaces/ui/trip/tripPieces';
+import { vehiclesScreen } from '../interfaces/ui/trip/vehiclesView';
+import type { AppCore, FeatureFactory } from './core';
 
-export const tripFeature: FeatureFactory = () => ({ routes: [] });
+export const tripFeature: FeatureFactory = (core) => {
+  const screens = tripScreens(core);
+  return {
+    routes: [
+      { path: PATHS.home, title: 'Tu trayecto', access: 'signed-in', render: (context) => arrivalScreen(screens, context) },
+      { path: PATHS.vehicles, title: 'Vehículos', access: 'signed-in', render: (context) => vehiclesScreen(screens, context) },
+      { path: PATHS.reservation, title: 'Mi reserva', access: 'signed-in', render: (context) => reservationScreen(screens, context) },
+      { path: PATHS.ride, title: 'Mi viaje', access: 'signed-in', render: (context) => rideScreen(screens, context) },
+    ],
+    // Quien sale a mitad de empezar un viaje pasa antes por la pantalla de inicio, que averigua si llegó a empezar.
+    guard: ({ userId }) => (screens.expected.isExpectedBy(userId) ? links.home() : null),
+  };
+};
+
+function tripScreens({ http, clock, scheduler, actions, activeTrip: trips, zones, notifier }: AppCore): TripScreens {
+  const fleet = new FleetWorkflow({ vehicles: new HttpAvailableVehicles(http), trips, clock });
+  const expected = new ExpectedTrip({ trips, clock, scheduler });
+  const claims = new VehicleClaims({ trips, expected, fleet });
+  return {
+    fleet,
+    expected,
+    reservations: new ReservationWorkflow({ reservations: new HttpReservations(http), claims, trips, actions, clock, scheduler }),
+    rides: new RideWorkflow({ rides: new HttpRides(http), claims, trips, actions, scheduler }),
+    trips,
+    zones,
+    notifier,
+    clock,
+    scheduler,
+  };
+}

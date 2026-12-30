@@ -1,0 +1,315 @@
+/** Pantalla de la reserva sobre la app real: cuenta atrás, empezar, cancelar y cómo termina. */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { headersOf, json, problem, settle } from '../../doubles';
+import {
+  activeReservation,
+  activeRide,
+  cancelledReservation,
+  convertedReservation,
+  expiredReservation,
+  finishedRide,
+  page,
+} from '../../fixtures';
+import { openApp, press, type Services } from './tripApp';
+
+const REASON = 'Motivo de la cancelación (opcional)';
+const TEN_MINUTES = 600_000;
+
+const openReservation = (services: Partial<Services> = {}) =>
+  openApp({
+    at: '#/reserva',
+    services: {
+      listReservations: () => json(200, page([activeReservation()])),
+      getReservation: () => json(200, activeReservation()),
+      ...services,
+    },
+  });
+
+describe('an active reservation', () => {
+  it('shows the vehicle, the zone by its name and the time left by the clock of the server', async () => {
+    const { headings, main, clock, time } = await openReservation();
+
+    expect(headings()).toEqual(['H1 Mi reserva', 'H2 Patinete veh-0042']);
+    expect(main().textContent).toContain('Campus de Tafira (ULPGC)');
+    expect(clock()).toBe('10:00');
+    await time.advance(61_000);
+    expect(clock()).toBe('08:59');
+  });
+
+  it('the countdown is not announced every second, only when little is left', async () => {
+    const { main, status, time } = await openReservation();
+    const timer = main().querySelector('[role="timer"]')!;
+
+    expect([timer.getAttribute('aria-live'), timer.closest('[aria-live], [role="status"]')]).toEqual([null, null]);
+    expect(timer.getAttribute('aria-label')).toBe('Tiempo restante');
+    expect(status()).toBe('');
+    await time.advance(TEN_MINUTES - 300_000);
+    expect(status()).toBe('Quedan 5 minutos de reserva.');
+    await time.advance(240_000);
+    expect(status()).toBe('Queda 1 minuto de reserva.');
+  });
+
+  it('opened with little time left, does not claim that there is more', async () => {
+    const { status } = await openReservation({
+      getReservation: () => json(200, activeReservation({ expiresAt: '2026-12-01T09:03:00.000Z' })),
+    });
+
+    expect(status()).toBe('');
+  });
+
+  it('reaching zero does not expire it: the service is asked until it says so', async () => {
+    const { main, clock, status, sent, services, time, root } = await openReservation();
+    const askedBefore = sent('getReservation').length;
+    await time.advance(TEN_MINUTES - 1);
+    expect(sent('getReservation')).toHaveLength(askedBefore);
+
+    await time.advance(1);
+    expect(sent('getReservation')).toHaveLength(askedBefore + 1);
+    expect([clock(), status()]).toEqual(['00:00', 'Se ha agotado el tiempo. Estamos comprobando la reserva…']);
+    expect(main().textContent).not.toContain('ha caducado');
+    services.getReservation = () => json(200, expiredReservation());
+    await time.advance(1000);
+
+    expect(status()).toBe('La reserva ha caducado y el vehículo vuelve a estar libre.');
+    expect(clock()).toBeUndefined();
+    expect(main().querySelector('a[href="#/vehiculos"]')).not.toBeNull();
+    expect(root.querySelector('nav')?.textContent).not.toContain('Mi reserva');
+  });
+
+  it('cancelled by the system says so without its technical reason, and keeps the focus on the screen', async () => {
+    const { main, named, status, services, time } = await openReservation();
+    services.getReservation = () => json(200, cancelledReservation({ cancellationReason: 'SYSTEM_COMPENSATION: ride-9 took it' }));
+    named('Empezar viaje').focus();
+
+    await time.advance(TEN_MINUTES);
+
+    expect(status()).toBe('El sistema ha cancelado la reserva porque el vehículo ha dejado de estar disponible.');
+    expect(main().textContent).not.toContain('SYSTEM_COMPENSATION');
+    expect(document.activeElement).toBe(main().querySelector('.trip-panel'));
+  });
+
+  it('converted into a ride leads to it', async () => {
+    const { address, services, time } = await openReservation();
+    services.getReservation = () => json(200, convertedReservation());
+    services.getRide = () => json(200, activeRide());
+
+    await time.advance(TEN_MINUTES);
+
+    expect(address.read()).toBe('#/viaje');
+  });
+
+  it('converted into a ride already finished leads to its detail', async () => {
+    const { address, services, time } = await openReservation();
+    services.getReservation = () => json(200, convertedReservation());
+    services.getRide = () => json(200, finishedRide());
+
+    await time.advance(TEN_MINUTES);
+
+    expect(address.read()).toBe('#/historial/viajes/ride-0456');
+  });
+
+  it('replaced by another one made elsewhere, shows that one', async () => {
+    const other = activeReservation({ reservationId: 'res-9', vehicleId: 'veh-0009', expiresAt: '2026-12-01T09:20:00.000Z' });
+    const { main, clock, services, time } = await openReservation();
+    services.listReservations = () => json(200, page([other]));
+    services.getReservation = ({ url }) => json(200, url.endsWith('/res-9') ? other : expiredReservation());
+
+    await time.advance(TEN_MINUTES);
+
+    expect(main().querySelector('h2')?.textContent).toBe('Patinete veh-0009');
+    expect(clock()).toBe('10:00');
+  });
+
+  it('if it cannot be checked, says so and lets the person try again', async () => {
+    const { named, notices, status, services, time } = await openReservation();
+    services.getReservation = () => problem(403, 'forbidden');
+    await time.advance(TEN_MINUTES);
+    expect(notices()[0]).toContain('No tienes permiso para hacer esto.');
+    services.getReservation = () => json(200, expiredReservation());
+
+    await press(named('Volver a comprobar'));
+
+    expect(status()).toContain('ha caducado');
+    expect(named('Volver a comprobar')).toBeUndefined();
+  });
+});
+
+describe('coming back to the tab', () => {
+  const visibility = (state: DocumentVisibilityState) => {
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(state);
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+  afterEach(() => vi.restoreAllMocks());
+
+  it('after a while asks for the reservation again', async () => {
+    const { status, services, time } = await openReservation();
+    services.getReservation = () => json(200, cancelledReservation());
+
+    visibility('hidden');
+    await time.advance(30_000);
+    visibility('visible');
+    await settle();
+
+    expect(status()).toBe('La reserva está cancelada.');
+  });
+
+  it('leaving the screen stops watching the tab', async () => {
+    const listen = vi.spyOn(document, 'addEventListener');
+    const { address } = await openReservation();
+    const options = listen.mock.calls.find(([type]) => type === 'visibilitychange')?.[2] as AddEventListenerOptions;
+    expect(options.signal?.aborted).toBe(false);
+
+    address.goTo('#/historial');
+    await settle();
+
+    expect(options.signal?.aborted).toBe(true);
+  });
+
+  it('at once, or after leaving the screen, asks nothing', async () => {
+    const { address, sent, time } = await openReservation();
+    const asked = sent('getReservation').length;
+
+    visibility('hidden');
+    await time.advance(29_000);
+    visibility('visible');
+    await settle();
+    expect(sent('getReservation')).toHaveLength(asked);
+    visibility('hidden');
+    address.goTo('#/historial');
+    await time.advance(60_000);
+    visibility('visible');
+    await settle();
+
+    expect(sent('getReservation')).toHaveLength(asked);
+  });
+});
+
+describe('starting the ride', () => {
+  it('sends the reservation once and replaces this screen by the ride', async () => {
+    const { named, sent, address, services } = await openReservation();
+    services.startRide = () => json(201, activeRide());
+    services.getRide = () => json(200, activeRide());
+    const button = named('Empezar viaje');
+
+    button.click();
+    button.click();
+    await settle();
+
+    expect(sent('startRide').map(({ init }) => JSON.parse(String(init.body)))).toEqual([{ vehicleId: 'veh-0042', reservationId: 'res-0123' }]);
+    expect(address.history).toEqual(['#/viaje']);
+  });
+
+  it('a reservation that is no longer valid shows what became of it', async () => {
+    const { named, status, notices, services } = await openReservation();
+    services.startRide = () => problem(409, 'invalid-state-transition', { currentState: 'EXPIRED', action: 'START_RIDE' });
+    services.getReservation = () => json(200, expiredReservation());
+
+    await press(named('Empezar viaje'));
+
+    expect(notices()[0]).toContain('Esa acción ya no es posible');
+    expect(status()).toContain('ha caducado');
+  });
+
+  it('a vehicle that cannot be used leaves the reservation there, to cancel it', async () => {
+    const { named, notices, address, services } = await openReservation();
+    services.startRide = () => problem(409, 'vehicle-not-available', { vehicleId: 'veh-0042', currentState: 'LOW_BATTERY' });
+
+    await press(named('Empezar viaje'));
+
+    expect(notices()[0]).toContain('Ese vehículo ya no está disponible.');
+    expect(address.read()).toBe('#/reserva');
+    expect(named('Cancelar reserva')).toMatchObject({ disabled: false });
+  });
+});
+
+describe('cancelling', () => {
+  it.each([
+    ['', undefined],
+    ['   ', undefined],
+    ['  Llueve  ', { reason: 'Llueve' }],
+  ])('with the reason «%s» sends %j and goes back to the vehicles', async (written, body) => {
+    const { named, labelled, sent, address, notices, root, services } = await openReservation();
+    // El listado va con retraso y la sigue dando por activa; la lectura por id, no.
+    services.cancelReservation = () => {
+      services.getReservation = () => json(200, cancelledReservation());
+      return json(200, cancelledReservation());
+    };
+    labelled(REASON).value = written;
+
+    await press(named('Cancelar reserva'));
+
+    const [call] = sent('cancelReservation');
+    expect(call.init.body && JSON.parse(String(call.init.body))).toEqual(body);
+    expect(headersOf(call)['Idempotency-Key']).toBeTruthy();
+    expect(address.read()).toBe('#/vehiculos');
+    expect(notices()[0]).toContain('Reserva cancelada.');
+    expect(root.querySelector('nav')?.textContent).not.toContain('Mi reserva');
+  });
+
+  it.each([
+    ['x'.repeat(281), '280'],
+    ['SYSTEM_COMPENSATION: ride-9', 'Ese motivo está reservado para el sistema'],
+  ])('the reason «%s», which the service would reject, is explained in its field and not sent', async (reason, explanation) => {
+    const { main, named, labelled, sent } = await openReservation();
+    labelled(REASON).value = reason;
+
+    await press(named('Cancelar reserva'));
+
+    expect(sent('cancelReservation')).toEqual([]);
+    expect(labelled(REASON).getAttribute('aria-invalid')).toBe('true');
+    expect(main().querySelector('#reservation-reason-error')?.textContent).toContain(explanation);
+    expect(document.activeElement).toBe(labelled(REASON));
+  });
+
+  it('when it is no longer active, goes to the ride it became', async () => {
+    const { named, address, services } = await openReservation();
+    services.cancelReservation = () => problem(409, 'invalid-state-transition', { currentState: 'CONVERTED', action: 'CANCEL' });
+    services.getReservation = () => json(200, convertedReservation());
+    services.getRide = () => json(200, activeRide());
+
+    await press(named('Cancelar reserva'));
+
+    expect(address.read()).toBe('#/viaje');
+  });
+
+  it('when it had expired, says so', async () => {
+    const { named, status, services } = await openReservation();
+    services.cancelReservation = () => problem(409, 'invalid-state-transition', { currentState: 'EXPIRED', action: 'CANCEL' });
+    services.getReservation = () => json(200, expiredReservation());
+
+    await press(named('Cancelar reserva'));
+
+    expect(status()).toContain('ha caducado');
+  });
+});
+
+describe('without an active reservation', () => {
+  it('says so, with a way out', async () => {
+    const { main, named, notices } = await openApp({ at: '#/reserva' });
+
+    expect(main().textContent).toContain('No tienes ninguna reserva activa.');
+    expect(named('Buscar un vehículo').getAttribute('href')).toBe('#/vehiculos');
+    expect(notices()).toEqual([]);
+  });
+
+  it('during a ride leads to it, even if the reservation is still ACTIVE', async () => {
+    const { address } = await openReservation({
+      listRides: () => json(200, page([activeRide()])),
+      getRide: () => json(200, activeRide()),
+    });
+
+    expect(address.read()).toBe('#/viaje');
+  });
+});
+
+it('leaving stops the clock, the checks and the requests', async () => {
+  const { address, calls, screenTasks, time } = await openReservation();
+  address.goTo('#/historial');
+  await settle();
+  const before = calls.length;
+
+  await time.advance(TEN_MINUTES + 60_000);
+
+  expect(calls).toHaveLength(before);
+  expect(screenTasks()).toBe(0);
+});
