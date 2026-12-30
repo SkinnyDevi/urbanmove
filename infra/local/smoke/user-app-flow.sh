@@ -239,14 +239,16 @@ assert_problem 409 active-reservation-exists "second POST /reservations"
 assert_eq "$(json_field existingReservationId)" "$RESERVATION" "existingReservationId"
 echo "    -> 409 (existingReservationId=${RESERVATION})"
 
-echo "7/13 POST /rides con ${RESERVATION} y espera de CONVERTED (timeout=${POLL_TIMEOUT_SECONDS}s)"
+echo "7/13 POST /rides con ${RESERVATION} y espera de CONVERTED y de IN_USE (timeout=${POLL_TIMEOUT_SECONDS}s)"
 post_with_key "/rides/rides" "$(uuid4)" "{\"vehicleId\":\"${VEHICLE}\",\"reservationId\":\"${RESERVATION}\"}"
 assert_created "POST /rides"
 assert_eq "$(json_field status)" "ACTIVE" "ride status"
 RIDE="$(json_field rideId)"
 wait_for "/reservations/reservations/${RESERVATION}" "${RESERVATION} to be CONVERTED" has_status CONVERTED
 assert_eq "$(json_field rideId)" "$RIDE" "rideId of the converted reservation"
-echo "    -> ${RIDE} ACTIVE y ${RESERVATION} CONVERTED"
+# Si availability recibiera el fin del viaje antes que el inicio, el vehículo se quedaría en uso.
+wait_for "/availability/availability/vehicles/${VEHICLE}" "${VEHICLE} to be IN_USE" has_status IN_USE
+echo "    -> ${RIDE} ACTIVE, ${RESERVATION} CONVERTED y ${VEHICLE} IN_USE"
 
 echo "8/13 Segundo viaje -> 409 active-ride-exists"
 post_with_key "/rides/rides" "$(uuid4)" "{\"vehicleId\":\"${OTHER_VEHICLE}\"}"
