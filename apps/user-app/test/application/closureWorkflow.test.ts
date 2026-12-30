@@ -113,6 +113,16 @@ describe('closing the account', () => {
   });
 });
 
+describe('an account that is no longer there', () => {
+  it('counts as closed, and the user is not left waiting for it', async () => {
+    const { closure, log, isPending } = setUp({ close: [failure(404, 'not-found')] });
+
+    expect(await closure.close(user)).toEqual({ kind: 'closed' });
+    expect(log.at(-1)).toBe('session: account-closed');
+    expect(isPending()).toBe(false);
+  });
+});
+
 describe('with an active reservation', () => {
   it('cancels it first and looks again', async () => {
     const { closure, log } = setUp({ trips: [RESERVED, FREE], cancels: [CANCELLED] });

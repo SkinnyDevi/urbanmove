@@ -100,7 +100,10 @@ export class ClosureWorkflow {
       if (error instanceof ApiError && error.problem.kind === 'last-admin') {
         return { kind: 'last-admin', profileErased: true, correlationId: error.correlationId };
       }
-      throw error;
+      // Según el contrato, 404 es que la cuenta no existe: no queda nada que cerrar.
+      if (!(error instanceof ApiError && error.status === 404)) {
+        throw error;
+      }
     }
     marks.clear(userId);
     session.close('account-closed');
