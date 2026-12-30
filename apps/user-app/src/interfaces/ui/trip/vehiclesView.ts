@@ -1,5 +1,5 @@
 /** Pantalla de vehículos: los que están libres, por zona y tipo, y lo que se puede hacer con cada uno. */
-import type { CurrentTrip } from '../../../application/activeTrip';
+import { vehicleOf, type CurrentTrip } from '../../../application/activeTrip';
 import type { ClaimOptions, ClaimResult } from '../../../application/vehicleClaims';
 import { abortableWithin } from '../../../application/waiting';
 import { VEHICLE_TYPES, type VehicleAvailability } from '../../../domain/fleet';
@@ -121,7 +121,7 @@ class VehiclesView {
     };
     return h(
       'li',
-      { class: 'card' },
+      { class: 'card', 'data-vehicle': vehicleId },
       h('header', {}, h('h2', {}, name), vehicle.batteryLow && h('span', { class: 'badge badge-warn' }, 'Batería baja')),
       details([['Zona', zoneLabel(zones, vehicle.zoneId, signal)]]),
       h('div', { class: 'actions' }, actionButton(reserve, name), actionButton(start, name)),
@@ -151,12 +151,30 @@ class VehiclesView {
     );
   }
 
+  /** La lista ha podido llegar antes de saber que el vehículo es el del trayecto en marcha: ya no se puede pedir. */
+  private removeCard(vehicleId: string | null): void {
+    const cards = [...this.results.querySelectorAll<HTMLElement>('[data-vehicle]')];
+    const card = cards.find(({ dataset }) => dataset.vehicle === vehicleId);
+    if (!card) {
+      return;
+    }
+    const hadFocus = card.contains(document.activeElement);
+    card.remove();
+    if (hadFocus) {
+      this.results.focus();
+    }
+    if (cards.length === 1) {
+      this.refresh();
+    }
+  }
+
   /** Lo que se empezó en otro dispositivo, o se pidió justo antes de salir de una pantalla, puede no saberse todavía. */
   private watchTrip(): void {
     const { trips } = this.screens;
     const { signal, session } = this.context;
     let shown: CurrentTrip['kind'] | null = null;
     const paint = (trip: CurrentTrip) => {
+      this.removeCard(vehicleOf(trip));
       if (trip.kind === shown) {
         return;
       }

@@ -112,6 +112,55 @@ describe('the list of vehicles', () => {
   });
 });
 
+describe('a trip that is found when the list is already there', () => {
+  const found = { getReservation: () => json(200, activeReservation()) };
+  const reservedLater = async (items = [vehicle(), vehicle({ vehicleId: 'veh-0050' })]) => {
+    let answer: (response: Response) => void = () => undefined;
+    const app = await openApp({
+      services: {
+        ...found,
+        listVehicleAvailability: () => json(200, page(items)),
+        listReservations: () => new Promise<Response>((resolve) => (answer = resolve)),
+      },
+    });
+    const isFound = async () => {
+      app.services.listReservations = () => json(200, page([activeReservation()]));
+      answer(json(200, page([activeReservation()])));
+      await settle();
+    };
+    return { app, isFound };
+  };
+
+  it('its vehicle is no longer offered, and the focus is not lost', async () => {
+    const { app, isFound } = await reservedLater();
+    expect(cards(app)).toEqual(['Patinete veh-0042', 'Patinete veh-0050']);
+    app.named(RESERVE).focus();
+
+    await isFound();
+
+    expect(cards(app)).toEqual(['Patinete veh-0050']);
+    expect(document.activeElement).toBe(app.main().querySelector('section[aria-label="Vehículos disponibles"]'));
+    expect(app.sent('listVehicleAvailability')).toHaveLength(1);
+  });
+
+  it('the focus stays where it was if it was somewhere else', async () => {
+    const { app, isFound } = await reservedLater();
+    app.labelled('Zona').focus();
+
+    await isFound();
+
+    expect(document.activeElement).toBe(app.labelled('Zona'));
+  });
+
+  it('if it was the only one, asks again and says that there is none', async () => {
+    const { app, isFound } = await reservedLater([vehicle()]);
+
+    await isFound();
+
+    expect(app.main().textContent).toContain('Ahora mismo no hay vehículos libres con estos filtros.');
+  });
+});
+
 describe('reserving from the list', () => {
   it('a double click reserves once, with an idempotency key, and opens the reservation', async () => {
     const { named, sent, address, root, services } = await openApp();
