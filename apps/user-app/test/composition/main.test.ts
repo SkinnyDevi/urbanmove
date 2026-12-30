@@ -1,6 +1,5 @@
 /** La app de verdad, con sus tres features juntas: una dirección repetida o un fallo al arrancar se ven aquí. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { settle } from '../doubles';
 
 describe('main', () => {
   beforeEach(() => {
@@ -15,9 +14,9 @@ describe('main', () => {
     document.body.append(root);
 
     await import('../../src/main');
-    await settle();
 
-    expect(root.querySelector('main h1')).not.toBeNull();
+    // Es el navegador quien avisa de la redirección, y jsdom lo hace con un temporizador de verdad.
+    await vi.waitFor(() => expect(root.querySelector('main h1')).not.toBeNull());
     expect(root.querySelector('nav')?.hidden).toBe(true);
   });
 
