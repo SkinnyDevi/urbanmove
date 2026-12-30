@@ -53,7 +53,7 @@ export class HttpClient {
       try {
         return await this.once<T>(request, token, correlationId);
       } catch (error) {
-        if (!(error instanceof ApiError) || !error.isTransient() || attempt >= attempts) {
+        if (!(error instanceof ApiError) || !canRetry(error) || attempt >= attempts) {
           throw error;
         }
         await sleep(this.deps.scheduler, this.pauseAfter(attempt, error), request.signal);
@@ -123,8 +123,12 @@ export class HttpClient {
   }
 }
 
+function canRetry(error: ApiError): boolean {
+  return error.isTransient() && retryAfterMs(error) <= MAX_RETRY_AFTER_MS;
+}
+
 function retryAfterMs(error: ApiError): number {
-  return Math.min((error.retryAfterSeconds ?? 0) * 1000, MAX_RETRY_AFTER_MS);
+  return (error.retryAfterSeconds ?? 0) * 1000;
 }
 
 /** Equivocarse de contraseña también es un 401, pero no significa que el token haya dejado de valer. */

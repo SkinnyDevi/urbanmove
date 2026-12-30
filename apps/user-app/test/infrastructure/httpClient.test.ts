@@ -185,6 +185,14 @@ describe('retries', () => {
     await expect(result).resolves.toBe('ok');
   });
 
+  it('when Retry-After asks for more than five seconds the error is shown at once', async () => {
+    const { http, calls, time } = httpClient([downFor('6')]);
+
+    await expect(http.send(GET)).rejects.toMatchObject({ status: 503, retryAfterSeconds: 6 });
+    expect(calls).toHaveLength(1);
+    expect(time.pendingTasks()).toBe(0);
+  });
+
   it.each([['another-token'], [null]])('is never signed with the token of another session (%s)', async (token) => {
     const { http, calls, time, session } = httpClient([down(), json(200, {})]);
 
