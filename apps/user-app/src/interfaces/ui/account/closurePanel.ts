@@ -2,9 +2,10 @@
 import type { ClosureResult, ClosureStep, ClosureWorkflow } from '../../../application/closureWorkflow';
 import type { Session } from '../../../domain/session';
 import { h, replaceChildren, type Child } from '../dom';
-import type { Notifier } from '../notifier';
+import { submit } from '../forms';
+import { supportCode, type Notifier } from '../notifier';
 import { links } from '../routes';
-import { formAlert, submitFor, supportCode } from './formFeedback';
+import { formAlert } from './formAlert';
 
 export interface ClosureOffer {
   title: string;
@@ -94,7 +95,7 @@ export class ClosurePanel {
 
   private send<T>(task: () => Promise<T>): Promise<T | undefined> {
     this.alert.clear();
-    return submitFor({ form: this.element, fields: {}, notifier: this.options.notifier }, task);
+    return submit({ form: this.element, fields: {}, notifier: this.options.notifier }, task);
   }
 }
 
@@ -133,7 +134,7 @@ function explanationOf(result: ClosureResult): Child[] {
     case 'last-admin':
       return [
         h('p', {}, result.profileErased ? LAST_ADMIN_WITHOUT_PROFILE : LAST_ADMIN),
-        result.correlationId !== undefined && supportCode(result.correlationId),
+        supportCode(result.correlationId),
       ];
   }
 }

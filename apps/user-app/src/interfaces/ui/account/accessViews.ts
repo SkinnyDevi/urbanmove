@@ -3,11 +3,11 @@ import type { AccessWorkflow } from '../../../application/accessWorkflow';
 import { ApiError, UserFacingError } from '../../../application/apiError';
 import { emailProblem, fullNameProblem, passwordProblem } from '../../../domain/account';
 import { h } from '../dom';
-import { allValid, createForm, field, type Field } from '../forms';
+import { allValid, createForm, field, submit, type Field } from '../forms';
 import type { Notifier } from '../notifier';
 import { links, type ScreenContext } from '../routes';
 import './account.css';
-import { formAlert, submitFor } from './formFeedback';
+import { formAlert } from './formAlert';
 
 export interface AccessScreen {
   access: AccessWorkflow;
@@ -28,7 +28,7 @@ export function loginView({ access, notifier }: AccessScreen, { signal }: Screen
     if (!allValid([[email, emailProblem(credentials.email)], [password, missingPassword]])) {
       return;
     }
-    const result = await submitFor({ form, fields: { email, password }, notifier }, () => access.logIn(credentials, { signal }));
+    const result = await submit({ form, fields: { email, password }, notifier }, () => access.logIn(credentials, { signal }));
     if (result?.kind === 'refused') {
       alert.showError(result.reason);
       // Con otra contraseña puede ir bien; si es la cuenta la que no sirve, no hay nada que corregir aquí.
@@ -58,7 +58,7 @@ export function registerView({ access, notifier }: AccessScreen, { signal, navig
     if (!valid) {
       return;
     }
-    const result = await submitFor({ form, fields, notifier }, () => access.signUp(registration, { signal }));
+    const result = await submit({ form, fields, notifier }, () => access.signUp(registration, { signal }));
     if (result?.kind === 'email-taken') {
       email.showError(result.reason.userMessage());
       email.control.focus();

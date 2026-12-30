@@ -5,11 +5,11 @@ import { fullNameProblem } from '../../../domain/account';
 import type { VehicleType, Zone } from '../../../domain/fleet';
 import { phoneProblem, type EditableProfile, type Profile } from '../../../domain/profile';
 import { h, replaceChildren, select } from '../dom';
-import { allValid, createForm, field } from '../forms';
+import { allValid, createForm, field, submit } from '../forms';
 import { VEHICLE_TYPE } from '../labels';
 import { loadable } from '../loading';
-import type { Notifier } from '../notifier';
-import { formAlert, submitFor, supportCode } from './formFeedback';
+import { supportCode, type Notifier } from '../notifier';
+import { formAlert } from './formAlert';
 
 export interface ProfileFormOptions {
   profile: Profile;
@@ -47,7 +47,7 @@ export function profileForm({ profile, workflow, zones, notifier, signal }: Prof
     if (!allValid([[fields.fullName, fullNameProblem(desired.fullName)], [fields.phone, phoneError]])) {
       return;
     }
-    const result = await submitFor({ form, fields, notifier }, () => workflow.save(current, desired, { signal }));
+    const result = await submit({ form, fields, notifier }, () => workflow.save(current, desired, { signal }));
     if (result?.kind === 'unchanged') {
       notifier.ok('No hay cambios que guardar.');
     } else if (result) {

@@ -1,7 +1,6 @@
-/** Lo que los formularios de la cuenta añaden al envío común: su resultado y un aviso dentro del propio formulario. */
+/** Aviso dentro del propio formulario, para lo que se explica mejor junto a los campos que arriba de la página. */
 import { h, replaceChildren, type Child } from '../dom';
-import { submit, type Submission } from '../forms';
-import { explain } from '../notifier';
+import { explain, supportCode } from '../notifier';
 
 export interface FormAlert {
   element: HTMLElement;
@@ -21,22 +20,9 @@ export function formAlert(): FormAlert {
     showError: (error, ...more) => {
       const notice = explain(error);
       if (notice) {
-        show(h('p', {}, notice.message), ...more, notice.correlationId ? supportCode(notice.correlationId) : null);
+        show(h('p', {}, notice.message), ...more, supportCode(notice.correlationId));
       }
     },
     clear: () => show(),
   };
-}
-
-export function supportCode(correlationId: string): HTMLElement {
-  return h('small', {}, `Código para soporte: ${correlationId}`);
-}
-
-/** Como `submit`, pero devuelve lo que ha respondido el envío; undefined si ha fallado, y entonces ya se ha enseñado. */
-export async function submitFor<T>(submission: Submission, send: () => Promise<T>): Promise<T | undefined> {
-  let result: T | undefined;
-  await submit(submission, async () => {
-    result = await send();
-  });
-  return result;
 }
