@@ -47,27 +47,30 @@ export function loadable<T>({ load, render, signal }: Loadable<T>): HTMLElement 
 export function pagedList<T>({ page, item, empty, signal }: PagedList<T>): HTMLElement {
   const list = h('ul', { class: 'list', tabindex: -1 });
   let cursor: string | undefined;
-  const nextItems = async (): Promise<T[]> => {
-    for (let visited = 0; visited < MAX_EMPTY_PAGES; visited++) {
-      const { items, nextCursor } = await page(cursor, { signal });
-      cursor = nextCursor ?? undefined;
-      if (items.length > 0 || cursor === undefined) {
-        return items;
+  const nextPage = async (): Promise<Page<T>> => {
+    for (let visited = 1; ; visited++) {
+      const found = await page(cursor, { signal });
+      if (found.items.length > 0 || !found.nextCursor || visited === MAX_EMPTY_PAGES) {
+        return found;
       }
+      // No tiene nada que pintar, así que se puede dar por vista: si falla la siguiente, se reintenta esa.
+      cursor = found.nextCursor;
     }
-    return [];
   };
-  const add = (items: T[]): Loaded => {
+  const add = ({ items, nextCursor }: Page<T>): Loaded => {
     const added = items.map(item);
     added.forEach((element) => element.setAttribute('tabindex', '-1'));
     list.append(...added);
-    const hasMore = cursor !== undefined;
+    const hasMore = Boolean(nextCursor);
     const nothing = hasMore ? 'De momento no aparece nada. Puedes seguir buscando.' : empty;
-    return { message: list.children.length === 0 ? nothing : '', hasMore, focus: added[0] ?? list };
+    const message = list.children.length === 0 ? nothing : '';
+    // Al final: si un elemento no se puede pintar, al reintentar se vuelve a pedir esta misma página.
+    cursor = nextCursor ?? undefined;
+    return { message, hasMore, focus: added[0] ?? list };
   };
   return loadingArea(list, signal, async () => {
-    const items = await nextItems();
-    return () => add(items);
+    const found = await nextPage();
+    return () => add(found);
   });
 }
 

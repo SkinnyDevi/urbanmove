@@ -207,6 +207,19 @@ describe('paged list', () => {
     expect(requests.map(({ cursor }) => cursor)).toEqual([undefined, 'c1', 'c2']);
   });
 
+  it('a failure after some empty pages is retried from the one that failed', async () => {
+    const { element, requests, answer, press } = open();
+    await answer(page<string>([], 'c1'));
+    requests[1].fail(down());
+    await settle();
+
+    await press();
+    await answer(page(['a']));
+
+    expect(seen(element).items).toEqual(['a']);
+    expect(requests.map(({ cursor }) => cursor)).toEqual([undefined, 'c1', 'c1']);
+  });
+
   it('after many empty pages asks before going on, without saying that there is nothing', async () => {
     let requests = 0;
     const element = pagedList({
@@ -234,5 +247,34 @@ describe('paged list', () => {
 
     expect(seen(element)).toEqual({ status: '', button: null, items: ['a', 'b'] });
     expect(requests.map(({ cursor }) => cursor)).toEqual([undefined, 'c1', 'c1']);
+  });
+
+  it('a page that cannot be painted is neither lost nor repeated when it is retried', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const cursors: Array<string | undefined> = [];
+    let broken = true;
+    const element = pagedList({
+      page: async (cursor) => (cursors.push(cursor), cursor === undefined ? page(['a', 'b'], 'c1') : page(['c'])),
+      item: (name: string) => {
+        if (name === 'b' && broken) {
+          throw new TypeError('bug');
+        }
+        return h('li', {}, name);
+      },
+      empty: 'No hay nada.',
+      signal: new AbortController().signal,
+    });
+    await settle();
+    expect(seen(element)).toMatchObject({ button: 'Reintentar', items: [] });
+
+    broken = false;
+    element.querySelector('button')?.click();
+    await settle();
+    element.querySelector('button')?.click();
+    await settle();
+
+    expect(seen(element).items).toEqual(['a', 'b', 'c']);
+    expect(cursors).toEqual([undefined, undefined, 'c1']);
+    logged.mockRestore();
   });
 });
