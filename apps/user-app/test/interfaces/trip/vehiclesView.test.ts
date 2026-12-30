@@ -286,6 +286,27 @@ describe('starting a ride from the list', () => {
     expect(main().querySelector('h1')?.textContent).toBe('Mi viaje');
   });
 
+  it('the error goes away once the ride is found, but stays if there is none', async () => {
+    const openInDoubt = async () => {
+      const app = await openApp({ services: { startRide: () => problem(409, 'concurrent-update') } });
+      app.services.listRides = () => problem(400, 'validation');
+      await press(app.named(START));
+      expect(app.notices()).toHaveLength(1);
+      return app;
+    };
+    const found = await openInDoubt();
+    found.services.listRides = () => json(200, page([activeRide()]));
+    found.services.getRide = () => json(200, activeRide());
+    await press(found.named('Reintentar'));
+    expect([found.address.read(), found.notices()]).toEqual(['#/viaje', []]);
+
+    const missing = await openInDoubt();
+    missing.services.listRides = () => json(200, page([]));
+    await press(missing.named('Reintentar'));
+    await missing.time.advance(8000);
+    expect([missing.address.read(), missing.notices().length]).toEqual(['#/vehiculos', 1]);
+  });
+
   it('leaving halfway cancels everything and goes first through the arrival screen, which finds the ride', async () => {
     const { named, sent, address, services, time } = await openApp();
     services.startRide = hangingReply;
