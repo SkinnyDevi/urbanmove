@@ -52,7 +52,11 @@ export class Shell {
     const target = TRIP_LINK[trip.kind];
     this.tripItem.hidden = target === null;
     this.tripLink.textContent = target?.label ?? '';
-    this.tripLink.setAttribute('href', target?.link ?? links.home());
+    if (target) {
+      this.tripLink.setAttribute('href', target.link);
+    } else {
+      this.tripLink.removeAttribute('href');
+    }
     this.markCurrent(this.path);
   }
 

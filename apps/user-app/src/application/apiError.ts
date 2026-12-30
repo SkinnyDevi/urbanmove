@@ -57,6 +57,8 @@ export class UserFacingError extends Error {}
 export interface ErrorNotice {
   message: string;
   correlationId?: string;
+  /** No es un fallo previsto sino de programación: además de enseñarlo, tiene que llegar a la consola. */
+  unexpected?: boolean;
 }
 
 /** Qué enseñar de un error, o null si no hay nada que decir (cancelación, o sesión cerrada, que ya tiene su aviso). */
@@ -70,5 +72,5 @@ export function errorNotice(error: unknown): ErrorNotice | null {
   if (error instanceof UserFacingError || error instanceof InvalidSessionError) {
     return { message: error.message };
   }
-  return { message: 'Ha ocurrido un error inesperado.' };
+  return { message: 'Ha ocurrido un error inesperado.', unexpected: true };
 }

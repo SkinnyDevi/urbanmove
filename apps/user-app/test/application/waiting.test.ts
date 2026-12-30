@@ -96,6 +96,22 @@ describe('zone directory', () => {
     await expect(zones.all()).resolves.toEqual([zone()]);
   });
 
+  it('forgotten, it asks again, and the late failure of the old request does not undo the new one', async () => {
+    const requests: Array<{ resolve: (zones: Zone[]) => void; reject: (error: Error) => void }> = [];
+    const zones = new ZoneDirectory({ all: () => new Promise((resolve, reject) => requests.push({ resolve, reject })) });
+    const old = zones.all();
+
+    zones.forget();
+    const current = zones.all();
+    requests[0].reject(new Error('session over'));
+    await expect(old).rejects.toThrow('session over');
+    requests[1].resolve([zone()]);
+
+    await expect(current).resolves.toEqual([zone()]);
+    await zones.all();
+    expect(requests).toHaveLength(2);
+  });
+
   it('a screen that leaves does not cancel the request the others are waiting for', async () => {
     let answer: (zones: Zone[]) => void = () => undefined;
     const zones = new ZoneDirectory({ all: () => new Promise((resolve) => (answer = resolve)) });

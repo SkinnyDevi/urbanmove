@@ -1,4 +1,4 @@
-/** Catálogo de zonas en memoria: se pide una vez para toda la app y se vuelve a pedir solo si falló. */
+/** Catálogo de zonas en memoria: se pide una vez por sesión y se vuelve a pedir solo si falló. */
 import type { Zone } from '../domain/fleet';
 import type { RequestOptions } from './ports/devicePorts';
 import type { ZoneCatalog } from './ports/tripPorts';
@@ -11,11 +11,23 @@ export class ZoneDirectory {
 
   /** La señal hace que quien llama deje de esperar, sin cancelar la petición que comparten las demás pantallas. */
   all({ signal }: RequestOptions = {}): Promise<Zone[]> {
-    this.loading ??= this.catalog.all().catch((error: unknown) => {
-      this.loading = null;
+    this.loading ??= this.load();
+    return abandonable(this.loading, signal);
+  }
+
+  /** Al cambiar de sesión: la petición en marcha va firmada con el token de la anterior, y nadie más debe esperarla. */
+  forget(): void {
+    this.loading = null;
+  }
+
+  private load(): Promise<Zone[]> {
+    const loading = this.catalog.all().catch((error: unknown) => {
+      if (this.loading === loading) {
+        this.loading = null;
+      }
       throw error;
     });
-    return abandonable(this.loading, signal);
+    return loading;
   }
 }
 

@@ -1,5 +1,6 @@
 /** La app entera con un navegador falso: sesión, navegación y cómo aporta una feature sus pantallas. */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../../src/application/apiError';
 import { startApp } from '../../src/composition/app';
 import { browserPlatform, createCore, type AppCore, type Feature, type Platform } from '../../src/composition/core';
 import { TolerantStorage, StoredClosureMarks, StoredToken } from '../../src/infrastructure/browserStorage';
@@ -185,6 +186,92 @@ describe('app', () => {
     await settle();
 
     expect(nav()).not.toContain('Mi viaje');
+  });
+});
+
+describe('when the session changes', () => {
+  const NEXT_USER = 'usr-0008';
+  const userOf = (call: Call) => JSON.parse(atob(headersOf(call).Authorization.split('.')[1])).sub as string;
+  const reopen = (core: AppCore, how: 'after closing' | 'over the open one') => {
+    if (how === 'after closing') {
+      core.session.close('logout');
+    }
+    core.session.open(jwt({ sub: NEXT_USER }));
+  };
+
+  beforeEach(() => sessionStorage.clear());
+
+  describe.each(['after closing', 'over the open one'] as const)('%s', (how) => {
+    it('the trip search of the previous person is cancelled and shows nothing to the next one', async () => {
+      const { install, core, nav, calls } = start({
+        saved: jwt(),
+        backend: (call) => (userOf(call) === USER_ID ? riding(call) : idle(call)),
+      });
+      install();
+      const [search] = calls;
+
+      reopen(core, how);
+      await settle();
+
+      expect(userOf(search)).toBe(USER_ID);
+      expect(search.init.signal?.aborted).toBe(true);
+      expect(core.activeTrip.known()).toEqual({ kind: 'none' });
+      expect(nav()).not.toContain('Mi viaje');
+    });
+
+    it('the active trip of the previous person is gone at once', async () => {
+      const { install, core, nav } = start({ saved: jwt(), backend: riding });
+      install();
+      await settle();
+      expect(nav()).toContain('Mi viaje');
+
+      reopen(core, how);
+
+      expect(nav()).not.toContain('Mi viaje');
+    });
+
+    it('an idempotency key left in doubt is not reused by the next person', async () => {
+      const { install, core } = start({ saved: jwt() });
+      install();
+      const keys: string[] = [];
+      const reserve = (key: string) => {
+        keys.push(key);
+        return keys.length === 1 ? Promise.reject(ApiError.network('c', 'timeout')) : Promise.resolve('done');
+      };
+      await expect(core.actions.run({ name: 'reserve' }, reserve)).rejects.toThrow(ApiError);
+
+      reopen(core, how);
+      await core.actions.run({ name: 'reserve' }, reserve);
+
+      expect(new Set(keys).size).toBe(2);
+    });
+
+    it('the zones are asked for again, with the new session', async () => {
+      const { install, core, calls } = start({ saved: jwt(), backend: () => json(200, { items: [], nextCursor: null }) });
+      install();
+      await core.zones.all();
+
+      reopen(core, how);
+      await core.zones.all();
+
+      expect(calls.filter(({ url }) => url.startsWith('/api/zones')).map(userOf)).toEqual([USER_ID, NEXT_USER]);
+    });
+  });
+
+  it('a bug while looking for the trip reaches the console, unlike a service that is down', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const bug = new TypeError('x is undefined');
+
+    start({ saved: jwt(), backend: () => problem(400, 'validation') }).install();
+    await settle();
+    expect(logged).not.toHaveBeenCalled();
+    const broken = start({ saved: jwt() });
+    broken.core.activeTrip.current = () => Promise.reject(bug);
+    broken.install();
+    await settle();
+
+    expect(logged.mock.calls).toEqual([[bug]]);
+    logged.mockRestore();
   });
 });
 

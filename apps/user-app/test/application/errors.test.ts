@@ -97,11 +97,11 @@ describe('what the user reads', () => {
     });
   });
 
-  it('shows as they are the messages written by the app, and hides any other error', () => {
+  it('shows as they are the messages written by the app, and marks any other error as unexpected', () => {
     expect(errorNotice(new UserFacingError('Elige una zona'))).toEqual({ message: 'Elige una zona' });
     expect(errorNotice(new InvalidSessionError('El token no sirve'))).toEqual({ message: 'El token no sirve' });
-    expect(errorNotice(new TypeError('x is undefined'))).toEqual({ message: 'Ha ocurrido un error inesperado.' });
-    expect(errorNotice('boom')).toEqual({ message: 'Ha ocurrido un error inesperado.' });
+    expect(errorNotice(new TypeError('x is undefined'))).toEqual({ message: 'Ha ocurrido un error inesperado.', unexpected: true });
+    expect(errorNotice('boom')).toEqual({ message: 'Ha ocurrido un error inesperado.', unexpected: true });
   });
 });
 

@@ -1,5 +1,5 @@
 /** Piezas de la interfaz: DOM seguro, avisos, campos accesibles, bloqueo durante un envío y formatos. */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, CancelledError, UserFacingError } from '../../src/application/apiError';
 import { h, replaceChildren, select } from '../../src/interfaces/ui/dom';
 import { allValid, field, whileBusy } from '../../src/interfaces/ui/forms';
@@ -70,6 +70,18 @@ describe('notifier', () => {
     notifier.error(new ApiError({ status: 401, problem: { kind: 'unauthorized' }, correlationId: 'c', closedSession: true }));
 
     expect(text()).toBe('');
+  });
+
+  it('leaves an unexpected error in the console, besides the notice', () => {
+    const { notifier, text } = setUp();
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const bug = new TypeError('x is undefined');
+
+    notifier.error(bug);
+
+    expect(text()).toContain('Ha ocurrido un error inesperado.');
+    expect(logged).toHaveBeenCalledWith(bug);
+    logged.mockRestore();
   });
 
   it('guards a task by showing its error', async () => {
