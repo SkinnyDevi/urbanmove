@@ -68,17 +68,18 @@ export interface Submission {
 /**
  * Envía el formulario con sus controles bloqueados, sin los errores ni los avisos del intento anterior, y enseña el error, si
  * lo hay: los datos que rechaza el servicio, en sus campos; cualquier otra cosa, o si rechaza algo que no está en el
- * formulario, en un aviso.
+ * formulario, en un aviso. Devuelve la respuesta, o undefined si ha fallado o ya se estaba enviando.
  */
-export async function submit({ form, fields, notifier }: Submission, send: () => Promise<void>): Promise<void> {
+export async function submit<T>({ form, fields, notifier }: Submission, send: () => Promise<T>): Promise<T | undefined> {
   Object.values(fields).forEach((sent) => sent.showError(null));
   notifier.clear();
   try {
-    await whileBusy(form, send);
+    return await whileBusy(form, send);
   } catch (error) {
     if (!showInFields(error, fields)) {
       notifier.error(error);
     }
+    return undefined;
   }
 }
 
@@ -95,9 +96,9 @@ function showInFields(error: unknown, fields: Readonly<Record<string, Field>>): 
 }
 
 /** Deshabilita los controles del contenedor mientras dura la tarea; una segunda llamada entretanto no hace nada. */
-export async function whileBusy(container: HTMLElement, task: () => Promise<void>): Promise<void> {
+export async function whileBusy<T>(container: HTMLElement, task: () => Promise<T>): Promise<T | undefined> {
   if (container.getAttribute('aria-busy') === 'true') {
-    return;
+    return undefined;
   }
   const focused = document.activeElement;
   const controls = [...container.querySelectorAll<Control | HTMLButtonElement>('button, input, select, textarea')].filter(
@@ -106,7 +107,7 @@ export async function whileBusy(container: HTMLElement, task: () => Promise<void
   container.setAttribute('aria-busy', 'true');
   controls.forEach((control) => (control.disabled = true));
   try {
-    await task();
+    return await task();
   } finally {
     controls.forEach((control) => (control.disabled = false));
     container.removeAttribute('aria-busy');

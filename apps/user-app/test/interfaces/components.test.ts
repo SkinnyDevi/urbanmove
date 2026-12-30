@@ -290,9 +290,20 @@ describe('sending a form', () => {
     document.body.append(form);
     form.querySelector('button')?.focus();
     const notifier = { error: (error: unknown) => void notified.push(error), clear: () => void notified.splice(0) };
-    const send = (task: () => Promise<void>) => submit({ form, fields: { email, password }, notifier }, task);
+    const send = <T>(task: () => Promise<T>) => submit({ form, fields: { email, password }, notifier }, task);
     return { form, email, password, notified, send };
   }
+
+  it('gives back the answer, and nothing if it fails or is already being sent', async () => {
+    const { send } = registration();
+
+    const first = send(async () => 'account');
+    const doubleClick = send(async () => 'another account');
+
+    await expect(first).resolves.toBe('account');
+    await expect(doubleClick).resolves.toBeUndefined();
+    await expect(send(() => Promise.reject(new CancelledError()))).resolves.toBeUndefined();
+  });
 
   it('takes the errors of the service to their fields, in Spanish, and the focus to the first of them', async () => {
     const { email, password, notified, send } = registration();
