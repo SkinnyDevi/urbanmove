@@ -1,9 +1,9 @@
 /** Marco de la app: cabecera, navegación principal, avisos y hueco donde el router pinta cada pantalla. */
 import type { CurrentTrip } from '../../application/activeTrip';
-import { h } from './dom';
+import { h, type Link } from './dom';
 import { links, PATHS } from './routes';
 
-const TRIP_LINK: Record<CurrentTrip['kind'], { label: string; link: string } | null> = {
+const TRIP_LINK: Record<CurrentTrip['kind'], { label: string; link: Link } | null> = {
   riding: { label: 'Mi viaje', link: links.ride() },
   reserved: { label: 'Mi reserva', link: links.reservation() },
   none: null,
@@ -74,6 +74,6 @@ export class Shell {
   }
 }
 
-function navItem(link: string, label: string): HTMLLIElement {
+function navItem(link: Link, label: string): HTMLLIElement {
   return h('li', {}, h('a', { href: link }, label));
 }

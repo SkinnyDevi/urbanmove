@@ -1,5 +1,6 @@
 /** Rutas de la app: direcciones, enlaces de una pantalla a otra (sin importarla) y qué debe aportar cada pantalla. */
 import type { Session } from '../../domain/session';
+import type { Link } from './dom';
 
 /** Dirección de cada pantalla sin la `#`; un tramo con `:` es un parámetro. */
 export const PATHS = {
@@ -32,7 +33,7 @@ export const links = {
     `#${PATHS.newIncident}${vehicleId === undefined ? '' : `?vehiculo=${encodeURIComponent(vehicleId)}`}`,
   incidentDetail: (incidentId: string) => `#${PATHS.incidentDetail.replace(':id', () => encodeURIComponent(incidentId))}`,
   profile: () => `#${PATHS.profile}`,
-};
+} satisfies Record<keyof typeof PATHS, (id: string) => Link>;
 
 export interface Navigation {
   goTo(link: string): void;

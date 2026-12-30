@@ -1,7 +1,7 @@
 /** Piezas de la interfaz: DOM seguro, avisos, campos accesibles, bloqueo durante un envío y formatos. */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, CancelledError, UserFacingError } from '../../src/application/apiError';
-import { h, replaceChildren, select } from '../../src/interfaces/ui/dom';
+import { h, replaceChildren, select, type Props } from '../../src/interfaces/ui/dom';
 import { allValid, field, whileBusy } from '../../src/interfaces/ui/forms';
 import { duration, money, stopwatch, when } from '../../src/interfaces/ui/labels';
 import { Notifier } from '../../src/interfaces/ui/notifier';
@@ -36,6 +36,35 @@ describe('dom', () => {
 
     expect(list.textContent).toBe('new');
     expect(select([{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }], 'b').value).toBe('b');
+  });
+});
+
+describe('what the dom refuses', () => {
+  /** Como si el valor viniera de un `any` o de datos sin comprobar: los tipos no lo habrían parado. */
+  const build = (props: Record<string, unknown>) => () => h('a', props as Props);
+
+  it.each([
+    ['an event handler as text', { onclick: 'alert(1)' }],
+    ['the same in capitals', { ONCLICK: 'alert(1)' }],
+    ['a function that is not an event', { title: () => undefined }],
+    ['a document inside an attribute', { srcdoc: '<script>alert(1)</script>' }],
+    ['inline styles, which the CSP would block', { style: 'color: red' }],
+    ['a link that runs code', { href: 'javascript:alert(1)' }],
+    ['a link to another site', { href: 'https://example.com' }],
+    ['a link to another page', { href: '/entrar' }],
+  ])('%s', (_name, props) => {
+    expect(build(props)).toThrow(TypeError);
+  });
+
+  it('but accepts internal links and handlers that are not there', () => {
+    expect(h('a', { href: '#/perfil', onclick: undefined }).getAttribute('href')).toBe('#/perfil');
+  });
+
+  it('the types say so too', () => {
+    // @ts-expect-error un manejador en texto
+    expect(() => h('a', { onclick: 'alert(1)' })).toThrow();
+    // @ts-expect-error un enlace externo
+    expect(() => h('a', { href: 'https://example.com' })).toThrow();
   });
 });
 
