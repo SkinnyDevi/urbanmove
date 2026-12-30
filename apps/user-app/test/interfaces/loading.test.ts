@@ -77,7 +77,8 @@ describe('data of a screen', () => {
 
     expect(name()).toBe('Laura');
     expect(seen(element)).toMatchObject({ status: '', button: null });
-    expect(element.contains(document.activeElement)).toBe(true);
+    expect(button.hasAttribute('aria-disabled')).toBe(false);
+    expect(document.activeElement).toBe(element.querySelector('.name')?.parentElement);
   });
 
   it('leaves in the console the error of a screen that cannot paint its data', async () => {
@@ -158,6 +159,7 @@ describe('paged list', () => {
 
     expect(seen(element)).toEqual({ status: 'Se ha añadido 1 elemento.', button: 'Cargar más', items: ['a', 'b'] });
     expect(document.activeElement).toBe(element.querySelector('button'));
+    expect(element.querySelector('button')?.hasAttribute('aria-disabled')).toBe(false);
     expect(requests.map(({ cursor }) => cursor)).toEqual([undefined, 'c1']);
   });
 
@@ -182,7 +184,7 @@ describe('paged list', () => {
     await answer(page<string>([]));
 
     expect(seen(element)).toEqual({ status: 'No hay más.', button: null, items: ['a'] });
-    expect(element.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).toBe(element.querySelector('ul'));
   });
 
   it('does not take the focus from wherever the user has moved it', async () => {

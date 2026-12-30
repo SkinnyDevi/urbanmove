@@ -234,6 +234,15 @@ describe('router', () => {
       expect(address.read()).toBe('#/');
     });
 
+    it('closed when the address is already the one of the login, shows it at once', async () => {
+      const { address, session } = await start();
+
+      address.goTo(links.login());
+      session.close('logout');
+
+      expect(outlet.textContent).toContain('/entrar');
+    });
+
     it('returns only once to where the user was going', async () => {
       const { address, session } = await start({ at: '#/historial', open: false });
       session.open(jwt());
@@ -359,6 +368,19 @@ describe('router', () => {
 
       expect(contexts).toHaveLength(1);
       expect(contexts[0].signal.aborted).toBe(false);
+      expect(outlet.textContent).toContain('Datos');
+    });
+
+    it('is painted again if the user comes back to it before the browser tells that it was left', async () => {
+      const contexts: SignedInContext[] = [];
+      const history = signedIn(PATHS.history, (context) => (contexts.push(context), h('p', {}, 'Datos')));
+      const { address } = await start({ at: '#/historial', routes: [history] });
+
+      contexts[0].navigation.goTo(links.profile());
+      address.goTo(links.history());
+      await settle();
+
+      expect(contexts).toHaveLength(2);
       expect(outlet.textContent).toContain('Datos');
     });
 

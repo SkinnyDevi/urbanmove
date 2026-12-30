@@ -140,6 +140,17 @@ describe('notifier', () => {
     expect(time.pendingTasks()).toBe(0);
   });
 
+  it('a notice closed by hand no longer counts towards the limit', () => {
+    const { notifier } = setUp();
+    ['a', 'b', 'c'].forEach((message) => notifier.error(new UserFacingError(message)));
+    notifier.element.querySelector('button')?.click();
+    notifier.element.querySelector('button')?.click();
+
+    ['d', 'e'].forEach((message) => notifier.error(new UserFacingError(message)));
+
+    expect([...notifier.element.querySelectorAll('span')].map((notice) => notice.textContent)).toEqual(['e', 'd', 'a']);
+  });
+
   it('a new notice is in sight even if the user had scrolled down the others', () => {
     const { notifier } = setUp();
     notifier.error(new UserFacingError('a'));
@@ -327,6 +338,21 @@ describe('sending a form', () => {
 
     expect(email.control.getAttribute('aria-invalid')).toBe('false');
     expect(notified).toEqual([]);
+  });
+
+  it('blocks the form meanwhile, so it cannot be sent twice', async () => {
+    const { form, send } = registration();
+    let sent = 0;
+    let finish: () => void = () => undefined;
+    const task = () => (sent++, new Promise<void>((resolve) => (finish = resolve)));
+
+    const first = send(task);
+    await send(task);
+    expect([sent, form.querySelector('button')?.disabled]).toEqual([1, true]);
+    finish();
+    await first;
+
+    expect(form.querySelector('button')?.disabled).toBe(false);
   });
 
   it('a rejected part of a value goes to the field of that value, unless it has its own', async () => {
