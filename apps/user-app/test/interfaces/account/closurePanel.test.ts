@@ -1,0 +1,203 @@
+/** La baja en la pantalla del perfil: confirmación, avisos de cada paso, lo que la impide y cómo se retoma. */
+import { afterEach, describe, expect, it } from 'vitest';
+import { hangingReply, json, problem, settle, type Reply } from '../../doubles';
+import { account, activeReservation, activeRide, cancelledReservation, CORRELATION_ID, jwt, page } from '../../fixtures';
+import { start, type Backend, type Start } from './harness';
+
+const ERASE = 'DELETE /profiles/me';
+const CLOSE = 'DELETE /auth/me';
+const CONFIRM = 'Sí, dar de baja mi cuenta';
+const ADMIN = jwt({ roles: ['user', 'admin'] });
+const HALF_DONE = 'Termina la baja de tu cuenta';
+
+const open = (backend: Backend = {}, more: Partial<Start> = {}) => start({ at: '#/perfil', saved: jwt(), backend, ...more });
+type App = Awaited<ReturnType<typeof open>>;
+
+const deletions = ({ operations }: App) => operations().filter((operation) => operation.startsWith('DELETE'));
+const heading = ({ main }: App) => main().querySelector('h2')?.textContent;
+const progress = ({ main }: App) => main().querySelector('.closure > [role="status"]')?.textContent;
+const down = (): Reply[] => Array.from({ length: 3 }, () => problem(503, 'dependency-unavailable'));
+const confirm = async (app: App) => {
+  await app.press('Darme de baja');
+  await app.press(CONFIRM);
+};
+
+afterEach(() => document.body.replaceChildren());
+
+describe('closing the account', () => {
+  it('asks first, with the focus in the question and not in the button that confirms', async () => {
+    const app = await open();
+    expect(app.buttons()).not.toContain(CONFIRM);
+
+    await app.press('Darme de baja');
+    expect(document.activeElement?.textContent).toContain('¿Seguro que quieres darte de baja?');
+    expect(deletions(app)).toEqual([]);
+    await app.press('No, volver');
+
+    expect(app.buttons()).not.toContain(CONFIRM);
+    expect(document.activeElement).toBe(app.button('Darme de baja'));
+  });
+
+  it('erases the profile, then the account, and says goodbye', async () => {
+    const app = await open();
+
+    await confirm(app);
+
+    expect(deletions(app)).toEqual([ERASE, CLOSE]);
+    expect([app.address.read(), app.core.session.current(), app.isMarked()]).toEqual(['#/entrar', null, false]);
+    expect(app.notices()[0]).toContain('Tu cuenta se ha dado de baja.');
+    expect(app.operations().join()).not.toContain('/users');
+  });
+
+  it('announces each step as it finishes', async () => {
+    const reservation = activeReservation();
+    const app = await open({
+      'GET /reservations': [json(200, page([])), json(200, page([reservation]))],
+      'GET /reservations/res-0123': [json(200, reservation), json(200, cancelledReservation())],
+      'POST /reservations/res-0123/cancel': [json(200, cancelledReservation())],
+      [CLOSE]: [hangingReply],
+    });
+
+    await confirm(app);
+
+    expect(progress(app)).toBe('Reserva cancelada. Perfil borrado.');
+  });
+
+  it('a double click does it once', async () => {
+    const app = await open({ [ERASE]: [hangingReply] });
+    await app.press('Darme de baja');
+
+    app.button(CONFIRM).click();
+    app.button(CONFIRM).click();
+    await settle();
+
+    expect(deletions(app)).toEqual([ERASE]);
+  });
+
+  it('is blocked by an active ride, with a link to it', async () => {
+    const app = await open({
+      'GET /rides': [json(200, page([])), json(200, page([activeRide()]))],
+      'GET /rides/ride-0456': [json(200, activeRide())],
+    });
+
+    await confirm(app);
+
+    expect(app.alert()).toContain('Tienes un viaje en curso');
+    expect(app.main().querySelector('[role="alert"] a')?.getAttribute('href')).toBe('#/viaje');
+    expect(deletions(app)).toEqual([]);
+    expect([progress(app), app.isMarked()]).toEqual(['', false]);
+  });
+
+  it('does not go on if the trip cannot be checked', async () => {
+    const app = await open({ 'GET /rides': [json(200, page([])), ...down()] });
+
+    await confirm(app);
+    await app.time.advance(5000);
+
+    expect(app.notices()[0]).toContain('El servicio no responde');
+    expect(deletions(app)).toEqual([]);
+    expect(document.activeElement).toBe(app.button(CONFIRM));
+  });
+});
+
+describe('the last admin', () => {
+  it('is told so before anything is erased', async () => {
+    const app = await open({ 'GET /users': [json(200, page([account({ roles: ['user', 'admin'] })]))] }, { saved: ADMIN });
+
+    await confirm(app);
+
+    expect(app.alert()).toContain('última cuenta administradora activa');
+    expect(app.alert()).toContain('Tu perfil no se ha borrado');
+    expect(deletions(app)).toEqual([]);
+  });
+
+  it('if the service finds out at the last step, is told the truth and can still leave', async () => {
+    const app = await open({ [CLOSE]: [problem(409, 'last-admin')] });
+
+    await confirm(app);
+
+    expect(heading(app)).toBe(HALF_DONE);
+    expect(app.alert()).toContain('Tu perfil ya está borrado, pero tu cuenta sigue abierta');
+    expect(app.alert()).toContain(CORRELATION_ID);
+    await app.press('Salir');
+    expect(app.address.read()).toBe('#/entrar');
+  });
+});
+
+describe('a closure left half done', () => {
+  const halfDone = async () => {
+    const app = await open({ [CLOSE]: down() });
+    await confirm(app);
+    await app.time.advance(5000);
+    return app;
+  };
+
+  it('leaves only the way to finish it, with the reason and the focus there', async () => {
+    const app = await halfDone();
+
+    expect(app.notices()[0]).toContain(CORRELATION_ID);
+    expect(app.buttons()).toEqual(['Terminar la baja', 'Conservar mi cuenta']);
+    expect(document.activeElement?.textContent).toBe(HALF_DONE);
+    expect(progress(app)).toBe('Perfil borrado.');
+    await app.press('Terminar la baja');
+
+    expect([app.address.read(), app.isMarked()]).toEqual(['#/entrar', false]);
+  });
+
+  it('is resumed after reloading, from any screen and without asking for the profile', async () => {
+    const { storage } = await halfDone();
+
+    const app = await start({ at: '#/historial', storage });
+
+    expect([app.address.read(), heading(app)]).toEqual(['#/perfil', HALF_DONE]);
+    expect(app.operations()).not.toContain('GET /profiles/me');
+    await app.press('Terminar la baja');
+    expect(deletions(app)).toEqual([ERASE, CLOSE]);
+    expect(app.address.read()).toBe('#/entrar');
+  });
+
+  it('can be left if the profile turns out to be there', async () => {
+    const app = await open({}, { marked: true });
+
+    await app.press('Conservar mi cuenta');
+
+    expect(app.notices()[0]).toContain('Tu cuenta sigue abierta');
+    expect(app.control('Nombre completo').value).toBe('Laura Santana');
+    expect(app.main().contains(document.activeElement)).toBe(true);
+    expect(app.isMarked()).toBe(false);
+  });
+
+  it('but not once the profile is erased', async () => {
+    const app = await open({ 'GET /profiles/me': [problem(404, 'not-found')] }, { marked: true });
+
+    await app.press('Conservar mi cuenta');
+
+    expect(app.alert()).toContain('ya está borrado y no se puede recuperar');
+    expect(app.isMarked()).toBe(true);
+  });
+
+  it('a ride started elsewhere can be reached to finish it', async () => {
+    const app = await open(
+      { 'GET /rides': [json(200, page([])), json(200, page([activeRide()]))], 'GET /rides/ride-0456': [json(200, activeRide())] },
+      { marked: true },
+    );
+    await app.press('Terminar la baja');
+
+    app.address.goTo(app.main().querySelector<HTMLAnchorElement>('[role="alert"] a')!.getAttribute('href')!);
+    await settle();
+
+    expect(app.title()).toBe('Pantalla /viaje');
+  });
+
+  it('leaving in the middle cancels the request and comes back to finish it', async () => {
+    const app = await open({ [CLOSE]: [hangingReply] });
+    await confirm(app);
+    const closing = app.calls.at(-1);
+
+    app.address.goTo('#/historial');
+    await settle();
+
+    expect(closing?.init.signal?.aborted).toBe(true);
+    expect([app.address.read(), heading(app)]).toEqual(['#/perfil', HALF_DONE]);
+  });
+});
