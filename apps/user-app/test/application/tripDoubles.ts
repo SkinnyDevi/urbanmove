@@ -5,6 +5,7 @@ import { ApiError } from '../../src/application/apiError';
 import { ExpectedTrip } from '../../src/application/expectedTrip';
 import { FleetWorkflow } from '../../src/application/fleetWorkflow';
 import { IdempotentActions } from '../../src/application/idempotentActions';
+import type { PendingTrip, PendingTripStore } from '../../src/application/ports/devicePorts';
 import type { AvailableVehicles, ReservationReader, ReservationWriter, RideReader, RideWriter } from '../../src/application/ports/tripPorts';
 import { problemFrom } from '../../src/application/problem';
 import { ReservationWorkflow } from '../../src/application/reservationWorkflow';
@@ -21,8 +22,17 @@ export function failure(status: number, slug: string, extra: Record<string, unkn
 
 export const timeout = () => ApiError.network(CORRELATION_ID, 'timeout');
 
-export function tripWorld() {
-  const time = new ManualTime();
+/** Como el del navegador: guarda texto, así que un plazo infinito se perdería. */
+function pendingTripStore(): PendingTripStore {
+  let saved = 'null';
+  return {
+    load: () => JSON.parse(saved) as PendingTrip | null,
+    save: (pending) => void (saved = JSON.stringify(pending)),
+    clear: () => void (saved = 'null'),
+  };
+}
+
+export function tripWorld({ time = new ManualTime(), pending = pendingTripStore() } = {}) {
   const rides = {
     list: vi.fn<RideReader['list']>(async () => page<Ride>([])),
     byId: vi.fn<RideReader['byId']>(async () => activeRide()),
@@ -39,7 +49,7 @@ export function tripWorld() {
   const actions = new IdempotentActions(sequence());
   const trips = new ActiveTrip({ rides, reservations, actions, scheduler: time });
   const fleet = new FleetWorkflow({ vehicles, trips, clock: time });
-  const expected = new ExpectedTrip({ trips, clock: time, scheduler: time });
+  const expected = new ExpectedTrip({ trips, pending, clock: time, scheduler: time });
   const claims = new VehicleClaims({ trips, expected, fleet });
   return {
     time,
@@ -48,6 +58,7 @@ export function tripWorld() {
     vehicles,
     trips,
     fleet,
+    pending,
     expected,
     reservationWorkflow: new ReservationWorkflow({ reservations, claims, trips, actions, clock: time, scheduler: time }),
     rideWorkflow: new RideWorkflow({ rides, claims, trips, actions, scheduler: time }),

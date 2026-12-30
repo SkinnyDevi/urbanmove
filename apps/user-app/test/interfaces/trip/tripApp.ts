@@ -73,11 +73,19 @@ const neighbours: FeatureFactory = () => ({
 export interface AppOptions {
   at?: string;
   services?: Partial<Services>;
+  /** Como si se recargara la página a esta hora: conserva lo que la app anterior dejó en la pestaña. */
+  reloadedAt?: Date;
+  /** Lo que se adelanta el reloj del dispositivo. */
+  deviceAheadMs?: number;
 }
 
-export async function openApp({ at = '#/vehiculos', services: given = {} }: AppOptions = {}) {
-  sessionStorage.clear();
-  const time = new ManualTime();
+export async function openApp({ at = '#/vehiculos', services: given = {}, reloadedAt, deviceAheadMs = 0 }: AppOptions = {}) {
+  if (!reloadedAt) {
+    sessionStorage.clear();
+  }
+  const time = new ManualTime(reloadedAt);
+  /** Se puede cambiar a mitad de la prueba. */
+  const device = { aheadMs: deviceAheadMs };
   const address = new FakeAddressBar(at);
   const calls: Call[] = [];
   /** Se pueden cambiar a mitad de la prueba. */
@@ -92,7 +100,7 @@ export async function openApp({ at = '#/vehiculos', services: given = {} }: AppO
       response.headers.set('Date', time.now().toUTCString());
       return response;
     },
-    localTime: () => time.now().getTime(),
+    localTime: () => time.now().getTime() + device.aheadMs,
     random: () => 0,
     newId: sequence('id'),
     scheduler: time,
@@ -109,6 +117,7 @@ export async function openApp({ at = '#/vehiculos', services: given = {} }: AppO
   const main = () => root.querySelector('main')!;
   return {
     time,
+    device,
     address,
     calls,
     core,

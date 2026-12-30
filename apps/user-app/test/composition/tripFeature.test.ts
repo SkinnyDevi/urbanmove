@@ -79,6 +79,25 @@ describe('trip feature', () => {
     expect(root.querySelector('h1')?.textContent).toBe('/historial');
   });
 
+  it('a ride that starts after reloading the page halfway is found by the new app, but not for another person', async () => {
+    const before = await openApp();
+    before.services.startRide = hangingReply;
+    await press(before.named(START));
+    const reloadedAt = new Date(before.time.now().getTime() + 1000);
+    const createdAt = reloadedAt.getTime() + 8000;
+
+    const { address, services, time } = await openApp({ reloadedAt });
+    services.listRides = () => json(200, page(time.now().getTime() >= createdAt ? [activeRide()] : []));
+    services.getRide = () => json(200, activeRide());
+    expect(address.read()).toBe('#/');
+    await time.advance(12_000);
+    expect(address.read()).toBe('#/viaje');
+
+    const saved = JSON.stringify({ userId: 'usr-0008', goal: 'riding', until: createdAt });
+    sessionStorage.setItem('urbanmove.user.pendingTrip', saved);
+    expect((await openApp({ reloadedAt })).address.read()).toBe('#/vehiculos');
+  });
+
   it('what a person left pending does not hold up the next one', async () => {
     const { address, core, named, services } = await openApp();
     services.startRide = hangingReply;

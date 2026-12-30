@@ -28,9 +28,9 @@ export const tripFeature: FeatureFactory = (core) => {
   };
 };
 
-function tripScreens({ http, clock, scheduler, actions, activeTrip: trips, zones, notifier }: AppCore): TripScreens {
+function tripScreens({ http, clock, scheduler, actions, activeTrip: trips, pendingTrip: pending, zones, notifier }: AppCore): TripScreens {
   const fleet = new FleetWorkflow({ vehicles: new HttpAvailableVehicles(http), trips, clock });
-  const expected = new ExpectedTrip({ trips, clock, scheduler });
+  const expected = new ExpectedTrip({ trips, pending, clock, scheduler });
   const claims = new VehicleClaims({ trips, expected, fleet });
   return {
     fleet,

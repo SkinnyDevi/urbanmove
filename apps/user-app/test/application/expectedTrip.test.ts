@@ -1,9 +1,9 @@
 /** Lo que se pidió y quizá exista: cuánto se espera y para quién, sobre todo si se sale de la pantalla a mitad. */
 import { describe, expect, it } from 'vitest';
 import { CancelledError } from '../../src/application/apiError';
-import { settle } from '../doubles';
-import { activeRide, page, USER_ID } from '../fixtures';
-import { after, tripWorld } from './tripDoubles';
+import { ManualTime, settle } from '../doubles';
+import { activeRide, NOW, page, USER_ID } from '../fixtures';
+import { after, failure, tripWorld } from './tripDoubles';
 
 describe('leaving the screen while a ride starts', () => {
   /** La petición se corta al salir, pero el servicio la había recibido. */
@@ -55,5 +55,63 @@ describe('leaving the screen while a ride starts', () => {
 
     await expect(search).rejects.toThrow(CancelledError);
     expect(time.pendingTasks()).toBe(0);
+  });
+});
+
+describe('reloading the page while a ride starts', () => {
+  const RIDE = { vehicleId: 'veh-0042' };
+  const inSeconds = (seconds: number) => new Date(NOW.getTime() + seconds * 1000);
+
+  /** Lo que queda guardado si se recarga con la petición en marcha: ya no hay nadie que la dé por terminada. */
+  function reloadedAt(now: Date, isSynchronized = true) {
+    const before = tripWorld();
+    before.rides.start.mockReturnValue(new Promise(() => undefined));
+    void before.rideWorkflow.start(USER_ID, RIDE);
+    return tripWorld({ pending: before.pending, time: new ManualTime(now, isSynchronized) });
+  }
+
+  it('the new app still expects it, for as long as its attempts and a late creation may take', () => {
+    expect(reloadedAt(inSeconds(39.999)).expected.isExpectedBy(USER_ID)).toBe(true);
+    expect(reloadedAt(inSeconds(40)).expected.isExpectedBy(USER_ID)).toBe(false);
+    expect(reloadedAt(inSeconds(1)).expected.isExpectedBy('usr-0008')).toBe(false);
+  });
+
+  it('the new app insists until the ride appears, and then expects nothing else', async () => {
+    const { expected, pending, rides, time } = reloadedAt(inSeconds(1));
+    rides.list.mockImplementation(async () => page(time.now() >= inSeconds(9) ? [activeRide()] : []));
+
+    expect(await after(time, 12_000, expected.whereabouts(USER_ID))).toEqual({ kind: 'riding', ride: activeRide() });
+    expect(pending.load()).toBeNull();
+  });
+
+  it('what another person finds out does not make the app forget it', async () => {
+    const { expected } = reloadedAt(inSeconds(1));
+
+    await expected.whereabouts('usr-0008');
+
+    expect(expected.isExpectedBy(USER_ID)).toBe(true);
+  });
+
+  it('a device whose clock is ahead does not take it for lost without looking for it', async () => {
+    const { expected, pending, rides, time } = reloadedAt(inSeconds(3600), false);
+    expect(expected.isExpectedBy(USER_ID)).toBe(true);
+
+    expect(await after(time, 500, expected.whereabouts(USER_ID))).toEqual({ kind: 'none' });
+    expect(rides.list).toHaveBeenCalledTimes(2);
+    expect(pending.load()).toBeNull();
+  });
+
+  it.each([
+    ['it starts', undefined],
+    ['the service refuses it', failure(404, 'not-found')],
+  ])('nothing is kept once %s', async (_name, error) => {
+    const { pending, rides, rideWorkflow } = tripWorld();
+    if (error) {
+      rides.start.mockRejectedValue(error);
+    }
+
+    await rideWorkflow.start(USER_ID, RIDE);
+
+    expect(pending.load()).toBeNull();
   });
 });

@@ -20,7 +20,9 @@ function flows(replies: Reply[]) {
   const actions = new IdempotentActions(() => KEY);
   const trips = new ActiveTrip({ rides, reservations, actions, scheduler: time });
   const fleet = new FleetWorkflow({ vehicles: new HttpAvailableVehicles(http), trips, clock: time });
-  const claims = new VehicleClaims({ trips, fleet, expected: new ExpectedTrip({ trips, clock: time, scheduler: time }) });
+  const pending = { load: () => null, save: () => undefined, clear: () => undefined };
+  const expected = new ExpectedTrip({ trips, pending, clock: time, scheduler: time });
+  const claims = new VehicleClaims({ trips, fleet, expected });
   const common = { claims, trips, actions, scheduler: time };
   return {
     calls,
