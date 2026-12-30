@@ -1,0 +1,68 @@
+/** Los flujos del trayecto conectados entre sí como en la app, con los servicios sustituidos por funciones falsas. */
+import { vi } from 'vitest';
+import { ActiveTrip } from '../../src/application/activeTrip';
+import { ApiError } from '../../src/application/apiError';
+import { FleetWorkflow, VehicleClaims } from '../../src/application/fleetWorkflow';
+import { IdempotentActions } from '../../src/application/idempotentActions';
+import type { AvailableVehicles, ReservationReader, ReservationWriter, RideReader, RideWriter } from '../../src/application/ports/tripPorts';
+import { problemFrom } from '../../src/application/problem';
+import { ExpectedTrip, RideWorkflow } from '../../src/application/rideWorkflow';
+import type { Reservation } from '../../src/domain/reservation';
+import type { Ride } from '../../src/domain/ride';
+import { ManualTime, sequence } from '../doubles';
+import { activeReservation, activeRide, CORRELATION_ID, page, vehicle } from '../fixtures';
+
+export function failure(status: number, slug: string, extra: Record<string, unknown> = {}): ApiError {
+  return new ApiError({ status, problem: problemFrom(status, { type: `/problems/${slug}`, ...extra }), correlationId: CORRELATION_ID });
+}
+
+export const timeout = () => ApiError.network(CORRELATION_ID, 'timeout');
+
+export function tripWorld() {
+  const time = new ManualTime();
+  const rides = {
+    list: vi.fn<RideReader['list']>(async () => page<Ride>([])),
+    byId: vi.fn<RideReader['byId']>(async () => activeRide()),
+    start: vi.fn<RideWriter['start']>(async () => activeRide()),
+    finish: vi.fn<RideWriter['finish']>(),
+  };
+  const reservations = {
+    list: vi.fn<ReservationReader['list']>(async () => page<Reservation>([])),
+    byId: vi.fn<ReservationReader['byId']>(async () => activeReservation()),
+    create: vi.fn<ReservationWriter['create']>(async () => activeReservation()),
+    cancel: vi.fn<ReservationWriter['cancel']>(),
+  };
+  const vehicles = { search: vi.fn<AvailableVehicles['search']>(async () => page([vehicle()])) };
+  const actions = new IdempotentActions(sequence());
+  const trips = new ActiveTrip({ rides, reservations, actions, scheduler: time });
+  const fleet = new FleetWorkflow({ vehicles, trips, clock: time });
+  const expected = new ExpectedTrip({ trips, clock: time, scheduler: time });
+  const claims = new VehicleClaims({ trips, expected, fleet });
+  return {
+    time,
+    rides,
+    reservations,
+    vehicles,
+    trips,
+    fleet,
+    expected,
+    rideWorkflow: new RideWorkflow({ rides, claims, trips, actions, scheduler: time }),
+  };
+}
+
+/** Resultado de una promesa que solo termina si avanza el reloj; comprueba que no queda nada programado. */
+export async function after<T>(time: ManualTime, ms: number, work: Promise<T>): Promise<T> {
+  const settled = work.then(
+    (value) => ({ value }),
+    (error: unknown) => ({ error }),
+  );
+  await time.advance(ms);
+  const result = await Promise.race([settled, Promise.resolve('still waiting' as const)]);
+  if (result === 'still waiting') {
+    throw new Error(`Still waiting after ${ms} ms`);
+  }
+  if ('error' in result) {
+    throw result.error;
+  }
+  return result.value;
+}
