@@ -44,6 +44,11 @@ export class ApiError extends Error {
   }
 }
 
+/** La operación pudo aplicarse, aunque no se sepa: no hubo respuesta clara o chocó con otra a la vez, quizá con ella misma. */
+export function isDoubtful(error: unknown): error is ApiError {
+  return error instanceof ApiError && (error.isTransient() || error.problem.kind === 'concurrent-update');
+}
+
 /** La persona salió de la pantalla o la sesión con la que se pidió ya no es la actual: no es un fallo y no se enseña. */
 export class CancelledError extends Error {
   constructor() {

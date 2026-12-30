@@ -40,7 +40,7 @@ export interface ClosureMarks {
 export interface PendingTrip {
   userId: string;
   goal: 'riding' | 'reserved';
-  /** Hora del servidor, en milisegundos, a partir de la cual ya no puede aparecer. */
+  /** Hora del servidor, en milisegundos y finita, a partir de la cual ya no puede aparecer. */
   until: number;
 }
 

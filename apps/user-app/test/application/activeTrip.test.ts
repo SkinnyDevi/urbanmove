@@ -1,6 +1,6 @@
 /** Trayecto activo con servicios falsos que se comportan como los reales: listados con retraso y lecturas por id al día. */
 import { describe, expect, it } from 'vitest';
-import { ActiveTrip, type CurrentTrip } from '../../src/application/activeTrip';
+import { ActiveTrip, vehicleOf, type CurrentTrip } from '../../src/application/activeTrip';
 import { ApiError, CancelledError, UserFacingError } from '../../src/application/apiError';
 import { IdempotentActions } from '../../src/application/idempotentActions';
 import type { RequestOptions } from '../../src/application/ports/devicePorts';
@@ -413,5 +413,16 @@ describe('cancelling the reservation', () => {
 
     await expect(trip.cancel('res-0123', 'SYSTEM_COMPENSATION: x')).rejects.toThrow(UserFacingError);
     expect(cancellations).toEqual([]);
+  });
+});
+
+describe('the vehicle of the trip', () => {
+  it('is the one being ridden or reserved, if any', () => {
+    const ride = activeRide({ vehicleId: 'veh-1' });
+    const reservation = activeReservation({ vehicleId: 'veh-2' });
+
+    expect(vehicleOf({ kind: 'riding', ride })).toBe('veh-1');
+    expect(vehicleOf({ kind: 'reserved', reservation })).toBe('veh-2');
+    expect(vehicleOf({ kind: 'none' })).toBeNull();
   });
 });

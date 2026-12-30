@@ -12,6 +12,19 @@ export type CurrentTrip =
   | { kind: 'reserved'; reservation: ActiveReservation }
   | { kind: 'none' };
 
+export type TripInProgress = Exclude<CurrentTrip, { kind: 'none' }>;
+
+export function vehicleOf(trip: CurrentTrip): string | null {
+  switch (trip.kind) {
+    case 'riding':
+      return trip.ride.vehicleId;
+    case 'reserved':
+      return trip.reservation.vehicleId;
+    case 'none':
+      return null;
+  }
+}
+
 export type CancelResult =
   | { kind: 'cancelled'; reservation: Reservation }
   /** Ya no estaba activa: caducó, se canceló o se convirtió en viaje. Conviene volver a llamar a current. */

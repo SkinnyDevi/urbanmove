@@ -1,6 +1,6 @@
 /** Problemas RFC 7807: lectura desconfiada de la respuesta y mensajes en español por tipo. */
 import { describe, expect, it } from 'vitest';
-import { ApiError, CancelledError, errorNotice, UserFacingError } from '../../src/application/apiError';
+import { ApiError, CancelledError, errorNotice, isDoubtful, UserFacingError } from '../../src/application/apiError';
 import { problemFrom, problemMessage } from '../../src/application/problem';
 import { InvalidSessionError } from '../../src/domain/session';
 import { CORRELATION_ID, problemBody } from '../fixtures';
@@ -120,5 +120,17 @@ describe('api error', () => {
     [409, false],
   ])('status %i transient: %s', (status, transient) => {
     expect(new ApiError({ status, problem: { kind: 'unknown' }, correlationId: 'c' }).isTransient()).toBe(transient);
+  });
+});
+
+describe('an operation that may have been applied', () => {
+  it.each([
+    ['no answer', ApiError.network(CORRELATION_ID, 'timeout'), true],
+    ['a failure of the service', apiError(503, 'dependency-unavailable'), true],
+    ['a clash with another one, perhaps itself', apiError(409, 'concurrent-update'), true],
+    ['a clear refusal', apiError(409, 'vehicle-not-available'), false],
+    ['leaving the screen', new CancelledError(), false],
+  ])('%s', (_, error, doubtful) => {
+    expect(isDoubtful(error)).toBe(doubtful);
   });
 });
