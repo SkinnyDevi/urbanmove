@@ -42,6 +42,8 @@
 [hidden] { display: none !important; }
 /* Al llevar el foco o la vista a algo, que no quede debajo de la navegación fija de abajo. */
 html { scroll-padding-bottom: calc(var(--nav-height) + 1.25rem + env(safe-area-inset-bottom)); }
+/* Ni debajo de los avisos, que se quedan arriba: lo mismo que pueden llegar a ocupar. */
+html:has(.notice) { scroll-padding-top: calc(40vh + 0.5rem); }
 body { margin: 0; background: var(--bg); line-height: 1.45; }
 button, input, select, textarea { font: inherit; }
 a { color: var(--primary); }
