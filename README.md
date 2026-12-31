@@ -48,6 +48,7 @@ curl localhost:8091/health      # servicio identity
 curl localhost:8092/health      # servicio profiles
 curl localhost:8093/health      # servicio reservations
 curl localhost:8094/health      # servicio rides
+curl localhost:8095/health      # servicio incidents
 # App del técnico (maintenance-app): abre http://localhost:8090 en el navegador
 ```
 
@@ -76,6 +77,7 @@ cd tools && mvn test            # contratos, generador
 | [`docs/architecture/profiles.md`](docs/architecture/profiles.md) | Consumo idempotente de `UserRegistered`, preferencias, validación en `zones`, baja lógica y reproceso de DLQ |
 | [`docs/architecture/reservations-rides.md`](docs/architecture/reservations-rides.md) | Reservas sin doble reserva, viajes, transacciones DynamoDB, carreras 5A/5B, compensación y reproceso de DLQ |
 | [`docs/architecture/reservation-expiration.md`](docs/architecture/reservation-expiration.md) | Lambda programada en EventBridge que dispara la expiración de reservas vencidas y reproceso de su DLQ |
+| [`docs/architecture/incidents.md`](docs/architecture/incidents.md) | Incidencias de los usuarios y relé en segundo plano que abre la orden en `maintenance` |
 | [`docs/architecture/vehicle-state-machine.md`](docs/architecture/vehicle-state-machine.md) | Estados del vehículo: qué evento provoca cada cambio y qué servicio lo valida |
 | [`docs/architecture/maintenance-detection.md`](docs/architecture/maintenance-detection.md) | Lambda que abre sola las órdenes por batería baja, y cómo reprocesar su DLQ |
 | [`docs/adr/`](docs/adr) | Decisiones de arquitectura |

@@ -26,6 +26,7 @@
     <module>availability</module>
     <module>history</module>
     <module>identity</module>
+    <module>incidents</module>
     <module>inventory</module>
     <module>maintenance</module>
     <module>profiles</module>
