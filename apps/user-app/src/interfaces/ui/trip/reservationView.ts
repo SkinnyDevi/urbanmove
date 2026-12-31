@@ -2,8 +2,8 @@
 import type { Closure } from '../../../application/reservationWorkflow';
 import { abortableWithin } from '../../../application/waiting';
 import { cancellationReasonProblem, remaining, type ActiveReservation } from '../../../domain/reservation';
-import { h, replaceChildren, type Link } from '../dom';
-import { allValid, createForm, field, submit } from '../forms';
+import { h, type Child, type Link } from '../dom';
+import { allValid, createForm, field, submit, type Field } from '../forms';
 import { when } from '../labels';
 import { loadable } from '../loading';
 import { details, zoneLabel } from '../pieces';
@@ -42,12 +42,7 @@ interface PanelOptions {
 
 class ReservationPanel {
   readonly element: HTMLElement;
-  private readonly content = h('div', { class: 'card trip-panel', tabindex: -1 });
-  private readonly reason = field({
-    id: 'reservation-reason',
-    label: 'Motivo de la cancelación (opcional)',
-    control: h('input', { type: 'text', autocomplete: 'off' }),
-  });
+  private content = card();
   /** Se aborta al salir y también cuando la reserva se cierra: el reloj y las consultas dejan de tener sentido. */
   private closed: AbortController;
   private reservation: ActiveReservation;
@@ -74,8 +69,8 @@ class ReservationPanel {
     const { clock, scheduler, zones } = this.options.screens;
     const secondsLeft = () => remaining(expiresAt, clock.now());
     const noticeAt = countdownNotices(secondsLeft());
-    replaceChildren(
-      this.content,
+    const reason = reasonField();
+    this.show(
       h('h2', {}, vehicleName(reservation)),
       ticker({
         label: 'Tiempo restante',
@@ -90,11 +85,21 @@ class ReservationPanel {
       ]),
       h('button', { type: 'button', class: 'primary', onclick: () => void this.start() }, 'Empezar viaje'),
       createForm(
-        () => void this.cancel(),
-        this.reason.element,
+        () => void this.cancel(reason),
+        reason.element,
         h('button', { type: 'submit', class: 'danger' }, 'Cancelar reserva'),
       ),
     );
+  }
+
+  /**
+   * Siempre en una ficha nueva: la anterior puede seguir bloqueada por un viaje que se estaba empezando, y lo que se pusiera
+   * en ella parecería activo sin hacer nada.
+   */
+  private show(...children: Child[]): void {
+    const next = card(...children);
+    this.content.replaceWith(next);
+    this.content = next;
   }
 
   private async start(): Promise<void> {
@@ -104,8 +109,11 @@ class ReservationPanel {
     const { vehicleId, reservationId } = this.reservation;
     let isDoubtShown = false;
     const onDoubt = () => {
-      isDoubtShown = true;
-      this.watch.say(DOUBT);
+      // Si la reserva ya se ha cerrado, lo que importa es cómo, y nadie retiraría este aviso.
+      if (!closed.signal.aborted) {
+        isDoubtShown = true;
+        this.watch.say(DOUBT);
+      }
     };
     const refusal = await submit({ form: this.content, fields: {}, notifier }, async () => {
       const result = await rides.start(context.session.userId, { vehicleId, reservationId }, { signal: context.signal, onDoubt });
@@ -122,14 +130,14 @@ class ReservationPanel {
     }
   }
 
-  private async cancel(): Promise<void> {
+  private async cancel(written: Field): Promise<void> {
     const { screens, context } = this.options;
-    const reason = this.reason.control.value.trim() || undefined;
-    if (!allValid([[this.reason, reason === undefined ? null : cancellationReasonProblem(reason)]])) {
+    const reason = written.control.value.trim() || undefined;
+    if (!allValid([[written, reason === undefined ? null : cancellationReasonProblem(reason)]])) {
       return;
     }
     const { closed, reservation } = this;
-    const closure = await submit({ form: this.content, fields: { reason: this.reason }, notifier: screens.notifier }, () =>
+    const closure = await submit({ form: this.content, fields: { reason: written }, notifier: screens.notifier }, () =>
       screens.reservations.cancel(reservation, reason, { signal: context.signal }),
     );
     // Entretanto se ha podido salir de la pantalla, o la vigilancia ha visto antes cómo ha acabado.
@@ -172,8 +180,6 @@ class ReservationPanel {
    */
   private replaceBy(other: ActiveReservation): void {
     this.reservation = other;
-    this.reason.control.value = '';
-    this.reason.showError(null);
     this.closed = abortableWithin(this.options.context.signal);
     this.paint();
     this.watch.start(this.watched());
@@ -184,7 +190,7 @@ class ReservationPanel {
   private showEnd(text: string): void {
     const hadFocus = this.content.contains(document.activeElement);
     this.watch.say(text);
-    replaceChildren(this.content, h('a', { href: links.vehicles() }, 'Buscar otro vehículo'));
+    this.show(h('a', { href: links.vehicles() }, 'Buscar otro vehículo'));
     if (hadFocus) {
       this.content.focus();
     }
@@ -194,6 +200,18 @@ class ReservationPanel {
   private leaveFor(link: Link): void {
     this.options.context.navigation.replaceWith(link);
   }
+}
+
+function card(...children: Child[]): HTMLElement {
+  return h('div', { class: 'card trip-panel', tabindex: -1 }, ...children);
+}
+
+function reasonField(): Field {
+  return field({
+    id: 'reservation-reason',
+    label: 'Motivo de la cancelación (opcional)',
+    control: h('input', { type: 'text', autocomplete: 'off' }),
+  });
 }
 
 function closureText(closure: Extract<Closure, { kind: 'expired' | 'cancelled' }>): string {

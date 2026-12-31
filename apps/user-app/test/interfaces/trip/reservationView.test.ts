@@ -15,6 +15,8 @@ import { openApp, press, pressLosingFocus, type Services } from './tripApp';
 
 const REASON = 'Motivo de la cancelación (opcional)';
 const TEN_MINUTES = 600_000;
+/** Hecha en otro dispositivo. */
+const OTHER = activeReservation({ reservationId: 'res-9', vehicleId: 'veh-0009', expiresAt: '2026-12-01T09:20:00.000Z' });
 
 const openReservation = (services: Partial<Services> = {}) =>
   openApp({
@@ -159,11 +161,11 @@ describe('an active reservation', () => {
   });
 
   it('replaced by another one made elsewhere, shows that one, says so and takes the focus to it', async () => {
-    const other = activeReservation({ reservationId: 'res-9', vehicleId: 'veh-0009', expiresAt: '2026-12-01T09:20:00.000Z' });
-    const { headings, labelled, main, clock, sent, services, status, time } = await openReservation();
-    services.listReservations = () => json(200, page([other]));
-    services.getReservation = ({ url }) => json(200, url.endsWith('/res-9') ? other : expiredReservation());
-    labelled(REASON).value = 'Ya no la necesito';
+    const { headings, labelled, main, named, clock, sent, services, status, time } = await openReservation();
+    services.listReservations = () => json(200, page([OTHER]));
+    services.getReservation = ({ url }) => json(200, url.endsWith('/res-9') ? OTHER : expiredReservation());
+    labelled(REASON).value = 'x'.repeat(281);
+    await press(named('Cancelar reserva'));
 
     await time.advance(TEN_MINUTES);
 
@@ -171,7 +173,7 @@ describe('an active reservation', () => {
     expect(clock()).toBe('10:00');
     expect(status()).toBe('La reserva anterior ya no estaba activa. Esta es otra que tienes en marcha.');
     expect(document.activeElement).toBe(main().querySelector('.trip-panel'));
-    expect(labelled(REASON).value).toBe('');
+    expect([labelled(REASON).value, labelled(REASON).getAttribute('aria-invalid')]).toEqual(['', 'false']);
     services.getReservation = () => json(200, expiredReservation({ reservationId: 'res-9' }));
     services.listReservations = () => json(200, page([]));
     await time.advance(TEN_MINUTES);
@@ -355,6 +357,39 @@ describe('starting the ride', () => {
     await time.advance(9000);
 
     expect(status()).toContain('ha caducado');
+  });
+
+  it.each([
+    ['its doubt', 11_000],
+    ['its result', 60_000],
+  ])('if the reservation expires while the ride is being started, %s does not hide it', async (_name, ms) => {
+    const { main, named, status, services, time } = await openReservation({ startRide: hangingReply });
+    await time.advance(TEN_MINUTES - 5000);
+    services.getReservation = () => json(200, expiredReservation());
+    services.listReservations = () => json(200, page([]));
+
+    await press(named('Empezar viaje'));
+    await time.advance(ms);
+
+    expect(status()).toBe('La reserva ha caducado y el vehículo vuelve a estar libre.');
+    expect(main().querySelector('[aria-busy]')).toBeNull();
+  });
+
+  it('if another reservation replaces it while the ride is being started, that one can be used', async () => {
+    const { labelled, main, named, sent, status, services, time } = await openReservation({ startRide: hangingReply });
+    await time.advance(TEN_MINUTES - 1000);
+    services.getReservation = ({ url }) => json(200, url.endsWith('/res-9') ? OTHER : cancelledReservation());
+    services.listReservations = () => json(200, page([OTHER]));
+    await press(named('Empezar viaje'));
+
+    await time.advance(11_000);
+
+    expect(status()).toBe('La reserva anterior ya no estaba activa. Esta es otra que tienes en marcha.');
+    expect(main().querySelector('[aria-busy]')).toBeNull();
+    expect(labelled(REASON)).toMatchObject({ disabled: false });
+    services.cancelReservation = hangingReply;
+    await press(named('Cancelar reserva'));
+    expect(sent('cancelReservation').map(({ url }) => url)).toEqual([expect.stringContaining('/res-9/')]);
   });
 
   it('a vehicle that cannot be used leaves the reservation there, to cancel it', async () => {
