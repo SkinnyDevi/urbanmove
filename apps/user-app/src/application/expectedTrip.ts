@@ -49,6 +49,11 @@ export class ExpectedTrip {
     return this.goalOf(userId) !== null;
   }
 
+  /** Lo que se pidió y puede que exista, o null si no se espera nada. */
+  goalOf(userId: string): TripInProgress['kind'] | null {
+    return this.pendingGoal(userId, this.deps.clock.isSynchronized());
+  }
+
   /** Trayecto en marcha; si se espera uno, insiste hasta que aparece o ya no puede aparecer. */
   async whereabouts(userId: string, { signal }: RequestOptions = {}): Promise<CurrentTrip> {
     let goal = this.goalOf(userId);
@@ -60,12 +65,12 @@ export class ExpectedTrip {
       }
       await sleep(this.deps.scheduler, pause, signal);
       // Se mira antes de buscar: así siempre hay una búsqueda posterior al plazo.
-      goal = this.goalOf(userId, true);
+      goal = this.pendingGoal(userId, true);
     }
   }
 
   /** Recién abierta la app solo se tiene la hora del dispositivo: con ella no se da el plazo por vencido sin buscar antes. */
-  private goalOf(userId: string, isTimeKnown = this.deps.clock.isSynchronized()): TripInProgress['kind'] | null {
+  private pendingGoal(userId: string, isTimeKnown: boolean): TripInProgress['kind'] | null {
     const expected = this.deps.pending.load();
     if (expected?.userId !== userId) {
       return null;

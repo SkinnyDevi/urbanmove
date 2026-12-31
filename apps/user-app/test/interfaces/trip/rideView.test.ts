@@ -176,6 +176,15 @@ describe('without a ride', () => {
 });
 
 describe('the arrival screen', () => {
+  const leaveWhileStarting = async (services: Partial<Services>) => {
+    const app = await openApp({ services: { ...services, startRide: hangingReply } });
+    await press(app.named('Empezar viaje: Bicicleta veh-0050'));
+    app.address.goTo('#/');
+    await settle();
+    expect([app.address.read(), app.notices()]).toEqual(['#/', []]);
+    return app;
+  };
+
   it.each([
     ['the ride, even if its reservation is still ACTIVE', { ...reserved, ...riding }, '#/viaje'],
     ['the reservation', reserved, '#/reserva'],
@@ -184,6 +193,29 @@ describe('the arrival screen', () => {
     const { address } = await openApp({ at: '#/', services });
 
     expect(address.history).toEqual([link]);
+  });
+
+  it.each([
+    ['the vehicles', {}, '#/vehiculos'],
+    ['the reservation it was asked for with', reserved, '#/reserva'],
+  ])('when the ride that was expected does not appear, says so on arriving at %s', async (_name, services, link) => {
+    const { address, notices, time } = await leaveWhileStarting(services);
+
+    await time.advance(24_000);
+
+    expect(address.read()).toBe(link);
+    expect(notices()).toEqual([expect.stringContaining('No consta que se hiciera lo último que pediste. Puedes volver a intentarlo.')]);
+  });
+
+  it('says nothing of the kind when it does appear, nor when nothing was expected', async () => {
+    const found = await leaveWhileStarting({});
+    Object.assign(found.services, riding);
+    // Antes de que se cierre solo el aviso que pudiera haber.
+    await found.time.advance(3000);
+    expect([found.address.read(), found.notices()]).toEqual(['#/viaje', []]);
+
+    const usual = await openApp({ at: '#/' });
+    expect([usual.address.read(), usual.notices()]).toEqual(['#/vehiculos', []]);
   });
 
   it('says what it is checking', async () => {
