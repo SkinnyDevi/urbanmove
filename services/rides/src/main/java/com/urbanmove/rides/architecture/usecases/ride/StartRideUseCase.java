@@ -125,16 +125,12 @@ public final class StartRideUseCase implements StartRide {
             }
             case RideWriter.StartOutcome.IdempotencyKeyConflict ignored ->
                     resolveIdempotencyAfterConflict(command.idempotencyKey(), fingerprint);
-            case RideWriter.StartOutcome.UserRideConflict ignored -> {
-                Optional<RideId> existingRideId = reader.findActiveUserRide(userId)
-                        instanceof Lookup.Found<RideId>(var id)
-                        ? Optional.of(id)
-                        : Optional.empty();
-                yield new Outcome.ActiveRideExists(userId, existingRideId);
-            }
+            case RideWriter.StartOutcome.UserRideConflict ignored ->
+                    new Outcome.ActiveRideExists(userId, activeRideOf(userId));
             case RideWriter.StartOutcome.VehicleRideConflict ignored ->
                     new Outcome.VehicleNotAvailable(command.vehicleId(), Optional.of(VehicleState.IN_USE));
-            case RideWriter.StartOutcome.ConcurrentConflict ignored -> new Outcome.ConcurrentConflict();
+            case RideWriter.StartOutcome.ConcurrentConflict ignored ->
+                    resolveStateAfterConflict(command, userId, fingerprint);
         };
     }
 
@@ -177,6 +173,28 @@ public final class StartRideUseCase implements StartRide {
             case ReservationsCatalog.VehicleHoldLookupResult.Free ignored ->
                     new ReservationResolution.Resolved(Optional.empty(), false);
         };
+    }
+
+    /** Relee clave y candados, en el orden de prioridad de la transacción, para explicar el conflicto agotado. */
+    private Outcome resolveStateAfterConflict(Command command, UserId userId, String fingerprint) {
+        if (idempotencyStore.find(command.idempotencyKey())
+                instanceof Lookup.Found<IdempotencyStore.IdempotencyRecord>(var existing)) {
+            return resolveIdempotency(existing, fingerprint);
+        }
+        if (reader.findActiveVehicleRide(command.vehicleId()) instanceof Lookup.Found<RideId>) {
+            return new Outcome.VehicleNotAvailable(command.vehicleId(), Optional.of(VehicleState.IN_USE));
+        }
+        Optional<RideId> activeUserRide = activeRideOf(userId);
+        if (activeUserRide.isPresent()) {
+            return new Outcome.ActiveRideExists(userId, activeUserRide);
+        }
+        return new Outcome.ConcurrentConflict();
+    }
+
+    private Optional<RideId> activeRideOf(UserId userId) {
+        return reader.findActiveUserRide(userId) instanceof Lookup.Found<RideId>(var rideId)
+                ? Optional.of(rideId)
+                : Optional.empty();
     }
 
     private Outcome resolveIdempotencyAfterConflict(UUID idempotencyKey, String fingerprint) {

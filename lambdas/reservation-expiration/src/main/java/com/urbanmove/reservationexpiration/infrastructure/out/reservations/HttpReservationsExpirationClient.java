@@ -186,19 +186,17 @@ public final class HttpReservationsExpirationClient implements ReservationsExpir
 
         CompletableFuture<HttpResponse<String>> future =
                 http.sendAsync(request, HttpResponse.BodyHandlers.ofString());
-        CompletableFuture<HttpResponse<String>> bounded =
-                future.orTimeout(timeout.toMillis(), TimeUnit.MILLISECONDS);
         try {
-            return bounded.get();
+            return future.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            // Solo cancelar un intercambio aún pendiente cierra la conexión (orTimeout lo daría por completado).
+            future.cancel(true);
+            throw new HttpTimeoutException("request timed out after " + timeout.toMillis() + " ms");
         } catch (InterruptedException e) {
             future.cancel(true);
             throw e;
         } catch (ExecutionException e) {
             Throwable cause = e.getCause();
-            if (cause instanceof TimeoutException) {
-                future.cancel(true);
-                throw new HttpTimeoutException("request timed out after " + timeout.toMillis() + " ms");
-            }
             if (cause instanceof IOException io) {
                 throw io;
             }

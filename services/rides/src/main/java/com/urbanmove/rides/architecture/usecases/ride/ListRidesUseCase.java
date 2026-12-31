@@ -19,15 +19,14 @@ public final class ListRidesUseCase implements ListRides {
 
     @Override
     public Outcome execute(Query query) {
-        boolean privileged =
-                query.caller().roles().contains(Role.ADMIN) || query.caller().roles().contains(Role.MAINTENANCE);
+        if (!(query.caller() instanceof Caller.Human human)) {
+            return new Outcome.Forbidden();
+        }
+        boolean privileged = human.hasRole(Role.ADMIN) || human.hasRole(Role.MAINTENANCE);
         Optional<UserId> effectiveUserId;
         if (privileged) {
             effectiveUserId = query.userId();
         } else {
-            if (!(query.caller() instanceof Caller.Human human)) {
-                return new Outcome.Forbidden();
-            }
             if (query.userId().isPresent() && !query.userId().get().equals(human.userId())) {
                 return new Outcome.Forbidden();
             }
