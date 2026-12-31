@@ -124,6 +124,10 @@ function offerBody({ explanation, action }: ClosureOffer, onConfirm: () => void)
     confirmation.hidden = !asking;
     start.hidden = asking;
     (asking ? question : start).focus();
+    if (asking) {
+      // El foco solo trae a la vista la pregunta: en un móvil, sus botones quedarían bajo la barra de navegación.
+      confirmation.scrollIntoView({ block: 'nearest' });
+    }
   };
   return [h('p', {}, explanation), start, confirmation];
 }

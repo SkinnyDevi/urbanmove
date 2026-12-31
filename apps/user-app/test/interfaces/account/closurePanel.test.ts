@@ -41,6 +41,14 @@ describe('closing the account', () => {
     expect(document.activeElement).toBe(app.button('Darme de baja'));
   });
 
+  it('brings the question into view together with its buttons', async () => {
+    const app = await open();
+
+    await app.press('Darme de baja');
+
+    expect(app.broughtIntoView).toEqual([[expect.stringMatching(/¿Seguro.*Sí, dar de baja mi cuenta.*No, volver/), { block: 'nearest' }]]);
+  });
+
   it('erases the profile, then the account, and says goodbye', async () => {
     const app = await open();
 
@@ -163,7 +171,7 @@ describe('closing the account', () => {
     expect(app.main().querySelector('[role="alert"] a')?.getAttribute('href')).toBe('#/viaje');
     expect(deletions(app)).toEqual([]);
     expect([progress(app), app.isMarked()]).toEqual(['', false]);
-    expect(app.broughtIntoView).toEqual([[app.alert(), { block: 'nearest' }]]);
+    expect(app.broughtIntoView.at(-1)).toEqual([app.alert(), { block: 'nearest' }]);
   });
 
   it.each([
