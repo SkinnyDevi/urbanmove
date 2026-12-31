@@ -49,25 +49,19 @@ class ReservationPanel {
     control: h('input', { type: 'text', autocomplete: 'off' }),
   });
   /** Se aborta al salir y también cuando la reserva se cierra: el reloj y las consultas dejan de tener sentido. */
-  private closed = new AbortController();
+  private closed: AbortController;
   private reservation: ActiveReservation;
   private readonly watch: ReservationWatch;
 
   constructor(private readonly options: PanelOptions) {
     this.reservation = options.reservation;
-    this.watch = new ReservationWatch({
-      screens: options.screens,
-      onRetry: () => this.checkAgain(),
-      onClosed: (closure) => this.close(closure),
-    });
+    this.closed = abortableWithin(options.context.signal);
+    this.watch = new ReservationWatch(
+      { screens: options.screens, onRetry: () => this.checkAgain(), onClosed: (closure) => this.close(closure) },
+      this.watched(),
+    );
     this.element = h('div', {}, this.watch.status, this.watch.retry, this.content);
-    this.open();
-  }
-
-  private open(): void {
-    this.closed = abortableWithin(this.options.context.signal);
     this.paint();
-    this.watch.start(this.watched());
   }
 
   private watched() {
@@ -124,7 +118,7 @@ class ReservationPanel {
       this.watch.say('');
     }
     if (refusal.problem.kind === 'invalid-state-transition') {
-      void this.watch.recheck(this.watched());
+      void this.watch.recheck();
     }
   }
 
@@ -149,14 +143,14 @@ class ReservationPanel {
     } else if (closure) {
       this.close(closure);
     } else {
-      void this.watch.recheck(this.watched());
+      void this.watch.recheck();
     }
   }
 
   /** El botón desaparece al pulsarlo: el foco pasa al panel para no perderse. */
   private checkAgain(): void {
     this.content.focus();
-    void this.watch.recheck(this.watched());
+    void this.watch.recheck();
   }
 
   private close(closure: Closure): void {
@@ -180,7 +174,9 @@ class ReservationPanel {
     this.reservation = other;
     this.reason.control.value = '';
     this.reason.showError(null);
-    this.open();
+    this.closed = abortableWithin(this.options.context.signal);
+    this.paint();
+    this.watch.start(this.watched());
     this.watch.say('La reserva anterior ya no estaba activa. Esta es otra que tienes en marcha.');
     this.content.focus();
   }

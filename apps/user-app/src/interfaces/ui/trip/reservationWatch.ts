@@ -26,18 +26,24 @@ export class ReservationWatch {
   readonly retry: HTMLButtonElement;
   private following = new AbortController();
 
-  constructor(private readonly options: WatchOptions) {
+  constructor(
+    private readonly options: WatchOptions,
+    private watched: Watched,
+  ) {
     this.retry = h(
       'button',
       { type: 'button', class: 'secondary trip-check', hidden: true, onclick: options.onRetry },
       'Volver a comprobar',
     );
+    this.start(watched);
   }
 
+  /** Deja la anterior y vigila esta. */
   start(watched: Watched): void {
+    this.watched = watched;
     watched.signal.addEventListener('abort', () => (this.retry.hidden = true), { once: true });
-    void this.follow(watched);
-    this.checkOnReturn(watched);
+    void this.follow();
+    this.checkOnReturn();
   }
 
   /** Con null no se toca: reescribir lo mismo cada segundo haría que se volviera a anunciar. */
@@ -54,15 +60,16 @@ export class ReservationWatch {
   }
 
   /** Consulta ya y dice el resultado, porque la persona lo está esperando. */
-  recheck(watched: Watched): Promise<void> {
+  recheck(): Promise<void> {
+    const { reservation } = this.watched;
     let isAnswered = false;
     this.say('Comprobando la reserva…');
-    return this.follow(watched, {
+    return this.follow({
       checkNow: true,
       onActive: () => {
         if (!isAnswered) {
           isAnswered = true;
-          const secondsLeft = remaining(watched.reservation.expiresAt, this.options.screens.clock.now());
+          const secondsLeft = remaining(reservation.expiresAt, this.options.screens.clock.now());
           this.say(secondsLeft === 0 ? TIME_UP : 'La reserva sigue activa.');
         }
       },
@@ -70,14 +77,15 @@ export class ReservationWatch {
   }
 
   /** Llamarla otra vez sustituye a la vigilancia anterior. */
-  private async follow(watched: Watched, options: Omit<FollowOptions, 'signal'> = {}): Promise<void> {
+  private async follow(options: Omit<FollowOptions, 'signal'> = {}): Promise<void> {
     const { screens, onClosed } = this.options;
+    const { reservation } = this.watched;
     this.following.abort();
-    this.following = abortableWithin(watched.signal);
+    this.following = abortableWithin(this.watched.signal);
     const { signal } = this.following;
     this.retry.hidden = true;
     try {
-      onClosed(await screens.reservations.whenClosed(watched.reservation, { ...options, signal }));
+      onClosed(await screens.reservations.whenClosed(reservation, { ...options, signal }));
     } catch (error) {
       if (!signal.aborted) {
         screens.notifier.error(error);
@@ -87,7 +95,7 @@ export class ReservationWatch {
     }
   }
 
-  private checkOnReturn(watched: Watched): void {
+  private checkOnReturn(): void {
     const { clock } = this.options.screens;
     let leftAt = clock.now().getTime();
     const onChange = () => {
@@ -95,9 +103,9 @@ export class ReservationWatch {
       if (document.visibilityState === 'hidden') {
         leftAt = now;
       } else if (now - leftAt >= AWAY_MS) {
-        void this.follow(watched, { checkNow: true });
+        void this.follow({ checkNow: true });
       }
     };
-    document.addEventListener('visibilitychange', onChange, { signal: watched.signal });
+    document.addEventListener('visibilitychange', onChange, { signal: this.watched.signal });
   }
 }
