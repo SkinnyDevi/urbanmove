@@ -77,6 +77,8 @@ describe('trip feature', () => {
       expect(address.read()).toBe('#/');
     }
     expect(main().textContent).toContain('Puede que lo que acabas de pedir se haya hecho');
+    expect(main().textContent).toContain('puede tardar hasta un minuto');
+    expect(named('Ver mi historial mientras tanto').getAttribute('href')).toBe('#/historial');
     await time.advance(24_000);
     expect(address.read()).toBe('#/vehiculos');
     address.goTo('#/perfil');
