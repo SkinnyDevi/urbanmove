@@ -306,7 +306,7 @@ Marca `[x]` con la fecha y el *merge* en `develop` cuando la tarea cumpla la def
 
 **Miércoles 9 · viajes e incidencias**
 - [x] A-11 · `rides` completo (31 dic, merge `c06344f` en `develop`; despliegue Terraform cubierto en A-17)
-- [ ] A-12 · `incidents` completo, con el relé a `maintenance`
+- [x] A-12 · `incidents` completo, con el relé a `maintenance` (31 dic, merge `54fae33` en `develop`; despliegue Terraform cubierto en A-17)
 
 **Jueves 10 · interfaz e integración**
 - [ ] A-13 · `user-app` completa
