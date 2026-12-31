@@ -55,6 +55,12 @@ describe('account feature', () => {
     expect(app.main().textContent).toContain('Termina la baja de tu cuenta');
   });
 
+  it('a pending closure does not let anyone reserve another vehicle', async () => {
+    const app = await start({ at: '#/vehiculos', marked: true, saved: jwt() });
+
+    expect(app.address.read()).toBe('#/perfil');
+  });
+
   it('the pending closure of one person does not affect another', async () => {
     const app = await start({ at: '#/historial', marked: true, saved: jwt({ sub: 'usr-0008' }) });
 

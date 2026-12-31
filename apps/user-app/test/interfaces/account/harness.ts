@@ -30,7 +30,7 @@ export const SESSION_WATCH = 1;
 
 /** Las pantallas de las demás features, para ver que se llega a ellas. */
 const otherScreens: FeatureFactory = () => ({
-  routes: [PATHS.home, PATHS.ride, PATHS.history, PATHS.rideDetail, PATHS.incidents].map((path) => ({
+  routes: [PATHS.home, PATHS.vehicles, PATHS.ride, PATHS.history, PATHS.rideDetail, PATHS.incidents].map((path) => ({
     path,
     title: `Pantalla ${path}`,
     access: 'signed-in',

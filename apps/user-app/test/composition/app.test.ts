@@ -322,4 +322,11 @@ describe('browser platform', () => {
     expect([...tab.values.values()]).toEqual(['the-token']);
     expect([...device.values.keys()]).toEqual([`urbanmove.user.closure.${USER_ID}`]);
   });
+
+  it('offers the location that the browser gives', async () => {
+    const getCurrentPosition = (found: PositionCallback) => found({ coords: { latitude: 28.1, longitude: -15.4 } } as GeolocationPosition);
+    const page = { navigator: { geolocation: { getCurrentPosition } } } as unknown as Window;
+
+    await expect(browserPlatform(page, new FakeAddressBar()).locator.locate()).resolves.toEqual({ lat: 28.1, lon: -15.4 });
+  });
 });
