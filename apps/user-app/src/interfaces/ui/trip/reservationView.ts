@@ -1,5 +1,5 @@
 /** Pantalla de la reserva: cuánto queda, empezar el viaje o cancelarla, y qué ha sido de ella cuando deja de estar activa. */
-import type { Closure, FollowOptions } from '../../../application/reservationWorkflow';
+import type { Closure } from '../../../application/reservationWorkflow';
 import { abortableWithin } from '../../../application/waiting';
 import { cancellationReasonProblem, remaining, type ActiveReservation } from '../../../domain/reservation';
 import { h, replaceChildren, type Link } from '../dom';
@@ -8,7 +8,8 @@ import { when } from '../labels';
 import { loadable } from '../loading';
 import { details, zoneLabel } from '../pieces';
 import { links, type SignedInContext } from '../routes';
-import { countdownNotices, TIME_UP } from './countdown';
+import { countdownNotices } from './countdown';
+import { ReservationWatch } from './reservationWatch';
 import { followClaim, nothingHere, ticker, vehicleName, type TripScreens } from './tripPieces';
 
 type ReservationScreens = Pick<TripScreens, 'reservations' | 'rides' | 'trips' | 'zones' | 'notifier' | 'clock' | 'scheduler'>;
@@ -32,8 +33,6 @@ export function reservationScreen(screens: ReservationScreens, context: SignedIn
 }
 
 const DOUBT = 'El servicio está tardando en responder. Estamos comprobando si el viaje ha empezado…';
-/** Al volver a la pestaña tras este rato, la reserva puede haber cambiado sin que la app se enterara. */
-const AWAY_MS = 30_000;
 
 interface PanelOptions {
   screens: ReservationScreens;
@@ -43,34 +42,36 @@ interface PanelOptions {
 
 class ReservationPanel {
   readonly element: HTMLElement;
-  private readonly status = h('p', { class: 'trip-status', role: 'status' });
   private readonly content = h('div', { class: 'card trip-panel', tabindex: -1 });
   private readonly reason = field({
     id: 'reservation-reason',
     label: 'Motivo de la cancelación (opcional)',
     control: h('input', { type: 'text', autocomplete: 'off' }),
   });
-  private readonly retry = h(
-    'button',
-    { type: 'button', class: 'secondary trip-check', hidden: true, onclick: () => this.checkAgain() },
-    'Volver a comprobar',
-  );
   /** Se aborta al salir y también cuando la reserva se cierra: el reloj y las consultas dejan de tener sentido. */
   private closed = new AbortController();
-  private following = new AbortController();
   private reservation: ActiveReservation;
+  private readonly watch: ReservationWatch;
 
   constructor(private readonly options: PanelOptions) {
-    this.element = h('div', {}, this.status, this.retry, this.content);
     this.reservation = options.reservation;
+    this.watch = new ReservationWatch({
+      screens: options.screens,
+      onRetry: () => this.checkAgain(),
+      onClosed: (closure) => this.close(closure),
+    });
+    this.element = h('div', {}, this.watch.status, this.watch.retry, this.content);
     this.open();
   }
 
   private open(): void {
     this.closed = abortableWithin(this.options.context.signal);
     this.paint();
-    void this.follow();
-    this.checkOnReturn();
+    this.watch.start(this.watched());
+  }
+
+  private watched() {
+    return { reservation: this.reservation, signal: this.closed.signal };
   }
 
   private paint(): void {
@@ -85,7 +86,7 @@ class ReservationPanel {
       ticker({
         label: 'Tiempo restante',
         seconds: secondsLeft,
-        onTick: (seconds) => this.sayCountdown(noticeAt(seconds)),
+        onTick: (seconds) => this.watch.sayCountdown(noticeAt(seconds)),
         scheduler,
         signal: this.closed.signal,
       }),
@@ -102,19 +103,6 @@ class ReservationPanel {
     );
   }
 
-  /** Con null no se toca: reescribir lo mismo cada segundo haría que se volviera a anunciar. */
-  private say(text: string | null): void {
-    if (text !== null) {
-      this.status.textContent = text;
-    }
-  }
-
-  /** Si la consulta ha fallado y se ofrece repetirla, no se está comprobando nada. */
-  private sayCountdown(notice: string | null): void {
-    const isChecking = this.retry.hidden;
-    this.say(notice === TIME_UP && !isChecking ? null : notice);
-  }
-
   private async start(): Promise<void> {
     const { screens, context } = this.options;
     const { notifier, rides } = screens;
@@ -123,7 +111,7 @@ class ReservationPanel {
     let isDoubtShown = false;
     const onDoubt = () => {
       isDoubtShown = true;
-      this.say(DOUBT);
+      this.watch.say(DOUBT);
     };
     const refusal = await submit({ form: this.content, fields: {}, notifier }, async () => {
       const result = await rides.start(context.session.userId, { vehicleId, reservationId }, { signal: context.signal, onDoubt });
@@ -133,10 +121,10 @@ class ReservationPanel {
       return;
     }
     if (isDoubtShown) {
-      this.say('');
+      this.watch.say('');
     }
     if (refusal.problem.kind === 'invalid-state-transition') {
-      void this.recheck();
+      void this.watch.recheck(this.watched());
     }
   }
 
@@ -161,67 +149,18 @@ class ReservationPanel {
     } else if (closure) {
       this.close(closure);
     } else {
-      void this.recheck();
+      void this.watch.recheck(this.watched());
     }
   }
 
   /** El botón desaparece al pulsarlo: el foco pasa al panel para no perderse. */
   private checkAgain(): void {
     this.content.focus();
-    void this.recheck();
-  }
-
-  /** Consulta ya y dice el resultado, porque la persona lo está esperando. */
-  private recheck(): Promise<void> {
-    let isAnswered = false;
-    this.say('Comprobando la reserva…');
-    return this.follow({
-      checkNow: true,
-      onActive: () => {
-        if (!isAnswered) {
-          isAnswered = true;
-          const { clock } = this.options.screens;
-          this.say(remaining(this.reservation.expiresAt, clock.now()) === 0 ? TIME_UP : 'La reserva sigue activa.');
-        }
-      },
-    });
-  }
-
-  /** Vigila la reserva hasta que se cierra; llamarla otra vez sustituye a la vigilancia anterior. */
-  private async follow(options: Omit<FollowOptions, 'signal'> = {}): Promise<void> {
-    const { screens } = this.options;
-    this.following.abort();
-    this.following = abortableWithin(this.closed.signal);
-    const { signal } = this.following;
-    this.retry.hidden = true;
-    try {
-      this.close(await screens.reservations.whenClosed(this.reservation, { ...options, signal }));
-    } catch (error) {
-      if (!signal.aborted) {
-        screens.notifier.error(error);
-        this.say('No se ha podido comprobar la reserva.');
-        this.retry.hidden = false;
-      }
-    }
-  }
-
-  private checkOnReturn(): void {
-    const { clock } = this.options.screens;
-    let leftAt = clock.now().getTime();
-    const onChange = () => {
-      const now = clock.now().getTime();
-      if (document.visibilityState === 'hidden') {
-        leftAt = now;
-      } else if (now - leftAt >= AWAY_MS) {
-        void this.follow({ checkNow: true });
-      }
-    };
-    document.addEventListener('visibilitychange', onChange, { signal: this.closed.signal });
+    void this.watch.recheck(this.watched());
   }
 
   private close(closure: Closure): void {
     this.closed.abort();
-    this.retry.hidden = true;
     if (closure.kind === 'ride-finished') {
       this.leaveFor(links.rideDetail(closure.rideId));
     } else if (closure.kind !== 'moved') {
@@ -242,13 +181,13 @@ class ReservationPanel {
     this.reason.control.value = '';
     this.reason.showError(null);
     this.open();
-    this.say('La reserva anterior ya no estaba activa. Esta es otra que tienes en marcha.');
+    this.watch.say('La reserva anterior ya no estaba activa. Esta es otra que tienes en marcha.');
     this.content.focus();
   }
 
   private showEnd(text: string): void {
     const hadFocus = this.content.contains(document.activeElement);
-    this.say(text);
+    this.watch.say(text);
     replaceChildren(this.content, h('a', { href: links.vehicles() }, 'Buscar otro vehículo'));
     if (hadFocus) {
       this.content.focus();

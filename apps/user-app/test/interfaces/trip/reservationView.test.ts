@@ -411,6 +411,20 @@ describe('cancelling', () => {
     expect(document.activeElement).toBe(main().querySelector('.trip-panel'));
   });
 
+  it('after a failed check, how it ended leaves nothing to check again', async () => {
+    const { named, status, services, time } = await openReservation();
+    services.getReservation = () => problem(403, 'forbidden');
+    await time.advance(TEN_MINUTES);
+    expect(named('Volver a comprobar')).toBeDefined();
+    services.cancelReservation = () => problem(409, 'invalid-state-transition', { currentState: 'EXPIRED', action: 'CANCEL' });
+    services.getReservation = () => json(200, expiredReservation());
+
+    await press(named('Cancelar reserva'));
+
+    expect(status()).toContain('ha caducado');
+    expect(named('Volver a comprobar')).toBeUndefined();
+  });
+
   it('when it cannot be cancelled, shows the error and says how the reservation is', async () => {
     const { named, notices, status, services } = await openReservation();
     services.cancelReservation = () => problem(409, 'concurrent-update');
