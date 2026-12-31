@@ -98,7 +98,8 @@ h1:focus { outline: none; }
 .card h2, .card h3 { margin: 0; overflow-wrap: anywhere; min-width: 0; }
 .card h2 { font-size: 1.12rem; }
 .card h3 { font-size: 1rem; }
-.card dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0 0 10px; font-size: 0.94rem; }
+/* Con el texto agrandado en un móvil, los nombres no dejarían sitio a sus valores */
+.card dl { display: grid; grid-template-columns: fit-content(45%) 1fr; gap: 4px 12px; margin: 0 0 10px; font-size: 0.94rem; }
 .card dt { color: var(--muted); }
 .card dd { margin: 0; overflow-wrap: anywhere; }
 .badge { font-size: 0.82rem; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); white-space: nowrap; }
