@@ -8,6 +8,7 @@ on:
       - 'services/**'
       - 'lambdas/**'
       - 'apps/maintenance-app/**'
+      - 'apps/user-app/**'
       - 'infra/local/**'
       - 'docs/contracts/**'
       - 'docs/datamarts/**'
@@ -63,7 +64,8 @@ jobs:
             http://localhost:8092/health \
             http://localhost:8093/health \
             http://localhost:8094/health \
-            http://localhost:8095/health; do
+            http://localhost:8095/health \
+            http://localhost:8096/health; do
             echo "Checking $url"
             curl -sf --max-time 5 "$url"
             echo
@@ -84,6 +86,10 @@ jobs:
 
       - name: Verify end-to-end user flow (identity + profiles + zones)
         run: bash infra/local/smoke/user-flow.sh
+
+      # Antes que los dos siguientes: tarda segundos, mientras que ellos esperan una expiración y paran maintenance
+      - name: Verify end-to-end user app flow through its nginx (register, reserve, ride, history, incident, account deletion)
+        run: bash infra/local/smoke/user-app-flow.sh
 
       - name: Verify end-to-end reservation flow (identity + availability + reservations + expiration Lambda)
         run: bash infra/local/smoke/reservation-flow.sh

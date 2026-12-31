@@ -1,7 +1,7 @@
-# ADR-008 · Estructura hexagonal de referencia (`identity`, `profiles`, `reservations`, `incidents` y `reservation-expiration`)
+# ADR-008 · Estructura hexagonal de referencia (`identity`, `profiles`, `reservations`, `rides`, `incidents` y `reservation-expiration`)
 
-- **Estado:** **propuesto**. Se aplica ya a `identity`, `profiles`, `reservations`, `incidents` y la Lambda `reservation-expiration`. Las desviaciones de [`AGENTS.md`](../../AGENTS.md) y de [`convenciones.md`](../convenciones.md) son **conscientes** y se recogen en [Desviaciones](#desviaciones-respecto-a-agentsmd-y-convencionesmd). Hay un punto pendiente de confirmar con el profesor (D4).
-- **Ámbito:** `services/identity`, `services/profiles`, `services/reservations`, `services/incidents` y `lambdas/reservation-expiration` (bloque A). Son el **ejemplo de referencia** hacia el que se refactorizará después el resto de servicios y Lambdas.
+- **Estado:** **propuesto**. Se aplica ya a `identity`, `profiles`, `reservations`, `rides`, `incidents` y la Lambda `reservation-expiration`. Las desviaciones de [`AGENTS.md`](../../AGENTS.md) y de [`convenciones.md`](../convenciones.md) son **conscientes** y se recogen en [Desviaciones](#desviaciones-respecto-a-agentsmd-y-convencionesmd). Hay un punto pendiente de confirmar con el profesor (D4).
+- **Ámbito:** `services/identity`, `services/profiles`, `services/reservations`, `services/rides`, `services/incidents` y `lambdas/reservation-expiration` (bloque A). Son el **ejemplo de referencia** hacia el que se refactorizará después el resto de servicios y Lambdas.
 - **Relacionados:** [`AGENTS.md`](../../AGENTS.md) §4 y §5.3, [`convenciones.md`](../convenciones.md) §1, §4 y §5, [ADR-003](ADR-003-pila-java-javalin.md) (sin framework de inyección) y [ADR-005](ADR-005-dynamodb-y-outbox.md) (bloqueo optimista).
 
 ## Contexto
@@ -47,7 +47,7 @@ Reglas de dependencia:
 4. `usecases` depende de `model`, `ports/in` (los implementa) y `ports/out` (los usa).
 5. `infrastructure` puede depender de `architecture`. Nunca al revés.
 6. `infrastructure/in` no importa `infrastructure/out`, `infrastructure/health` ni `infrastructure/config`; `infrastructure/out` no importa `infrastructure/in`, `infrastructure/health` ni `infrastructure/config`; **ningún paquete fuera de `infrastructure/config` (incluidos los paquetes técnicos `aws/`, `logging/`, `security/`, `http/` y `health/`) importa `infrastructure/config`** (grafo estrictamente acíclico: solo `infrastructure/config` cablea todo). Las utilidades técnicas compartidas por `in`, `out` o `config` viven directamente bajo `infrastructure/<técnico>/` (fuera de `in/` y `out/`) para mantener tanto el aislamiento `in ↛ out` como el espejo 1-a-1 `ports/out ↔ infrastructure/out`.
-   - *Excepción explícita del patrón outbox ([ADR-005](ADR-005-dynamodb-y-outbox.md)):* el escritor transaccional (`out/persistence/DynamoUserWriter` en `identity` y `out/persistence/DynamoReservationWriter` en `reservations`) recibe `out/events/EventEnvelopes` por constructor para serializar el ítem `OUTBOX#` dentro de la misma `TransactWriteItems`, y el relé (`out/events/SnsOutboxPublisher`) usa las constantes de partición/claves de `out/persistence/<Servicio>Table` (`IdentityTable`, `ReservationsTable`) para consultar y borrar los ítems `OUTBOX#`; no sienta precedente para acoplar adaptadores de `out/` entre sí.
+   - *Excepción explícita del patrón outbox ([ADR-005](ADR-005-dynamodb-y-outbox.md)):* el escritor transaccional (`out/persistence/DynamoUserWriter` en `identity`, `out/persistence/DynamoReservationWriter` en `reservations` y `out/persistence/DynamoRideWriter` en `rides`) recibe `out/events/EventEnvelopes` por constructor para serializar el ítem `OUTBOX#` dentro de la misma `TransactWriteItems`, y el relé (`out/events/SnsOutboxPublisher`) usa las constantes de partición/claves de `out/persistence/<Servicio>Table` (`IdentityTable`, `ReservationsTable`, `RidesTable`) para consultar y borrar los ítems `OUTBOX#`; no sienta precedente para acoplar adaptadores de `out/` entre sí.
    - *Punto de entrada de AWS Lambda (`reservation-expiration`):* sin ninguna excepción a la regla 6. El punto de entrada mínimo (`ReservationExpirationHandler`, `RequestHandler<ScheduledEvent, Map<String, Object>>`) vive en `infrastructure/config/` —análogo a `<Servicio>Application`—, mantiene el *lazy singleton* `Shared.INSTANCE` (`AGENTS.md` §5.1) y delega inmediatamente en el adaptador primario puro `infrastructure/in/lambda/ExpirationEventAdapter`, que no importa `infrastructure/config/`.
 
 ### D2 · Subcarpetas por concepto, no por número de ficheros
@@ -142,6 +142,44 @@ infrastructure/
 ├── http/                 RequestContext, RequestContextHolder
 └── config/               ServiceConfig, ReservationsApplication
 ```
+
+**`rides`:**
+
+```text
+architecture/
+├── model/
+│   ├── ride/             Ride (Active | Finished, Action, Started, Transitioned), RideId, UserId, ReservationId, ZoneId,
+│   │                     DistanceKm, Money, DomainEvent (RideStarted | RideFinished),
+│   │                     RidePricingStrategy, PerMinutePricingStrategy, RidePricingRegistry
+│   ├── vehicle/          VehicleId, VehicleType, VehicleState
+│   ├── access/           Role, RoleSet, Caller (Human | Service), ServiceId
+│   ├── ParseResult.java
+│   └── TransitionResult.java
+├── ports/
+│   ├── in/
+│   │   └── ride/         StartRide, FinishRide, GetRide, ListRides
+│   └── out/
+│       ├── Lookup.java
+│       ├── persistence/  RideReader, RideWriter, IdempotencyStore
+│       ├── availability/ AvailabilityCatalog
+│       ├── reservations/ ReservationsCatalog
+│       ├── zones/        ZonesCatalog
+│       └── events/       EventDispatcher
+└── usecases/             ride/
+
+infrastructure/
+├── in/                   http/
+├── out/                  persistence/, availability/, reservations/, zones/, events/  # espejo 1-a-1 de ports/out
+├── health/               HealthCheck, ProbeResult, HealthCheckHandler, DynamoDbHealthCheck, SnsHealthCheck,
+│                         HttpServiceHealthCheck
+├── aws/                  AwsClients, StartupWait
+├── logging/              JsonLogEncoder
+├── security/             JwtSecretPolicy
+├── http/                 RequestContext, RequestContextHolder, HttpDependencyClient
+└── config/               ServiceConfig, RidesApplication
+```
+
+La tarifa es una regla de negocio, así que el patrón Strategy (`AGENTS.md` §5.4) vive en `model/ride`. `HttpDependencyClient` está en `infrastructure/http/` porque lo comparten los adaptadores de `availability`, `reservations` y `zones`: pone el plazo, los reintentos y las cabeceras de las tres llamadas.
 
 **`incidents`:**
 
@@ -334,7 +372,7 @@ A favor:
 En contra:
 
 - **Divergencia temporal**: hasta el refactor, el repositorio tiene dos estructuras (esta y la de `zones`/`maintenance`). Quien pase de un servicio a otro tiene que conocer las dos.
-- **La correspondencia entre carpetas hay que mantenerla**: si `ports/in/X` y `usecases/X` se desincronizan, la estructura engaña. En `identity` y `profiles` se verifica automáticamente en cada ejecución de tests con `ArchitectureBoundariesTest` (ver Pendiente 2).
+- **La correspondencia entre carpetas hay que mantenerla**: si `ports/in/X` y `usecases/X` se desincronizan, la estructura engaña. En los cinco servicios se verifica automáticamente en cada ejecución de tests con `ArchitectureBoundariesTest` (ver Pendiente 2).
 - **Rehidratar es algo más laborioso**: el adaptador de DynamoDB decide qué `record` construir (`Active` o `Deleted`) según el estado guardado, en lugar de rellenar un único `record` con `Optional`.
 - **Sin NullAway**, que no haya nulos dentro de `architecture` depende de la disciplina en la frontera y de los tests, no del compilador.
 
@@ -352,7 +390,7 @@ En contra:
 ## Pendiente
 
 1. **D4:** confirmar con el profesor si `TransitionResult.Rejected` es aceptable o si §5.3 se aplica literalmente.
-2. ~~**Comprobar la estructura automáticamente**: evaluar tests de ArchUnit para las reglas de D1 y la correspondencia entre carpetas de D2.~~ **Resuelto en `identity` y `profiles`:** se comprueba con un test JUnit puro (`ArchitectureBoundariesTest`) sin añadir ninguna dependencia nueva a `services/pom.xml` (`convenciones.md` §3). Verifica D1 completo (pureza de `architecture/**`, `model` ↛ `ports`/`usecases`, `ports/in` ↛ `ports/out`, `infrastructure/in` ↛ `infrastructure/out|health|config`, `infrastructure/out` ↛ `infrastructure/in|health|config`, ningún paquete fuera de `infrastructure/config` importa `infrastructure/config`, y `infrastructure/out/X` ↛ `infrastructure/out/Y` salvo las dos excepciones documentadas del outbox), la correspondencia de subcarpetas de D2 (`ports/in/X` ↔ `usecases/X` y `ports/out/X` ↔ `infrastructure/out/X`) y D6 (`requireNonNull` solo en constructores DI).
+2. ~~**Comprobar la estructura automáticamente**: evaluar tests de ArchUnit para las reglas de D1 y la correspondencia entre carpetas de D2.~~ **Resuelto en los cinco servicios del bloque A:** se comprueba con un test JUnit puro (`ArchitectureBoundariesTest`) sin añadir ninguna dependencia nueva a `services/pom.xml` (`convenciones.md` §3). Verifica D1 completo (pureza de `architecture/**`, `model` ↛ `ports`/`usecases`, `ports/in` ↛ `ports/out`, `infrastructure/in` ↛ `infrastructure/out|health|config`, `infrastructure/out` ↛ `infrastructure/in|health|config`, ningún paquete fuera de `infrastructure/config` importa `infrastructure/config`, y `infrastructure/out/X` ↛ `infrastructure/out/Y` salvo las dos excepciones documentadas del outbox), la correspondencia de subcarpetas de D2 (`ports/in/X` ↔ `usecases/X` y `ports/out/X` ↔ `infrastructure/out/X`) y D6 (`requireNonNull` solo en constructores DI).
 3. ~~**`ZoneCatalog.checkExists(zoneId, bearerHeader, correlationId)`** recibe una cabecera HTTP (`bearerHeader`) en un puerto de `architecture`. Hay que decidir cómo se propaga la credencial hacia `zones` sin meter conceptos de transporte en el puerto.~~ **Resuelto en `profiles`:** el puerto queda como `ZoneCatalog.checkExists(ZoneId)` sin cabeceras ni JWT (coherente con D1 y D8). `HttpZoneCatalog` recibe por constructor un `Supplier<RequestContext>` (dependencia explícita, no lectura global oculta) respaldado por `infrastructure/http/RequestContextHolder`, que `ProfilesHttpApi` rellena en `before` y limpia en `after` (análogo al `MDC` de SLF4J en `convenciones.md` §10). Requisito explícito: la llamada a `zones` se ejecuta en el mismo hilo síncrono de la petición HTTP; en tests unitarios se inyecta una lambda constante.
 
 ## Alternativas descartadas

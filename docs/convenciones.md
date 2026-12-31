@@ -42,7 +42,7 @@ Estilo Java (el de `zones` y `maintenance`):
 La propiedad por bloques está en [`AGENTS.md` §2](../AGENTS.md) y en el [README](../README.md#reparto-por-bloques). Reglas prácticas:
 
 - **No se toca el código de otro bloque** sin avisar a su dueño. Para un cambio fuera de tu bloque (`init-aws.sh`, `docker-compose.yml`, contratos, CI), se indica claramente en la revisión y se aprueba antes del *merge* en `develop`.
-- **Puertos locales**: la tabla de [`docs/contracts/openapi/README.md`](contracts/openapi/README.md) es la fuente de verdad. Hoy están ocupados 8081–8088 (servicios), 8090 (`maintenance-app`) y 4566 (LocalStack).
+- **Puertos locales**: la tabla de [`docs/contracts/openapi/README.md`](contracts/openapi/README.md) es la fuente de verdad. Hoy están ocupados 8081–8089 y 8091–8095 (servicios), 8090 (`maintenance-app`), 8096 (`user-app`) y 4566 (LocalStack).
 
 ---
 
@@ -279,9 +279,14 @@ Referencia: [`lambdas/maintenance-detection`](../lambdas/maintenance-detection) 
 
 ## 14. Apps cliente (TypeScript)
 
-Referencia: [`apps/maintenance-app`](../apps/maintenance-app/README.md).
+Referencias: [`apps/maintenance-app`](../apps/maintenance-app/README.md) para una app pequeña y [`apps/user-app`](../apps/user-app/README.md) para una con varias áreas.
 
 - Carpetas hexagonales: `domain/` (modelos, máquinas de estados, sesión), `application/` (flujos de trabajo y `ports.ts`), `infrastructure/` (`httpClient.ts`, `httpApis.ts`, `sessionStore.ts`, `ids.ts`) e `interfaces/ui/` (vistas). `main.ts` conecta todo por constructor.
+- **Cuando la app crece**, dos cambios sobre esa base, como en `user-app`:
+  - `composition/` conecta las piezas en lugar de `main.ts`: un núcleo común (`core.ts`) y una función por *feature*, que recibe el núcleo y devuelve sus pantallas. Añadir una pantalla no toca el arranque.
+  - Los puertos se reparten en `application/ports/`, un fichero por grupo de servicios, para que cada flujo dependa solo de lo que usa.
+- Un test comprueba qué puede importar cada carpeta (`test/architectureBoundaries.test.ts`).
+- **Cada pantalla tiene su `AbortSignal`**, que se aborta al salir y se pasa a todas sus peticiones y esperas.
 - **TypeScript estricto** (`strict`, `noUnusedLocals`, `noImplicitReturns`…) y sin framework.
 - **`HttpClient`**: JWT, `X-Correlation-Id` nuevo en cada petición, timeout de 3 s y 3 intentos con *backoff* y *jitter*, solo en fallos transitorios. Los errores RFC 7807 se leen enteros y se muestra el `correlationId`.
 - **`Idempotency-Key` en cada POST**, salvo los que el contrato declara `x-naturally-idempotent` (como el login), y reutilizada si el usuario repite la misma acción tras un fallo (`idempotentActions.ts`).
@@ -289,6 +294,7 @@ Referencia: [`apps/maintenance-app`](../apps/maintenance-app/README.md).
 - **Sin CORS**: nginx (o Vite en desarrollo) reenvía `/api/<servicio>/` a cada microservicio. El token se guarda en `sessionStorage`.
 - La app solo muestra las acciones que la máquina de estados permite, pero quien decide es el servicio: un 409 se muestra al usuario.
 - Tests con Vitest por capa: `test/domain`, `test/application`, `test/infrastructure` y `test/interfaces` (jsdom).
+- **Tests de contrato** (`npm run test:contract`): comprueban contra `docs/contracts/openapi` lo que la app envía y las respuestas de ejemplo que usan sus tests. Van en un comando aparte, porque la imagen Docker no ve `docs/`.
 
 ---
 
@@ -303,10 +309,10 @@ Referencia: [`apps/maintenance-app`](../apps/maintenance-app/README.md).
   |---|---|
   | `services.yml` | Detecta los módulos de `services/pom.xml` afectados (todos si cambian el POM padre, el workflow o los contratos) y ejecuta sus tests |
   | `lambdas.yml` | Lo mismo con las Lambdas: tests y `package` |
-  | `apps.yml` | Cada app con `package.json`: `npm ci`, `typecheck`, `test` y `build` |
+  | `apps.yml` | Cada app con `package.json`: `npm ci`, `typecheck`, `test`, `test:contract` si lo tiene y `build`. Si hay `Dockerfile`, construye la imagen y valida su nginx. Un cambio en los contratos ejecuta las apps con tests de contrato |
   | `contracts.yml` | `contract-validator` sobre todos los contratos OpenAPI y AsyncAPI |
   | `tools.yml` | Herramientas Java y `map-viewer` |
-  | `system-smoke.yml` | Arranca `docker compose` completo con un `JWT_SECRET` efímero, comprueba los `/health`, una llamada autenticada a través de nginx, el bucket del Data Lake y las Lambdas |
+  | `system-smoke.yml` | Arranca `docker compose` completo con un `JWT_SECRET` efímero, comprueba los `/health`, una llamada autenticada a través de nginx, los flujos de `infra/local/smoke/`, el bucket del Data Lake y las Lambdas |
 
   Un servicio nuevo entra en la CI al añadirlo a `<modules>` del POM padre. Hay que añadir también su `/health` a `system-smoke.yml`.
 

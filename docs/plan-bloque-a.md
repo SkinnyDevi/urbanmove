@@ -309,9 +309,9 @@ Marca `[x]` con la fecha y el *merge* en `develop` cuando la tarea cumpla la def
 - [x] A-12 · `incidents` completo, con el relé a `maintenance` (31 dic, merge `54fae33` en `develop`; despliegue Terraform cubierto en A-17)
 
 **Jueves 10 · interfaz e integración**
-- [ ] A-13 · `user-app` completa
+- [ ] A-13 · `user-app` completa (implementada el 31 dic; se marca al hacer el *merge* en `develop`; despliegue Terraform cubierto en A-17)
 - [x] A-14 · Login real en `maintenance-app` (con B) (31 dic, merge `6f9388c` en `develop`)
-- [ ] A-15 · Flujo de usuario de principio a fin en `system-smoke.yml`
+- [ ] A-15 · Flujo de usuario de principio a fin en `system-smoke.yml` (el paso de `user-app` ya está escrito; falta verlo pasar en GitHub)
 
 **Viernes 11 · carga, AWS y cierre**
 - [ ] A-16 · Locust e `docs/informe-locust.md`
