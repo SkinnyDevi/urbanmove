@@ -23,6 +23,7 @@ describe('countdown notices', () => {
     [299, 'Quedan 4 minutos y 59 segundos de reserva.'],
     [69, 'Queda 1 minuto y 9 segundos de reserva.'],
     [40, 'Quedan 40 segundos de reserva.'],
+    [15, 'Quedan 15 segundos de reserva.'],
     [1, 'Queda 1 segundo de reserva.'],
     [0, 'Se ha agotado el tiempo. Estamos comprobando la reserva…'],
   ])('after a leap to %i seconds says what is really left', (seconds, notice) => {

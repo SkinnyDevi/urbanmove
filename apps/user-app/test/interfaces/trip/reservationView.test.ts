@@ -195,6 +195,17 @@ describe('an active reservation', () => {
     expect(named('Volver a comprobar')).toBeUndefined();
   });
 
+  it('trying again with no time left does not say that it is still active, but that the time is up', async () => {
+    const { named, status, services, time } = await openReservation();
+    services.getReservation = () => problem(403, 'forbidden');
+    await time.advance(TEN_MINUTES);
+    services.getReservation = () => json(200, activeReservation());
+
+    await press(named('Volver a comprobar'));
+
+    expect(status()).toBe('Se ha agotado el tiempo. Estamos comprobando la reserva…');
+  });
+
   it('trying again says so and keeps the focus on the screen, although its button goes away', async () => {
     const { main, named, status, services, time } = await openReservation();
     services.getReservation = () => problem(403, 'forbidden');
@@ -207,6 +218,7 @@ describe('an active reservation', () => {
     await press(named('Volver a comprobar'));
 
     expect(status()).toBe('Comprobando la reserva…');
+    expect(named('Volver a comprobar')).toBeUndefined();
     expect(document.activeElement).toBe(main().querySelector('.trip-panel'));
   });
 });
@@ -279,6 +291,8 @@ describe('coming back to the tab', () => {
     const { address, sent, time } = await openReservation();
     const asked = sent('getReservation').length;
 
+    // Lo que cuenta es el tiempo fuera, no el que lleva abierta la pantalla.
+    await time.advance(60_000);
     visibility('hidden');
     await time.advance(29_000);
     visibility('visible');
@@ -344,6 +358,16 @@ describe('starting the ride', () => {
     await time.advance(8000);
 
     expect(status()).toBe('');
+  });
+
+  it('a start refused at once does not take back how much time is left', async () => {
+    const { named, status, services, time } = await openReservation();
+    services.startRide = () => problem(404, 'not-found');
+    await time.advance(TEN_MINUTES - 300_000);
+
+    await press(named('Empezar viaje'));
+
+    expect(status()).toBe('Quedan 5 minutos de reserva.');
   });
 
   it('a refusal that arrives when the reservation has already closed does not hide how it ended', async () => {

@@ -84,6 +84,7 @@ describe('a ride in progress', () => {
     ['with a hexadecimal distance', 'tafira', '0x10', DISTANCE, NOT_A_DISTANCE],
     ['with a distance with an exponent', 'tafira', '1e200', DISTANCE, NOT_A_DISTANCE],
     ['with a distance with two separators', 'tafira', '1.234,5', DISTANCE, NOT_A_DISTANCE],
+    ['with a distance without its whole part', 'tafira', ',5', DISTANCE, NOT_A_DISTANCE],
     ['with a distance with its unit', 'tafira', '6,4 km', DISTANCE, NOT_A_DISTANCE],
   ])('%s sends nothing, says why and takes the focus to the field', async (_name, zoneId, distance, field, reason) => {
     const app = await openRide();

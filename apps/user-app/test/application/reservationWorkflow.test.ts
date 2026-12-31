@@ -229,6 +229,18 @@ describe('following a reservation until it closes', () => {
     expect(closure).toEqual({ kind: 'moved', trip: { kind: 'riding', ride: activeRide() } });
   });
 
+  it('a check without an answer is not told as active', async () => {
+    const { reservationWorkflow, reservations, time } = reservedWorld();
+    const onActive = vi.fn();
+    reservations.byId.mockRejectedValue(timeout());
+
+    void reservationWorkflow.whenClosed(activeReservation(), { checkNow: true, onActive });
+    await time.advance(5000);
+
+    expect(reservations.byId.mock.calls.length).toBeGreaterThan(1);
+    expect(onActive).not.toHaveBeenCalled();
+  });
+
   it('after knowing that it is active, starts again with the short pauses', async () => {
     const { reservationWorkflow, reservations, time } = reservedWorld();
     for (let failures = 0; failures < 4; failures++) {
