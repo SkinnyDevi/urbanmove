@@ -228,6 +228,25 @@ describe('coming back to the tab', () => {
     expect(status()).toBe('La reserva está cancelada.');
   });
 
+  it.each([
+    ['while it was being checked', () => problem(503, 'dependency-unavailable'), 'Comprobando la reserva…'],
+    ['after failing to check it', () => problem(403, 'forbidden'), 'No se ha podido comprobar la reserva.'],
+  ])('%s, checks it again and says how it is', async (_name, failedCheck, before) => {
+    const { named, status, services, time } = await openReservation({ cancelReservation: () => problem(403, 'forbidden') });
+    services.getReservation = failedCheck;
+    await press(named('Cancelar reserva'));
+    expect(status()).toBe(before);
+    visibility('hidden');
+    await time.advance(31_000);
+    services.getReservation = () => json(200, activeReservation());
+
+    visibility('visible');
+    await settle();
+
+    expect(status()).toBe('La reserva sigue activa.');
+    expect(named('Volver a comprobar')).toBeUndefined();
+  });
+
   it('replaces the previous watch, so that the service is asked once, and offers nothing', async () => {
     const { named, sent, time } = await openReservation();
     visibility('hidden');

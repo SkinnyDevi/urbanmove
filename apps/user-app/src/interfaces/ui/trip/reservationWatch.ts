@@ -59,7 +59,7 @@ export class ReservationWatch {
     this.say(notice === TIME_UP && !isChecking ? null : notice);
   }
 
-  /** Consulta ya y dice el resultado, porque la persona lo está esperando. */
+  /** Consulta ya y dice el resultado: la persona lo está esperando, o acaba de volver y puede haber cambiado. */
   recheck(): Promise<void> {
     const { reservation } = this.watched;
     let isAnswered = false;
@@ -103,7 +103,7 @@ export class ReservationWatch {
       if (document.visibilityState === 'hidden') {
         leftAt = now;
       } else if (now - leftAt >= AWAY_MS) {
-        void this.follow({ checkNow: true });
+        void this.recheck();
       }
     };
     document.addEventListener('visibilitychange', onChange, { signal: this.watched.signal });
