@@ -310,7 +310,7 @@ Marca `[x]` con la fecha y el *merge* en `develop` cuando la tarea cumpla la def
 
 **Jueves 10 · interfaz e integración**
 - [ ] A-13 · `user-app` completa
-- [ ] A-14 · Login real en `maintenance-app` (con B) (implementado el 31 dic; se marca al hacer el *merge* en `develop`)
+- [x] A-14 · Login real en `maintenance-app` (con B) (31 dic, merge `6f9388c` en `develop`)
 - [ ] A-15 · Flujo de usuario de principio a fin en `system-smoke.yml`
 
 **Viernes 11 · carga, AWS y cierre**
