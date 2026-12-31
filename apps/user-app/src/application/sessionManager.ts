@@ -7,6 +7,8 @@ export type SessionEnd =
   | 'expired'
   /** Un servicio ha respondido 401. */
   | 'rejected'
+  /** El navegador ha recuperado la página de su memoria: después se ha podido salir en otra, y esta no lo sabría. */
+  | 'page-restored'
   | 'account-closed';
 
 export type SessionChange = { kind: 'opened'; session: Session } | { kind: 'closed'; reason: SessionEnd };

@@ -16,6 +16,7 @@ const FAREWELL: Record<SessionEnd, string> = {
   logout: 'Has salido de tu cuenta.',
   expired: 'La sesión ha caducado. Vuelve a entrar.',
   rejected: 'La sesión ha caducado o no es válida. Vuelve a entrar.',
+  'page-restored': 'Por seguridad, vuelve a entrar para seguir donde estabas.',
   'account-closed': 'Tu cuenta se ha dado de baja.',
 };
 
