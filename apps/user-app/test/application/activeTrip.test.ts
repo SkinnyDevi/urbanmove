@@ -118,6 +118,30 @@ describe('finding the active trip', () => {
     });
   });
 
+  it('a reservation already used is not active again if its ride ends before the service finds out', async () => {
+    const ride = activeRide({ reservationId: RESERVATION.reservationId });
+    const { trip } = setUp({
+      reservations: resource<Reservation>([page<Reservation>([RESERVATION])], { [RESERVATION.reservationId]: RESERVATION }),
+    });
+    trip.record({ kind: 'riding', ride });
+    trip.record({ kind: 'none' });
+
+    await expect(trip.current(USER_ID)).resolves.toEqual({ kind: 'none' });
+  });
+
+  it('follows the reservation that became a ride although another one is checked after it', async () => {
+    const [used, cancelled] = [RESERVATION, activeReservation({ reservationId: 'res-other' })];
+    const { trip } = setUp({
+      rides: resource<Ride>([page<Ride>([])], { [RIDE.rideId]: RIDE }),
+      reservations: resource<Reservation>([page<Reservation>([used, cancelled])], {
+        [used.reservationId]: convertedReservation({ reservationId: used.reservationId, rideId: RIDE.rideId }),
+        [cancelled.reservationId]: cancelledReservation({ reservationId: cancelled.reservationId }),
+      }),
+    });
+
+    await expect(trip.current(USER_ID)).resolves.toEqual({ kind: 'riding', ride: RIDE });
+  });
+
   it('asks only for what is active and belongs to the user', async () => {
     const { trip, rides, reservations } = setUp();
 

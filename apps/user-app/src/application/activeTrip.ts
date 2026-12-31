@@ -52,6 +52,8 @@ export class ActiveTrip {
   private lastSearch = 0;
   private lastSearchApplied = 0;
   private readonly listeners = new Set<(trip: CurrentTrip) => void>();
+  /** Con las que ha empezado un viaje. Si este dura poco, siguen ACTIVE después de terminarlo. */
+  private readonly usedReservations = new Set<string>();
 
   constructor(private readonly deps: ActiveTripDependencies) {}
 
@@ -123,7 +125,7 @@ export class ActiveTrip {
         rideId = found.rideId ?? rideId;
         return found;
       },
-      isActive: isActiveReservation,
+      isActive: (found): found is ActiveReservation => isActiveReservation(found) && !this.usedReservations.has(found.reservationId),
     });
     return { reservation, rideId };
   }
@@ -159,6 +161,9 @@ export class ActiveTrip {
 
   private publish(trip: CurrentTrip): void {
     this.trip = trip;
+    if (trip.kind === 'riding' && trip.ride.reservationId) {
+      this.usedReservations.add(trip.ride.reservationId);
+    }
     this.listeners.forEach((listener) => listener(trip));
   }
 
