@@ -184,6 +184,7 @@ curl localhost:8092/health      # profiles
 curl localhost:8093/health      # reservations
 curl localhost:8094/health      # rides
 bash infra/local/smoke/user-flow.sh          # flujo de usuario de principio a fin
+bash infra/local/smoke/maintenance-app-flow.sh   # login del técnico y uso a través del nginx de maintenance-app
 bash infra/local/smoke/reservation-flow.sh   # flujo de reservas y expiración automática
 ```
 

@@ -251,7 +251,7 @@ Referencia: [`apps/maintenance-app`](../apps/maintenance-app/README.md).
 - Carpetas hexagonales: `domain/` (modelos, máquinas de estados, sesión), `application/` (flujos de trabajo y `ports.ts`), `infrastructure/` (`httpClient.ts`, `httpApis.ts`, `sessionStore.ts`, `ids.ts`) e `interfaces/ui/` (vistas). `main.ts` conecta todo por constructor.
 - **TypeScript estricto** (`strict`, `noUnusedLocals`, `noImplicitReturns`…) y sin framework.
 - **`HttpClient`**: JWT, `X-Correlation-Id` nuevo en cada petición, timeout de 3 s y 3 intentos con *backoff* y *jitter*, solo en fallos transitorios. Los errores RFC 7807 se leen enteros y se muestra el `correlationId`.
-- **`Idempotency-Key` en cada POST**, reutilizada si el usuario repite la misma acción tras un fallo (`idempotentActions.ts`).
+- **`Idempotency-Key` en cada POST**, salvo los que el contrato declara `x-naturally-idempotent` (como el login), y reutilizada si el usuario repite la misma acción tras un fallo (`idempotentActions.ts`).
 - **Sin XSS**: el DOM se construye con el helper `h()` y `textContent`, nunca con `innerHTML`. nginx envía una CSP estricta y cabeceras de seguridad.
 - **Sin CORS**: nginx (o Vite en desarrollo) reenvía `/api/<servicio>/` a cada microservicio. El token se guarda en `sessionStorage`.
 - La app solo muestra las acciones que la máquina de estados permite, pero quien decide es el servicio: un 409 se muestra al usuario.
