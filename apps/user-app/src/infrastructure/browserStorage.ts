@@ -76,7 +76,8 @@ function parsePendingTrip(saved: string | null): PendingTrip | null {
   try {
     const { userId, goal, until } = JSON.parse(saved ?? '{}') as Record<string, unknown>;
     const isKnownGoal = goal === 'riding' || goal === 'reserved';
-    return typeof userId === 'string' && isKnownGoal && typeof until === 'number' ? { userId, goal, until } : null;
+    const isDeadline = typeof until === 'number' && Number.isFinite(until);
+    return typeof userId === 'string' && isKnownGoal && isDeadline ? { userId, goal, until } : null;
   } catch {
     return null;
   }

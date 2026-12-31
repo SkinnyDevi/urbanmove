@@ -12,6 +12,8 @@ export interface ApiFailure {
   retryAfterSeconds?: number;
   /** true si por este 401 se ha cerrado la sesión, que ya tiene su propio aviso. */
   closedSession?: boolean;
+  /** true si un intento anterior de la misma petición se quedó sin respuesta: el servicio pudo aplicarlo. */
+  lostAttempt?: boolean;
 }
 
 export class ApiError extends Error {
@@ -20,18 +22,24 @@ export class ApiError extends Error {
   readonly correlationId: string;
   readonly retryAfterSeconds: number | undefined;
   readonly closedSession: boolean;
+  readonly lostAttempt: boolean;
 
-  constructor(failure: ApiFailure) {
+  constructor(private readonly failure: ApiFailure) {
     super(failure.detail ?? `${failure.problem.kind} (HTTP ${failure.status})`);
     this.status = failure.status;
     this.problem = failure.problem;
     this.correlationId = failure.correlationId;
     this.retryAfterSeconds = failure.retryAfterSeconds;
     this.closedSession = failure.closedSession ?? false;
+    this.lostAttempt = failure.lostAttempt ?? false;
   }
 
   static network(correlationId: string, detail: string): ApiError {
     return new ApiError({ status: 0, problem: { kind: 'network' }, correlationId, detail });
+  }
+
+  afterLostAttempt(): ApiError {
+    return new ApiError({ ...this.failure, lostAttempt: true });
   }
 
   /** No se sabe si la operación llegó a aplicarse, o puede ir bien si se repite. */

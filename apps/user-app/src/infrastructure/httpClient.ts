@@ -49,15 +49,20 @@ export class HttpClient {
     const correlationId = this.deps.newId();
     const token = request.anonymous ? null : this.deps.session.token();
     const attempts = request.method === 'PATCH' ? 1 : MAX_ATTEMPTS;
+    let hasLostAttempt = false;
     for (let attempt = 1; ; attempt++) {
       try {
         const answer = await this.once<T>(request, token, correlationId);
         this.assertSameSession(request, token);
         return answer;
       } catch (error) {
-        if (!(error instanceof ApiError) || !canRetry(error) || attempt >= attempts) {
+        if (!(error instanceof ApiError)) {
           throw error;
         }
+        if (!canRetry(error) || attempt >= attempts) {
+          throw hasLostAttempt ? error.afterLostAttempt() : error;
+        }
+        hasLostAttempt ||= error.status === 0;
         await sleep(this.deps.scheduler, this.pauseAfter(attempt, error), request.signal);
       }
       this.assertSameSession(request, token);

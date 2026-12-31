@@ -185,6 +185,19 @@ describe('retries', () => {
     await expect(result).resolves.toBe('ok');
   });
 
+  it.each<[after: string, replies: Reply[], status: number, lostAttempt: boolean]>([
+    ['an attempt without answer', [new TypeError('Failed to fetch'), problem(409, 'vehicle-not-available')], 409, true],
+    ['an attempt that was cut', [hangingReply, problem(409, 'vehicle-not-available')], 409, true],
+    ['one without answer and one refused', [hangingReply, problem(503, 'x'), problem(503, 'x')], 503, true],
+    ['an attempt that was answered', [problem(503, 'x'), problem(409, 'vehicle-not-available')], 409, false],
+    ['nothing', [problem(409, 'vehicle-not-available')], 409, false],
+  ])('the error says if an attempt was lost, because it may have been applied: after %s', async (_, replies, status, lostAttempt) => {
+    const { result } = await outcome(replies, { method: 'POST', path: '/api/x' });
+
+    expect(result).toBeInstanceOf(ApiError);
+    expect(result).toMatchObject({ status, correlationId: CORRELATION_ID, lostAttempt });
+  });
+
   it('when Retry-After asks for more than five seconds the error is shown at once', async () => {
     const { http, calls, time } = httpClient([downFor('6')]);
 

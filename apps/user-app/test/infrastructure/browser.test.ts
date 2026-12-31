@@ -109,7 +109,8 @@ describe('storage', () => {
     expect(sessionStorage).toHaveLength(0);
   });
 
-  it.each(['not json', 'null', '[]', '{}', '{"userId":"usr-1","goal":"flying","until":1}', '{"userId":"usr-1","goal":"riding","until":null}'])(
+  const savedUntil = (until: string) => `{"userId":"usr-1","goal":"riding","until":${until}}`;
+  it.each(['not json', 'null', '[]', '{}', '{"userId":"usr-1","goal":"flying","until":1}', savedUntil('null'), savedUntil('1e999')])(
     'a pending trip that cannot be understood is like none: %s',
     (saved) => {
       sessionStorage.setItem('urbanmove.user.pendingTrip', saved);
