@@ -60,8 +60,11 @@ public final class FinishRideUseCase implements FinishRide {
 
     @Override
     public Outcome execute(Command command) {
+        if (!(command.caller() instanceof Caller.Human human)) {
+            return new Outcome.Forbidden();
+        }
         String fingerprint = fingerprint(
-                command.caller(), command.rideId(), command.destinationZoneId(), command.distanceKm());
+                human, command.rideId(), command.destinationZoneId(), command.distanceKm());
 
         // Paso 0: lectura consistente de Idempotency-Key antes de llamar a zones.
         if (idempotencyStore.find(command.idempotencyKey())
@@ -77,7 +80,7 @@ public final class FinishRideUseCase implements FinishRide {
         if (current == null) {
             return new Outcome.NotFound(command.rideId());
         }
-        if (!canFinish(command.caller(), current)) {
+        if (!canFinish(human, current)) {
             return new Outcome.Forbidden();
         }
         if (current instanceof Ride.Finished) {
@@ -127,18 +130,29 @@ public final class FinishRideUseCase implements FinishRide {
                     }
                     case RideWriter.FinishOutcome.IdempotencyKeyConflict ignored ->
                             resolveIdempotencyAfterConflict(command.idempotencyKey(), fingerprint);
-                    case RideWriter.FinishOutcome.VersionConflict ignored -> new Outcome.ConcurrentConflict();
-                    case RideWriter.FinishOutcome.ConcurrentConflict ignored -> new Outcome.ConcurrentConflict();
+                    case RideWriter.FinishOutcome.VersionConflict ignored ->
+                            resolveStateAfterConflict(command, fingerprint);
+                    case RideWriter.FinishOutcome.ConcurrentConflict ignored ->
+                            resolveStateAfterConflict(command, fingerprint);
                 };
             }
         };
     }
 
-    private static boolean canFinish(Caller caller, Ride ride) {
-        if (caller.roles().contains(Role.ADMIN)) {
-            return true;
+    private static boolean canFinish(Caller.Human caller, Ride ride) {
+        return caller.hasRole(Role.ADMIN) || caller.userId().equals(ride.userId());
+    }
+
+    /** Relee clave y viaje para explicar el conflicto: la misma petición ya aplicada o el viaje ya cerrado por otra. */
+    private Outcome resolveStateAfterConflict(Command command, String fingerprint) {
+        if (idempotencyStore.find(command.idempotencyKey())
+                instanceof Lookup.Found<IdempotencyStore.IdempotencyRecord>(var existing)) {
+            return resolveIdempotency(existing, fingerprint);
         }
-        return caller instanceof Caller.Human human && human.userId().equals(ride.userId());
+        if (reader.findById(command.rideId()) instanceof Lookup.Found<Ride>(Ride.Finished ignored)) {
+            return new Outcome.InvalidStateTransition("FINISHED");
+        }
+        return new Outcome.ConcurrentConflict();
     }
 
     private Outcome resolveIdempotencyAfterConflict(UUID idempotencyKey, String fingerprint) {
@@ -169,14 +183,10 @@ public final class FinishRideUseCase implements FinishRide {
     }
 
     private static String fingerprint(
-            Caller caller, RideId rideId, ZoneId destinationZoneId, Optional<DistanceKm> distanceKm) {
-        String actor = switch (caller) {
-            case Caller.Human human -> human.userId().value();
-            case Caller.Service service -> service.serviceId().value();
-        };
+            Caller.Human caller, RideId rideId, ZoneId destinationZoneId, Optional<DistanceKm> distanceKm) {
         String distance = distanceKm
                 .map(d -> d.value().stripTrailingZeros().toPlainString())
                 .orElse("");
-        return actor + "|" + rideId.value() + "|" + destinationZoneId.value() + "|" + distance;
+        return caller.userId().value() + "|" + rideId.value() + "|" + destinationZoneId.value() + "|" + distance;
     }
 }

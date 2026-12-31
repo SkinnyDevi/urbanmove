@@ -8,7 +8,7 @@ import com.urbanmove.rides.architecture.ports.out.Lookup;
 import com.urbanmove.rides.architecture.ports.out.persistence.RideReader;
 import java.util.Objects;
 
-/** Caso de uso `GET /rides/{rideId}`: dueño del viaje, `maintenance` o `admin`. */
+/** Caso de uso `GET /rides/{rideId}`: dueño del viaje, `maintenance` o `admin`; nunca tokens de servicio. */
 public final class GetRideUseCase implements GetRide {
 
     private final RideReader reader;
@@ -19,10 +19,13 @@ public final class GetRideUseCase implements GetRide {
 
     @Override
     public Outcome execute(Query query) {
+        if (!(query.caller() instanceof Caller.Human human)) {
+            return new Outcome.Forbidden();
+        }
         return switch (reader.findById(query.rideId())) {
             case Lookup.NotFound<Ride> ignored -> new Outcome.NotFound(query.rideId());
             case Lookup.Found<Ride>(var ride) -> {
-                if (canView(query.caller(), ride)) {
+                if (canView(human, ride)) {
                     yield new Outcome.Found(ride);
                 }
                 yield new Outcome.Forbidden();
@@ -30,10 +33,9 @@ public final class GetRideUseCase implements GetRide {
         };
     }
 
-    private static boolean canView(Caller caller, Ride ride) {
-        if (caller.roles().contains(Role.ADMIN) || caller.roles().contains(Role.MAINTENANCE)) {
-            return true;
-        }
-        return caller instanceof Caller.Human human && human.userId().equals(ride.userId());
+    private static boolean canView(Caller.Human caller, Ride ride) {
+        return caller.hasRole(Role.ADMIN)
+                || caller.hasRole(Role.MAINTENANCE)
+                || caller.userId().equals(ride.userId());
     }
 }

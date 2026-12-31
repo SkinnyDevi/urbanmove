@@ -11,6 +11,7 @@ import com.urbanmove.reservations.architecture.model.vehicle.VehicleState;
 import com.urbanmove.reservations.architecture.model.vehicle.VehicleType;
 import com.urbanmove.reservations.architecture.ports.out.availability.AvailabilityCatalog;
 import com.urbanmove.reservations.infrastructure.http.RequestContext;
+import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -209,6 +210,52 @@ final class HttpAvailabilityCatalogTest {
                     HttpAvailabilityCatalog.DEFAULT_TOTAL_DEADLINE.compareTo(Duration.ofSeconds(5)) <= 0);
         } finally {
             server.stop(0);
+        }
+    }
+
+    @Test
+    void closesConnectionWhenBodyExceedsAttemptTimeout() throws Exception {
+        CountDownLatch clientDisconnected = new CountDownLatch(1);
+        ExecutorService executor = Executors.newCachedThreadPool();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.setExecutor(executor);
+        server.createContext("/", exchange -> {
+            exchange.sendResponseHeaders(200, 0);
+            OutputStream out = exchange.getResponseBody();
+            try {
+                while (true) {
+                    out.write(' ');
+                    out.flush();
+                    Thread.sleep(10);
+                }
+            } catch (IOException connectionClosed) {
+                clientDisconnected.countDown();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        server.start();
+        try {
+            HttpAvailabilityCatalog catalog = new HttpAvailabilityCatalog(
+                    HTTP,
+                    JSON,
+                    URI.create("http://127.0.0.1:" + server.getAddress().getPort()),
+                    Duration.ofMillis(120),
+                    Duration.ofMillis(10),
+                    Duration.ofMillis(350),
+                    java.time.Clock.systemUTC(),
+                    () -> null);
+
+            assertInstanceOf(
+                    AvailabilityCatalog.VehicleCheckResult.Unavailable.class,
+                    catalog.checkVehicle(VEH_ID));
+
+            org.junit.jupiter.api.Assertions.assertTrue(
+                    clientDisconnected.await(3, TimeUnit.SECONDS),
+                    "A timed out attempt must close its connection instead of leaking it");
+        } finally {
+            server.stop(0);
+            executor.shutdownNow();
         }
     }
 

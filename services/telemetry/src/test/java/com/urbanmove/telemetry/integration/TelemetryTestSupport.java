@@ -193,13 +193,17 @@ public abstract class TelemetryTestSupport {
         drainObserver();
     }
 
+    /** Descarta los `eventId` repetidos: el outbox entrega al menos una vez (ADR-005). */
     private static synchronized void drainObserver() {
         for (Message message : SQS.receiveMessage(r -> r.queueUrl(OBSERVER_URL).maxNumberOfMessages(10)
                 .waitTimeSeconds(1)).messages()) {
             try {
                 JsonNode event = JSON.readTree(message.body());
-                EVENTS_BY_VEHICLE.computeIfAbsent(event.at("/payload/vehicleId").asText(),
-                        k -> Collections.synchronizedList(new ArrayList<>())).add(event);
+                List<JsonNode> events = EVENTS_BY_VEHICLE.computeIfAbsent(event.at("/payload/vehicleId").asText(),
+                        k -> Collections.synchronizedList(new ArrayList<>()));
+                if (events.stream().noneMatch(known -> known.get("eventId").equals(event.get("eventId")))) {
+                    events.add(event);
+                }
             } catch (IOException e) {
                 throw new AssertionError(e);
             }

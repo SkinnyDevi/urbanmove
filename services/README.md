@@ -158,10 +158,10 @@ Qué hace con cada mensaje:
 | Pieza | Dónde está |
 |---|---|
 | Agregado sellado `Ride` (`Active` \| `Finished`), estrategia `RidePricingStrategy` + `RidePricingRegistry` (OCP/D6) y value objects (`Money`, `DistanceKm`) | `architecture/model/ride/` |
-| Casos de uso `StartRideUseCase` (idempotencia previa sin llamadas externas, validación de reserva/hold y disponibilidad), `FinishRideUseCase` (dueño o `admin`), `GetRideUseCase` y `ListRidesUseCase` | `architecture/usecases/ride/` |
+| Casos de uso `StartRideUseCase` (idempotencia previa sin llamadas externas, validación de reserva/hold y disponibilidad), `FinishRideUseCase` (dueño o `admin`), `GetRideUseCase` y `ListRidesUseCase`; todos rechazan tokens de servicio y releen el estado antes de devolver un conflicto genérico | `architecture/usecases/ride/` |
 | Tabla única `urbanmove-rides` (`RIDE#`, candados `VEHICLE#RIDE` y `USER#RIDE`, `IDEMPOTENCY#` TTL 24 h, `OUTBOX#`, índices `gsi1` para `STATUS#ACTIVE`/`OUTBOX` y `gsi2` por `USER#`) | `infrastructure/out/persistence/` |
-| Transacciones atómicas (`TX-START`, `TX-FINISH` con bloqueo optimista) y traducción de `CancellationReasons` con reintento ante `TransactionConflict` | `infrastructure/out/persistence/DynamoRideWriter.java` |
-| Clientes HTTP síncronos contra `reservations`, `availability` y `zones` (timeout 3 s, 3 intentos con *backoff* y *jitter* solo en transitorios, propagación de JWT y `X-Correlation-Id`) | `infrastructure/http/HttpDependencyClient.java`, `infrastructure/out/{reservations,availability,zones}/` |
+| Transacciones atómicas (`TX-START`, `TX-FINISH` con bloqueo optimista) y traducción de `CancellationReasons`, con `clientRequestToken` y reintento ante `TransactionConflict` y `TransactionInProgress` | `infrastructure/out/persistence/DynamoRideWriter.java` |
+| Clientes HTTP síncronos contra `reservations`, `availability` y `zones` (timeout 3 s por intento con cuerpo incluido, plazo total de 5 s, 3 intentos con *backoff* y *jitter* solo en transitorios, propagación de JWT y `X-Correlation-Id`) | `infrastructure/http/HttpDependencyClient.java`, `infrastructure/out/{reservations,availability,zones}/` |
 | Envelopes `RideStarted` y `RideFinished` y relé de outbox a SNS cada 5 s | `infrastructure/out/events/` (`EventEnvelopes`, `SnsOutboxPublisher`) |
 | API HTTP Javalin 7, validación acumulada RFC 7807, `TokenVerifier` y `RideResponse` (`ActiveRide` / `FinishedRide`) | `infrastructure/in/http/` |
 | Health check operativo en paralelo ($\le 2\text{ s}$; `dynamodb` crítico, `sns`, `reservations`, `availability` y `zones` no críticos) y composición manual | `infrastructure/health/`, `infrastructure/config/RidesApplication.java` |

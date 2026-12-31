@@ -29,6 +29,8 @@ El ciclo transaccional de uso de un vehículo eléctrico (bicicleta o patinete) 
 | `GET /reservations/vehicles/{vehicleId}/hold` | `user`, `maintenance`, `admin` (`rides` reenvía el JWT humano del cliente) | `403` |
 | `POST /reservations/expirations` | `admin` | `admin` (`svc-reservation-expiration`) |
 
+**Control de acceso en `rides` (misma mitigación de R2-A1):** ninguna ruta de `/rides` admite tokens de servicio. Ningún servicio ni Lambda llama a `rides`, así que cualquier `Caller.Service` recibe `403 Forbidden` aunque lleve el rol `admin`; el cierre administrativo de un viaje abandonado exige un `admin` humano. Igual que en `reservations`, el JWT debe incluir `iat` (`401` si falta).
+
 ### 1.1. Estados de los agregados (patrón State)
 
 Ambos agregados encapsulan sus invariantes y transiciones legales con el patrón **State** (`sealed interface` con un método por acción que lanza `InvalidStateTransitionError` ante transiciones ilegales, mapeado a `409 /problems/invalid-state-transition`):
@@ -163,7 +165,7 @@ Usada en: (a) cada elemento del barrido `POST /reservations/expirations`, (b) ex
    * Si `USER#<userId>#HOLD` existe, apunta a una reserva distinta (`usrHoldResId != vehHoldResId`) y tiene `holdExpiresAt <= now`: lee `RESERVATION#<usrHoldResId>` (`consistentRead(true)`); si sigue `ACTIVE` y vencida, ejecuta **`TX-EXP`** y despacha `ReservationExpired`.
    * *Por qué en transacciones separadas y alcance real de la ventana:* separar `TX-EXP` evita dos operaciones sobre el mismo `HOLD` en una sola `TransactWriteItems` y despacha `ReservationExpired` antes de consultar `availability`, reduciendo la ventana de espera de hasta 60 s (próximo barrido) a los milisegundos de propagación SNS→SQS hacia `availability`. Si el proceso cae entre `TX-EXP` y `TX-CREATE`, la reserva vencida queda limpiamente `EXPIRED` con su outbox persistido y `IDEMPOTENCY#<key>` intacto para que el cliente reintente.
 3. **Consulta síncrona a `availability` (`GET /availability/vehicles/{vehicleId}`):**
-   * Reenvía `Authorization` y `X-Correlation-Id` vía `RequestContextHolder`, usando `sendAsync(...).orTimeout(attemptTimeout)` (cancelando el `CompletableFuture` al vencer para que el plazo cubra también la lectura completa del cuerpo) con timeout por intento de `3 s`, **plazo total acotado de `5 s`** (`HttpAvailabilityCatalog.DEFAULT_TOTAL_DEADLINE`, comprobado antes de cada reintento y de cada espera) y hasta `3` intentos con *backoff* exponencial y *jitter* solo ante fallos transitorios (`IOException` / `HttpTimeoutException`, `429`, `5xx`).
+   * Reenvía `Authorization` y `X-Correlation-Id` vía `RequestContextHolder`, usando `sendAsync(...).get(attemptTimeout)` (el plazo cubre también la lectura completa del cuerpo y, al vencer, se cancela el `CompletableFuture` todavía pendiente para cerrar la conexión) con timeout por intento de `3 s`, **plazo total acotado de `5 s`** (`HttpAvailabilityCatalog.DEFAULT_TOTAL_DEADLINE`, comprobado antes de cada reintento y de cada espera) y hasta `3` intentos con *backoff* exponencial y *jitter* solo ante fallos transitorios (`IOException` / `HttpTimeoutException`, `429`, `5xx`).
    * Exige estrictamente `status == AVAILABLE` (nunca acepta `RESERVED` porque `availability` es dueño de `batteryLow` y el orden estándar de SQS podría entregar `VehicleReserved` antes que `ReservationExpired`): `404` → `404 /problems/not-found`; reintentos agotados o `4xx` inesperado → `503 /problems/dependency-unavailable`; `status != AVAILABLE` (incluido `RESERVED` durante los milisegundos de propagación tras `TX-EXP`) → `409 /problems/vehicle-not-available` (`vehicleId`, `currentState`).
 4. **Transacción atómica `TX-CREATE` (6 ítems, todos de clave primaria disjunta):**
 
@@ -298,6 +300,29 @@ Al recibir `RideFinished(eventId, rideId, vehicleId, ..., finishedAt, correlatio
   1. **Índice `0` (`PROCESSED#<eventId>`)** → `Duplicate` (log `INFO "Duplicate event ignored"` + ACK).
   2. **Índice `2` (`VEHICLE#<vehicleId>#RIDE`)** (sin fallo en índice 0) → el marcador pertenece a otro viaje distinto (`rideId != :rideId`). Ejecuta la transacción de respaldo **`TX-RIDE-FINISHED-TOMBSTONE`** (2 ítems: índice `0` `Put PROCESSED#<eventId>` con `attribute_not_exists(pk)`, índice `1` `Put RIDE_ENDED#<rideId>` con TTL 7 días), dejando intacto el marcador del otro viaje y devolviendo `MarkerOwnedByOtherRide` (la transacción principal devuelve `MarkerReleasedOrAbsent`, sin afirmar si el marcador existía previamente). Si en el respaldo falla el índice 0 → `Duplicate`.
 * **Garantía frente a 2 réplicas concurrentes (`RideStarted` y `RideFinished` del mismo `rideId` a la vez):** ambas transacciones operan sobre `VEHICLE#<vehicleId>#RIDE` y `RIDE_ENDED#<rideId>`, por lo que DynamoDB las serializa. Si confirma primero `RideStarted`, `RideFinished` borra el marcador porque `rideId = :rideId`. Si confirma primero `RideFinished`, escribe `RIDE_ENDED#<rideId>` y `RideStarted` falla su `ConditionCheck` en R2 y reintenta sin escribir el marcador. En ambos órdenes el resultado final tiene cero marcadores huérfanos.
+
+---
+
+### 1.6. Transacciones de `rides`
+
+`DynamoRideWriter` escribe cada comando en una única `TransactWriteItems` sobre `urbanmove-rides` y aplica la misma política de `clientRequestToken` y reintentos que `reservations` (sección 1.5, invariante 4): `TransactionInProgressException` se reintenta con el **mismo** token, un `TransactionConflict` puro con un token **nuevo** (hasta 3 veces, espera de `20–100 ms`) y cualquier `ConditionalCheckFailed` es definitivo y no se reintenta.
+
+| Índice | `TX-START` (`startRide`) | `TX-FINISH` (`finishRide`) |
+|---:|---|---|
+| **0** | `Put RIDE#<rideId>` · `attribute_not_exists(pk)` | `Put RIDE#<rideId>` · `status = ACTIVE AND version = :expected` |
+| **1** | `Put VEHICLE#<vehicleId>#RIDE` · `attribute_not_exists(pk)` | `Delete VEHICLE#<vehicleId>#RIDE` · `attribute_not_exists(pk) OR rideId = :rideId` |
+| **2** | `Put USER#<userId>#RIDE` · `attribute_not_exists(pk)` | `Delete USER#<userId>#RIDE` · `attribute_not_exists(pk) OR rideId = :rideId` |
+| **3** | `Put IDEMPOTENCY#<key>` · `attribute_not_exists(pk)` (TTL 24 h) | `Put IDEMPOTENCY#<key>` · `attribute_not_exists(pk)` (TTL 24 h) |
+| **4** | `Put OUTBOX#<eventId>` (`RideStarted`) | `Put OUTBOX#<eventId>` (`RideFinished`) |
+
+* **Prioridad de `CancellationReasons`** (cualquier `ConditionalCheckFailed` antes que `TransactionConflict`):
+  * `TX-START`: índice `3` → `IdempotencyKeyConflict`; `1` → `VehicleRideConflict`; `2` → `UserRideConflict`.
+  * `TX-FINISH`: índice `3` → `IdempotencyKeyConflict`; `0` → `VersionConflict`; `1` o `2` → `ConcurrentConflict`.
+* **Relectura antes de responder `409 /problems/concurrent-update`:** si se agotan los reintentos (o falla la versión en `TX-FINISH`), el caso de uso relee de forma consistente el estado para dar la causa real:
+  * `startRide`: `IDEMPOTENCY#<key>` (→ `200` con el viaje ya iniciado), `VEHICLE#<vehicleId>#RIDE` (→ `409 /problems/vehicle-not-available`, `IN_USE`) y `USER#<userId>#RIDE` (→ `409 /problems/active-ride-exists`).
+  * `finishRide`: `IDEMPOTENCY#<key>` (→ `200` con el viaje ya finalizado) y `RIDE#<rideId>` (→ `409 /problems/invalid-state-transition` si otra petición lo cerró).
+
+**Plazos de las llamadas síncronas:** `HttpDependencyClient` aplica `3 s` por intento, incluida la lectura del cuerpo, y un **plazo total de `5 s` por dependencia** (`DEFAULT_TOTAL_DEADLINE`), reintentos y esperas incluidos. Al vencer un intento se cancela el intercambio y se cierra su conexión. Por tanto, `startRide` (`reservations` + `availability`) espera a sus dependencias `10 s` como máximo y `finishRide` (`zones`), `5 s`.
 
 ---
 
@@ -808,9 +833,9 @@ La tabla siguiente resume el comportamiento exacto de `reservations`, `rides` y 
 
 | Escenario de fallo o carrera | Operación / componente afectado | Comportamiento del sistema | Respuesta / log y recuperación |
 |---|---|---|---|
-| **`availability` caído o lento** | `POST /reservations` (`createReservation`), `POST /rides` (`startRide`) | Tras comprobar `IDEMPOTENCY#` primero, el cliente HTTP ejecuta timeout de `3 s` y reintenta (máx. 3 intentos con *exponential backoff* + *jitter*) solo ante errores de red, `429` o `5xx`. No se escribe nada en DynamoDB. | Devuelve `503 /problems/dependency-unavailable` con `correlationId` y log `WARN`. El cliente repite la petición de forma segura con la misma `Idempotency-Key`. |
-| **`reservations` caído o lento** | `POST /rides` (`startRide` al llamar `getReservation` o `getVehicleHold`) | Tras comprobar `IDEMPOTENCY#` primero, timeout de `3 s` y hasta 3 intentos con *backoff* + *jitter*. No se inicia el viaje sin comprobar el apartado o la reserva. | Devuelve `503 /problems/dependency-unavailable` con `correlationId`. Repetición segura con la misma `Idempotency-Key`. |
-| **`zones` caído o lento** | `POST /rides/{rideId}/finish` (`finishRide` al llamar `getZone`) | Timeout de `3 s` y reintentos ante fallos transitorios. El viaje permanece `ACTIVE` íntegro. (Si `zones` devuelve `404`, no reintenta y responde `400 /problems/validation`.) | Devuelve `503 /problems/dependency-unavailable`. El usuario (o `admin`) reintenta con la misma `Idempotency-Key` cuando `zones` se recupera. |
+| **`availability` caído o lento** | `POST /reservations` (`createReservation`), `POST /rides` (`startRide`) | Tras comprobar `IDEMPOTENCY#` primero, el cliente HTTP ejecuta timeout de `3 s` y reintenta (máx. 3 intentos con *exponential backoff* + *jitter*, plazo total de `5 s`) solo ante errores de red, `429` o `5xx`. No se escribe nada en DynamoDB. | Devuelve `503 /problems/dependency-unavailable` con `correlationId` y log `WARN`. El cliente repite la petición de forma segura con la misma `Idempotency-Key`. |
+| **`reservations` caído o lento** | `POST /rides` (`startRide` al llamar `getReservation` o `getVehicleHold`) | Tras comprobar `IDEMPOTENCY#` primero, timeout de `3 s` y hasta 3 intentos con *backoff* + *jitter* dentro de un plazo total de `5 s`. No se inicia el viaje sin comprobar el apartado o la reserva. | Devuelve `503 /problems/dependency-unavailable` con `correlationId`. Repetición segura con la misma `Idempotency-Key`. |
+| **`zones` caído o lento** | `POST /rides/{rideId}/finish` (`finishRide` al llamar `getZone`) | Timeout de `3 s` y reintentos ante fallos transitorios dentro de un plazo total de `5 s`. El viaje permanece `ACTIVE` íntegro. (Si `zones` devuelve `404`, no reintenta y responde `400 /problems/validation`.) | Devuelve `503 /problems/dependency-unavailable`. El usuario (o `admin`) reintenta con la misma `Idempotency-Key` cuando `zones` se recupera. |
 | **`SNS` caído o error al publicar** | Publicación desde `reservations` o `rides` tras `TransactWriteItems` | El evento ya quedó guardado en `OUTBOX#<eventId>` dentro de la misma transacción (ADR-005). `SnsOutboxPublisher` captura `SdkException` y **no falla** la respuesta HTTP (`201`/`200`). | Log `WARN` (`"Event not published yet, it will be retried"`) con `eventId` y `correlationId`. El relé periódico (`relayPending()`, cada `5 s` sobre `gsi1` `OUTBOX`) reintenta y borra el ítem al conseguir publicarlo. Cero pérdida de eventos. |
 | **Evento duplicado en `reservations-queue`** | `SqsEventConsumer` de `reservations` (`RideStarted` o `RideFinished`) | Comprobación previa y escritura transaccional de `PROCESSED#<eventId>` con `attribute_not_exists(pk)` en `urbanmove-reservations`. | Log `INFO` `"Duplicate event ignored"` (con `eventId` y `correlationId`) + **ACK** en SQS. Sin efectos duplicados ni reemisión de eventos. |
 | **JSON mal formado o payload inválido en `reservations-queue`** | `EventTranslator` / `SqsEventConsumer` de `reservations` | La capa anticorrupción rechaza el mensaje con log `WARN` y **no hace ACK**. Un evento válido pero no suscrito se ignora con log `INFO` + ACK. | SQS reintenta hasta `maxReceiveCount = 3` y deriva el mensaje a `reservations-dlq` para inspección y reproceso (sección 5.2). |

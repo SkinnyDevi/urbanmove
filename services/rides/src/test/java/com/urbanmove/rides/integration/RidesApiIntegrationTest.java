@@ -146,6 +146,37 @@ final class RidesApiIntegrationTest extends RidesApiTestSupport {
     }
 
     @Test
+    void serviceTokensReceive403OnEveryRideRouteEvenWithAdminRole() throws Exception {
+        DEPS.putVehicle("veh-0042", "SCOOTER", "tafira", "AVAILABLE");
+        String startBody = "{\"vehicleId\":\"veh-0042\"}";
+        HttpResponse<String> started = post(
+                "/rides", jwt("usr-0007", "user"), UUID.randomUUID().toString(), startBody);
+        assertEquals(201, started.statusCode());
+        String rideId = JSON.readTree(started.body()).get("rideId").asText();
+        String serviceJwt = jwt("svc-reservation-expiration", "admin", "user");
+
+        HttpResponse<String> start = post("/rides", serviceJwt, UUID.randomUUID().toString(), startBody);
+        assertEquals(403, start.statusCode());
+        assertResponseMatchesContract("POST", "/rides", start);
+
+        HttpResponse<String> list = get("/rides", serviceJwt);
+        assertEquals(403, list.statusCode());
+        assertResponseMatchesContract("GET", "/rides", list);
+
+        HttpResponse<String> detail = get("/rides/" + rideId, serviceJwt);
+        assertEquals(403, detail.statusCode());
+        assertResponseMatchesContract("GET", "/rides/{rideId}", detail);
+
+        HttpResponse<String> finish = post(
+                "/rides/" + rideId + "/finish",
+                serviceJwt,
+                UUID.randomUUID().toString(),
+                "{\"destinationZoneId\":\"mesa-y-lopez\"}");
+        assertEquals(403, finish.statusCode());
+        assertResponseMatchesContract("POST", "/rides/{rideId}/finish", finish);
+    }
+
+    @Test
     void adminCanFinishAbandonedRideAndReleaseLocks() throws Exception {
         DEPS.putVehicle("veh-0042", "SCOOTER", "tafira", "AVAILABLE");
         String userJwt = jwt("usr-0007", "user");
