@@ -47,6 +47,16 @@ export interface ZoneCatalog {
   all(): Promise<Zone[]>;
 }
 
+export interface Credentials {
+  email: string;
+  password: string;
+}
+
+export interface Authenticator {
+  /** Devuelve el JWT de la cuenta. */
+  logIn(credentials: Credentials): Promise<string>;
+}
+
 export interface TokenStore {
   load(): string | null;
   save(token: string): void;

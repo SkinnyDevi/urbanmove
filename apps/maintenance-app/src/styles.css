@@ -101,7 +101,6 @@ button.link { background: none; border: 0; color: var(--muted); cursor: pointer;
 .login { display: grid; place-items: center; min-height: 100vh; padding: 16px; }
 .login form { width: min(480px, 100%); display: grid; gap: 10px; }
 .login h1 { font-size: 1.2rem; margin: 0 0 6px; }
-.login textarea { width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); font-family: ui-monospace, monospace; font-size: 0.8rem; }
+.login input { width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); }
 .form-error { color: var(--danger); margin: 0; min-height: 1.2em; }
-.hint { font-size: 0.85rem; color: var(--muted); margin: 0; }
-.hint code { overflow-wrap: anywhere; }
+.form-error small { display: block; color: var(--muted); overflow-wrap: anywhere; }

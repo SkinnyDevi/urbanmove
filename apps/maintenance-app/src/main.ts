@@ -2,12 +2,14 @@
 import './styles.css';
 import { FleetWorkflow } from './application/fleetWorkflow';
 import { IdempotentActions } from './application/idempotentActions';
+import { LoginWorkflow } from './application/loginWorkflow';
 import { MaintenanceWorkflow } from './application/maintenanceWorkflow';
 import type { Timer } from './application/ports';
 import { RelocationWorkflow } from './application/relocationWorkflow';
 import { SessionLifecycle } from './application/sessionLifecycle';
 import type { Session } from './domain/session';
 import {
+  HttpAuthenticator,
   HttpFleetAvailability,
   HttpFleetTelemetry,
   HttpMaintenanceOrders,
@@ -26,21 +28,27 @@ import { shell, type Tab } from './interfaces/ui/shell';
 
 const root = document.getElementById('app')!;
 const newId = () => uuidV4();
+const now = () => new Date();
 const timer: Timer = {
   schedule(task, ms) {
     const id = setTimeout(task, ms);
     return () => clearTimeout(id);
   },
 };
+const login = new LoginWorkflow(new HttpAuthenticator(httpClient(() => null)), now);
 const lifecycle = new SessionLifecycle({
   store: new SessionStore(),
   timer,
-  now: () => new Date(),
+  now,
   screens: { showApp, showLogin },
 });
 
+function httpClient(token: () => string | null): HttpClient {
+  return new HttpClient((url, init) => fetch(url, init), token, newId);
+}
+
 function showLogin(message?: string): void {
-  root.replaceChildren(loginView((session) => lifecycle.open(session), message));
+  root.replaceChildren(loginView(login, (session) => lifecycle.open(session), message));
 }
 
 function showApp(session: Session): void {
@@ -49,7 +57,7 @@ function showApp(session: Session): void {
 }
 
 function tabsFor(session: Session, notifier: Notifier): Tab[] {
-  const http = new HttpClient((url, init) => fetch(url, init), () => session.token, newId);
+  const http = httpClient(() => session.token);
   const actions = new IdempotentActions(newId);
   const fleet = new FleetWorkflow(new HttpZoneCatalog(http), new HttpFleetTelemetry(http));
   const maintenance = new MaintenanceWorkflow(new HttpMaintenanceOrders(http), actions, session.technicianId);
