@@ -130,5 +130,6 @@ El navegador solo ofrece la ubicación por HTTPS o en `localhost`. Sin ella, las
 - **Otra pestaña abierta conserva su sesión tras la baja** hasta que caduca el token (8 h como máximo), porque los servicios validan el JWT sin consultar a `identity`.
 - **Un viaje recién empezado en otro dispositivo** puede no verse al darse de baja en ese mismo instante, por el retraso del listado. Se puede terminar desde ese dispositivo, o lo cierra una cuenta administradora.
 - **Recargar `#/reserva` o `#/viaje` justo después de crearlos** puede decir que no hay nada, por el retraso del listado. Aparece al cambiar de pantalla.
+- **Tras un viaje muy corto**, la reserva con la que empezó puede seguir activa unos segundos en `reservations`. La app no la ofrece, pero para reservar de nuevo hay que esperar a que el servicio la cierre. Si se recarga la página en ese momento, vuelve a verse.
 - **Si la sesión caduca al reservar o empezar un viaje**, al volver a entrar la app puede pasar unos segundos comprobando algo que no se llegó a crear.
 - **Si la sesión caduca mientras se envía una incidencia**, repetirla después de entrar puede duplicarla: las claves se olvidan al cerrar la sesión.

@@ -226,6 +226,21 @@ describe('reserving from the list', () => {
     expect(notices()[0]).toContain('Ya tenías una reserva activa de otro vehículo.');
   });
 
+  it('says why it has not reserved if the service still has open the reservation of a ride just finished', async () => {
+    const used = activeReservation({ reservationId: 'res-9', vehicleId: 'veh-0009' });
+    const { core, named, notices, address, services, time } = await openApp();
+    core.activeTrip.record({ kind: 'riding', ride: activeRide({ vehicleId: 'veh-0009', reservationId: 'res-9' }) });
+    core.activeTrip.record({ kind: 'none' });
+    services.createReservation = () => problem(409, 'active-reservation-exists', { existingReservationId: 'res-9' });
+    services.getReservation = () => json(200, used);
+
+    await press(named(RESERVE));
+    await time.advance(3500);
+
+    expect(address.read()).toBe('#/vehiculos');
+    expect(notices()).toEqual([expect.stringContaining('espera unos segundos y vuelve a intentarlo')]);
+  });
+
   it('a vehicle that is no longer available goes away with a notice, and does not come back with the filters', async () => {
     const app = await openApp();
     app.services.createReservation = () => problem(409, 'vehicle-not-available', { vehicleId: 'veh-0042', currentState: 'RESERVED' });
