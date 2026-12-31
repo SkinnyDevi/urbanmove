@@ -6,6 +6,7 @@ import { h, type Child, type Link } from '../dom';
 import { allValid, createForm, field, submit, type Field } from '../forms';
 import { when } from '../labels';
 import { loadable } from '../loading';
+import { explain, type Notifier } from '../notifier';
 import { details, zoneLabel } from '../pieces';
 import { links, type SignedInContext } from '../routes';
 import { countdownNotices } from './countdown';
@@ -52,7 +53,7 @@ class ReservationPanel {
     this.reservation = options.reservation;
     this.closed = abortableWithin(options.context.signal);
     this.watch = new ReservationWatch(
-      { screens: options.screens, onRetry: () => this.checkAgain(), onClosed: (closure) => this.close(closure) },
+      { screens: options.screens, onFocusLost: () => this.content.focus(), onClosed: (closure) => this.close(closure) },
       this.watched(),
     );
     this.element = h('div', {}, this.watch.status, this.watch.retry, this.content);
@@ -104,28 +105,17 @@ class ReservationPanel {
 
   private async start(): Promise<void> {
     const { screens, context } = this.options;
-    const { notifier, rides } = screens;
+    const { rides } = screens;
     const { closed } = this;
+    const notifier = this.notifierOf(this.reservation);
     const { vehicleId, reservationId } = this.reservation;
-    let isDoubtShown = false;
-    const onDoubt = () => {
-      // Si la reserva ya se ha cerrado, lo que importa es cómo, y nadie retiraría este aviso.
-      if (!closed.signal.aborted) {
-        isDoubtShown = true;
-        this.watch.say(DOUBT);
-      }
-    };
-    const refusal = await submit({ form: this.content, fields: {}, notifier }, async () => {
-      const result = await rides.start(context.session.userId, { vehicleId, reservationId }, { signal: context.signal, onDoubt });
+    const send = async (sayMeanwhile: (text: string) => void) => {
+      const options = { signal: context.signal, onDoubt: () => sayMeanwhile(DOUBT) };
+      const result = await rides.start(context.session.userId, { vehicleId, reservationId }, options);
       return followClaim(result, { vehicleId, notifier, go: (link) => this.leaveFor(link) });
-    });
-    if (!refusal || closed.signal.aborted) {
-      return;
-    }
-    if (isDoubtShown) {
-      this.watch.say('');
-    }
-    if (refusal.problem.kind === 'invalid-state-transition') {
+    };
+    const refusal = await submit({ form: this.content, fields: {}, notifier }, () => this.watch.during(send));
+    if (!closed.signal.aborted && refusal?.problem.kind === 'invalid-state-transition') {
       void this.watch.recheck();
     }
   }
@@ -137,8 +127,8 @@ class ReservationPanel {
       return;
     }
     const { closed, reservation } = this;
-    const closure = await submit({ form: this.content, fields: { reason: written }, notifier: screens.notifier }, () =>
-      screens.reservations.cancel(reservation, reason, { signal: context.signal }),
+    const closure = await submit({ form: this.content, fields: { reason: written }, notifier: this.notifierOf(reservation) }, () =>
+      this.watch.during(() => screens.reservations.cancel(reservation, reason, { signal: context.signal })),
     );
     // Entretanto se ha podido salir de la pantalla, o la vigilancia ha visto antes cómo ha acabado.
     if (closed.signal.aborted) {
@@ -155,10 +145,14 @@ class ReservationPanel {
     }
   }
 
-  /** El botón desaparece al pulsarlo: el foco pasa al panel para no perderse. */
-  private checkAgain(): void {
-    this.content.focus();
-    void this.watch.recheck();
+  /** Si otra reserva ha sustituido a esta, sus errores no se enseñan: parecerían de la nueva. */
+  private notifierOf(reservation: ActiveReservation): Pick<Notifier, 'ok' | 'error' | 'clear'> {
+    const { notifier } = this.options.screens;
+    return {
+      ok: (message) => notifier.ok(message),
+      clear: () => notifier.clear(),
+      error: (error) => (this.reservation === reservation ? notifier.error(error) : void explain(error)),
+    };
   }
 
   private close(closure: Closure): void {

@@ -196,14 +196,16 @@ describe('an active reservation', () => {
   });
 
   it('trying again with no time left does not say that it is still active, but that the time is up', async () => {
-    const { named, status, services, time } = await openReservation();
+    const { main, named, status, services, time } = await openReservation();
     services.getReservation = () => problem(403, 'forbidden');
     await time.advance(TEN_MINUTES);
     services.getReservation = () => json(200, activeReservation());
 
+    // Sin foco en el botón, como al pulsarlo con el ratón en Safari.
     await press(named('Volver a comprobar'));
 
     expect(status()).toBe('Se ha agotado el tiempo. Estamos comprobando la reserva…');
+    expect(document.activeElement).toBe(main().querySelector('.trip-panel'));
   });
 
   it('trying again says so and keeps the focus on the screen, although its button goes away', async () => {
@@ -259,6 +261,54 @@ describe('coming back to the tab', () => {
 
     expect(status()).toBe('La reserva sigue activa.');
     expect(named('Volver a comprobar')).toBeUndefined();
+  });
+
+  it('if the focus was on the button to try again, which goes away, takes it to the reservation', async () => {
+    const { main, named, services, time } = await openReservation();
+    services.getReservation = () => problem(403, 'forbidden');
+    await time.advance(TEN_MINUTES);
+    named('Volver a comprobar').focus();
+    visibility('hidden');
+    await time.advance(31_000);
+    services.getReservation = hangingReply;
+
+    visibility('visible');
+    await settle();
+
+    expect(named('Volver a comprobar')).toBeUndefined();
+    expect(document.activeElement).toBe(main().querySelector('.trip-panel'));
+  });
+
+  it('coming back does not take the focus from where it was', async () => {
+    const { labelled, time } = await openReservation();
+    labelled(REASON).focus();
+    visibility('hidden');
+    await time.advance(31_000);
+
+    visibility('visible');
+    await settle();
+
+    expect(document.activeElement).toBe(labelled(REASON));
+  });
+
+  it.each([
+    ['Empezar viaje', 'startRide', 11_000, 'El servicio está tardando en responder. Estamos comprobando si el viaje ha empezado…'],
+    ['Cancelar reserva', 'cancelReservation', 0, ''],
+  ] as const)('during «%s», how the reservation is waits for that to end', async (name, operation, ms, meanwhile) => {
+    const { named, sent, status, time } = await openReservation({ [operation]: hangingReply });
+    visibility('hidden');
+    await time.advance(30_000);
+    await press(named(name));
+    await time.advance(ms);
+    const asked = sent('getReservation').length;
+
+    visibility('visible');
+    await settle();
+
+    expect(sent('getReservation')).toHaveLength(asked + 1);
+    expect(status()).toBe(meanwhile);
+    await time.advance(40_000);
+    expect(status()).toBe('La reserva sigue activa.');
   });
 
   it('replaces the previous watch, so that the service is asked once, and offers nothing', async () => {
@@ -414,6 +464,31 @@ describe('starting the ride', () => {
     services.cancelReservation = hangingReply;
     await press(named('Cancelar reserva'));
     expect(sent('cancelReservation').map(({ url }) => url)).toEqual([expect.stringContaining('/res-9/')]);
+  });
+
+  it.each([
+    ['Empezar viaje', 'startRide'],
+    ['Cancelar reserva', 'cancelReservation'],
+  ] as const)('if «%s» is refused when another reservation has replaced it, its error is not shown over that one', async (name, operation) => {
+    let answer: (response: Response) => void = () => undefined;
+    const { headings, named, notices, status, services, time } = await openReservation({
+      [operation]: () => new Promise<Response>((resolve) => (answer = resolve)),
+    });
+    await time.advance(TEN_MINUTES - 1000);
+    services.getReservation = ({ url }) => json(200, url.endsWith('/res-9') ? OTHER : cancelledReservation());
+    services.listReservations = () => json(200, page([OTHER]));
+    await press(named(name));
+    await time.advance(1000);
+    expect(headings()).toContain('H2 Patinete veh-0009');
+
+    answer(problem(404, 'not-found'));
+    await settle();
+
+    expect(notices()).toEqual([]);
+    expect(status()).toBe('La reserva anterior ya no estaba activa. Esta es otra que tienes en marcha.');
+    services[operation] = () => problem(404, 'not-found');
+    await press(named(name));
+    expect(notices()).toHaveLength(1);
   });
 
   it('a vehicle that cannot be used leaves the reservation there, to cancel it', async () => {
