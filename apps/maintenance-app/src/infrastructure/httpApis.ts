@@ -1,5 +1,7 @@
 /** Adaptadores HTTP de los puertos: rutas de cada servicio detrás del proxy /api/<servicio> (nginx o Vite). */
 import type {
+  Authenticator,
+  Credentials,
   FleetAvailability,
   FleetTelemetry,
   MaintenanceOrders,
@@ -15,6 +17,19 @@ import type { RelocationAction, RelocationOrder } from '../domain/relocationOrde
 import type { HttpClient } from './httpClient';
 
 const PAGE_SIZE = 20;
+
+export class HttpAuthenticator implements Authenticator {
+  constructor(private readonly http: HttpClient) {}
+
+  /** Sin Idempotency-Key: el contrato declara el login idempotente por naturaleza. */
+  async logIn({ email, password }: Credentials): Promise<string> {
+    const answer = await this.http.send<unknown>({ method: 'POST', path: '/api/identity/auth/login', body: { email, password } });
+    if (typeof answer === 'object' && answer !== null && 'accessToken' in answer && typeof answer.accessToken === 'string') {
+      return answer.accessToken;
+    }
+    throw new Error('The login response has no access token');
+  }
+}
 
 export class HttpMaintenanceOrders implements MaintenanceOrders {
   constructor(private readonly http: HttpClient) {}

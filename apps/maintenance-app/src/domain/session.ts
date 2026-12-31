@@ -6,7 +6,16 @@ export interface Session {
   expiresAt: Date | null;
 }
 
-export class InvalidSessionError extends Error {}
+export type InvalidSessionReason = 'unreadable' | 'no-access' | 'expired';
+
+export class InvalidSessionError extends Error {
+  constructor(
+    readonly reason: InvalidSessionReason,
+    message: string,
+  ) {
+    super(message);
+  }
+}
 
 export const REQUIRED_ROLE = 'maintenance';
 
@@ -14,20 +23,20 @@ export function sessionFromToken(rawToken: string, now: Date): Session {
   const token = rawToken.trim().replace(/^Bearer\s+/i, '');
   const parts = token.split('.');
   if (parts.length !== 3) {
-    throw new InvalidSessionError('El token no tiene formato JWT');
+    throw new InvalidSessionError('unreadable', 'La sesión no tiene un formato válido');
   }
   const claims = decodeClaims(parts[1]);
   const technicianId = typeof claims.sub === 'string' ? claims.sub : '';
   const roles = Array.isArray(claims.roles) ? claims.roles.filter((r): r is string => typeof r === 'string') : [];
   const expiresAt = typeof claims.exp === 'number' ? new Date(claims.exp * 1000) : null;
   if (!technicianId) {
-    throw new InvalidSessionError('El token no tiene usuario (sub)');
+    throw new InvalidSessionError('unreadable', 'La sesión no indica quién es el técnico');
   }
   if (!roles.includes(REQUIRED_ROLE)) {
-    throw new InvalidSessionError(`El token no tiene el rol ${REQUIRED_ROLE}`);
+    throw new InvalidSessionError('no-access', 'Esta cuenta no tiene acceso a mantenimiento');
   }
   if (expiresAt && expiresAt.getTime() <= now.getTime()) {
-    throw new InvalidSessionError('El token ha caducado');
+    throw new InvalidSessionError('expired', 'La sesión ha caducado');
   }
   return { token, technicianId, roles, expiresAt };
 }
@@ -46,6 +55,6 @@ function decodeClaims(segment: string): Record<string, unknown> {
     }
     return claims as Record<string, unknown>;
   } catch {
-    throw new InvalidSessionError('No se pueden leer los datos del token');
+    throw new InvalidSessionError('unreadable', 'No se pueden leer los datos de la sesión');
   }
 }

@@ -69,12 +69,8 @@ jobs:
             echo
           done
 
-      - name: Verify nginx proxy, JWT auth, and zones seed end-to-end
-        run: |
-          TOKEN="$(python3 tools/dev-token/make_token.py maintenance usr-ci-smoke)"
-          echo "::add-mask::$TOKEN"
-          curl -sf --max-time 5 -H "Authorization: Bearer $TOKEN" http://localhost:8090/api/zones/zones > /dev/null
-          echo "Verified authenticated proxy call to /api/zones/zones"
+      - name: Verify end-to-end maintenance app flow through its nginx (login, orders, zones, rejected accounts)
+        run: bash infra/local/smoke/maintenance-app-flow.sh
 
       - name: Verify LocalStack S3 Data Lake and Lambdas
         run: |

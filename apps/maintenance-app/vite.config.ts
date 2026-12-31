@@ -7,6 +7,7 @@ const SERVICES: Record<string, number> = {
   maintenance: 8084,
   relocation: 8085,
   telemetry: 8086,
+  identity: 8091,
 };
 
 export default defineConfig({
