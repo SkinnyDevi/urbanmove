@@ -174,7 +174,8 @@ finish_ride() {
   # Como en el flujo, el fin no puede adelantar al inicio en availability; ni, abajo, la cancelación a la reserva
   poll "$CLEANUP_TIMEOUT_SECONDS" "/availability/availability/vehicles/${VEHICLE}" has_status IN_USE
   post_with_key "${path}/finish" "$(uuid4)" "{\"destinationZoneId\":\"${ORIGIN_ZONE}\"}"
-  [ "$STATUS" = "200" ]
+  # Un fin interrumpido ha podido aplicarse justo antes: cuenta cómo queda el viaje, no la respuesta
+  [ "$STATUS" = "200" ] || { call GET "$path" && has_status FINISHED; }
 }
 
 # Falla si la reserva sigue activa.
@@ -185,7 +186,7 @@ cancel_reservation() {
   fi
   poll "$CLEANUP_TIMEOUT_SECONDS" "/availability/availability/vehicles/${VEHICLE}" has_status RESERVED
   post_with_key "${path}/cancel" "$(uuid4)" '{"reason":"Smoke test cleanup"}'
-  [ "$STATUS" = "200" ]
+  [ "$STATUS" = "200" ] || { call GET "$path" && [ "$STATUS" = "200" ] && ! has_status ACTIVE; }
 }
 
 # Primero el viaje: si existe, su inicio ya convierte la reserva y no hay nada que cancelar.
@@ -211,7 +212,7 @@ release_vehicle() {
     && poll "$CLEANUP_TIMEOUT_SECONDS" "/availability/availability/vehicles/${VEHICLE}" has_status AVAILABLE; then
     echo "Limpieza: ${VEHICLE} AVAILABLE (viaje: ${RIDE:-ninguno}, reserva: ${RESERVATION:-ninguna})" >&2
   else
-    echo "Limpieza: NO se ha podido liberar ${VEHICLE} (viaje: ${RIDE:-desconocido}, reserva: ${RESERVATION:-desconocida}, último HTTP ${STATUS:-000})" >&2
+    echo "Limpieza: NO se ha podido liberar ${VEHICLE} (viaje: ${RIDE:-desconocido}, reserva: ${RESERVATION:-desconocida}, último HTTP ${STATUS:-000}). Una reserva caduca sola; un viaje hay que terminarlo" >&2
   fi
 }
 
@@ -249,7 +250,7 @@ assert_status 404 "GET /assets/missing.js"
 assert_headers "GET /assets/missing.js" "no-store"
 http_call GET "${APP_URL}/health"
 assert_status 200 "GET /health"
-assert_eq "$(json_field service)" "user-app" "service in GET /health"
+assert_eq "$(json_field service) $(json_field status)" "user-app UP" "service and status in GET /health"
 # Sin token, un servicio respondería 401: el 404 demuestra que la petición no ha salido de nginx.
 for path in /unknown/things /maintenance/maintenance-orders /zones/health "/zones/zones%0d%0aX-Smoke:1" "/zones/zones%3Fa=1" \
   "/zones/zones%23a" "/zones/zo%20nes" "/rides/..%2Fidentity/users" "/rides/%2e%2e/identity/users"; do
