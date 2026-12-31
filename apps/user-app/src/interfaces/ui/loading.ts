@@ -39,7 +39,7 @@ const MAX_EMPTY_PAGES = 10;
 /** Datos que se cargan una vez, como el detalle de un viaje. */
 export function loadable<T>({ load, render, signal }: Loadable<T>): HTMLElement {
   const content = h('div', { tabindex: -1 });
-  return loadingArea(content, signal, async () => {
+  return loadingArea({ content, signal }, async () => {
     const value = await load({ signal });
     return () => {
       replaceChildren(content, render(value));
@@ -80,7 +80,7 @@ export function pagedList<T>({ page, item, label, empty, isNewSearch = false, si
     isFirstLoad = false;
     return { message, more: hasMore ? `Cargar más ${label}` : null, focus: added[0] ?? list };
   };
-  return loadingArea(list, signal, async () => {
+  return loadingArea({ content: list, signal, label }, async () => {
     const found = await nextPage();
     return () => add(found);
   });
@@ -110,11 +110,18 @@ function outcome({ added, shown, hasMore, label, empty }: PageOutcome): string {
   return shown > 0 ? 'No hay más.' : empty;
 }
 
+interface LoadingArea {
+  content: HTMLElement;
+  signal: AbortSignal;
+  /** Qué lista es, si en la misma pantalla puede haber más de una. */
+  label?: string;
+}
+
 /**
  * Contenido con su línea de estado y su botón. `load` trae los datos y devuelve cómo pintarlos, que solo se usa si la
  * pantalla sigue abierta. El botón es siempre el mismo y no se deshabilita al pulsarlo, para que conserve el foco.
  */
-function loadingArea(content: HTMLElement, signal: AbortSignal, load: () => Promise<() => Loaded>): HTMLElement {
+function loadingArea({ content, signal, label }: LoadingArea, load: () => Promise<() => Loaded>): HTMLElement {
   const status = h('div', { class: 'load-status', role: 'status' });
   const button = h('button', { type: 'button', class: 'secondary', hidden: true, onclick: () => void run() });
   let running = false;
@@ -134,7 +141,7 @@ function loadingArea(content: HTMLElement, signal: AbortSignal, load: () => Prom
       }
     } catch (error) {
       if (!signal.aborted) {
-        offerRetry(error, status, button);
+        offerRetry(error, { status, button, label });
       }
     }
     button.removeAttribute('aria-disabled');
@@ -148,19 +155,29 @@ function settleOn({ message, more, focus }: Loaded, status: HTMLElement, button:
   const hadFocus = document.activeElement === button;
   replaceChildren(status, message);
   button.textContent = more;
+  button.removeAttribute('aria-label');
   button.hidden = more === null;
   if (hadFocus && more === null) {
     focus.focus();
   }
 }
 
-function offerRetry(error: unknown, status: HTMLElement, button: HTMLButtonElement): void {
+interface RetryParts {
+  status: HTMLElement;
+  button: HTMLButtonElement;
+  label: string | undefined;
+}
+
+function offerRetry(error: unknown, { status, button, label }: RetryParts): void {
   const notice = explain(error);
   replaceChildren(
     status,
-    notice && h('p', { class: 'load-error' }, notice.message),
+    notice && h('p', { class: 'load-error' }, label && `No se ha podido cargar la lista de ${label}. `, notice.message),
     supportCode(notice?.correlationId),
   );
   button.textContent = 'Reintentar';
+  if (label) {
+    button.setAttribute('aria-label', `Reintentar: lista de ${label}`);
+  }
   button.hidden = notice === null;
 }

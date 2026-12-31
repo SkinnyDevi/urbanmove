@@ -82,7 +82,7 @@ describe('the list of vehicles', () => {
     expect(app.main().textContent).toContain(`Código para soporte: ${CORRELATION_ID}`);
     app.services.listVehicleAvailability = () => json(200, page([vehicle()]));
 
-    await press(app.named('Reintentar'));
+    await press(app.named('Reintentar: lista de vehículos'));
 
     expect(cards(app)).toEqual(['Patinete veh-0042']);
   });

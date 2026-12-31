@@ -129,6 +129,23 @@ describe('history', () => {
     expect(eventsSection.querySelectorAll('li')).toHaveLength(1);
   });
 
+  it('if both fail, what each one says and its button tell which list it is', async () => {
+    const { trips, events, tripsSection, eventsSection } = await open();
+
+    trips[0].fail(down());
+    events[0].fail(down());
+    await settle();
+
+    const seen = [tripsSection, eventsSection].map((part) => [
+      part.querySelector('.load-error')?.textContent,
+      part.querySelector('button')?.getAttribute('aria-label'),
+    ]);
+    expect(seen).toEqual([
+      [expect.stringContaining('la lista de viajes.'), 'Reintentar: lista de viajes'],
+      [expect.stringContaining('la lista de actividad.'), 'Reintentar: lista de actividad'],
+    ]);
+  });
+
   it('if the rides fail the activity is still there', async () => {
     const { trips, events, tripsSection, eventsSection } = await open();
 

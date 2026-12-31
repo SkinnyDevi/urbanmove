@@ -279,6 +279,7 @@ describe('paged list', () => {
 
     expect(seen(element)).toEqual({ status: 'Se ha añadido 1 elemento a la lista de viajes.', button: null, items: ['a', 'b'] });
     expect(requests.map(({ cursor }) => cursor)).toEqual([undefined, 'c1', 'c1']);
+    expect(element.querySelector('button')?.hasAttribute('aria-label')).toBe(false);
   });
 
   it('a page that cannot be painted is neither lost nor repeated when it is retried', async () => {
