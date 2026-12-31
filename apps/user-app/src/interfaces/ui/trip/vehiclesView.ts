@@ -33,6 +33,7 @@ interface ActionButton {
 
 const REPORT = 'Informar de una incidencia';
 const DOUBT = 'El servicio está tardando en responder. Estamos comprobando si se ha hecho: no hace falta que lo repitas.';
+const REMOVED = 'Ese vehículo ya es el de tu trayecto: lo hemos quitado de la lista.';
 const BANNER: Record<CurrentTrip['kind'], readonly [string, string] | null> = {
   riding: ['Tienes un viaje en curso.', 'Ir a mi viaje'],
   reserved: ['Tienes una reserva activa.', 'Ir a mi reserva'],
@@ -167,6 +168,8 @@ class VehiclesView {
     card.remove();
     if (hadFocus) {
       this.results.focus();
+      // El recordatorio de arriba no se anuncia, y quien estaba en la tarjeta tiene que saber por qué se ha movido el foco.
+      this.status.textContent = REMOVED;
     }
     if (cards.length === 1) {
       this.refresh();

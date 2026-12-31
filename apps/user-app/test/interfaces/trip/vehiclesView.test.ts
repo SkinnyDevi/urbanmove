@@ -143,7 +143,7 @@ describe('a trip that is found when the list is already there', () => {
     return { app, isFound };
   };
 
-  it('its vehicle is no longer offered, and the focus is not lost', async () => {
+  it('its vehicle is no longer offered, and who was on it is told so and does not lose the focus', async () => {
     const { app, isFound } = await reservedLater();
     expect(cards(app)).toEqual(['Patinete veh-0042', 'Patinete veh-0050']);
     app.named(RESERVE).focus();
@@ -152,6 +152,7 @@ describe('a trip that is found when the list is already there', () => {
 
     expect(cards(app)).toEqual(['Patinete veh-0050']);
     expect(document.activeElement).toBe(app.main().querySelector('section[aria-label="Vehículos disponibles"]'));
+    expect(app.status()).toBe('Ese vehículo ya es el de tu trayecto: lo hemos quitado de la lista.');
     expect(app.sent('listVehicleAvailability')).toHaveLength(1);
   });
 
@@ -162,6 +163,7 @@ describe('a trip that is found when the list is already there', () => {
     await isFound();
 
     expect(document.activeElement).toBe(app.labelled('Zona'));
+    expect(app.status()).toBe('');
   });
 
   it('if it was the only one, asks again and says that there is none', async () => {
