@@ -1,9 +1,9 @@
 package com.urbanmove.rides.architecture.ports.in.ride;
 
 import com.urbanmove.rides.architecture.model.access.Caller;
-import com.urbanmove.rides.architecture.model.ride.Ride;
 import com.urbanmove.rides.architecture.model.ride.UserId;
 import com.urbanmove.rides.architecture.model.ride.ZoneId;
+import com.urbanmove.rides.architecture.model.ride.lifecycle.Ride;
 import com.urbanmove.rides.architecture.model.vehicle.VehicleId;
 import java.util.List;
 import java.util.Optional;
@@ -41,15 +41,12 @@ public interface ListRides {
         }
     }
 
-    sealed interface Outcome permits Outcome.Listed, Outcome.Forbidden, Outcome.InvalidCursor {
+    sealed interface Outcome {
 
-        record Listed(RidePage page) implements Outcome {
-        }
+        record Listed(RidePage page) implements Outcome {}
 
-        record Forbidden() implements Outcome {
-        }
+        record Forbidden() implements Outcome {}
 
-        record InvalidCursor() implements Outcome {
-        }
+        record InvalidCursor() implements Outcome {}
     }
 }

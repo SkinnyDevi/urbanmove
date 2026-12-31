@@ -1,22 +1,22 @@
 package com.urbanmove.rides.infrastructure.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.urbanmove.rides.architecture.model.ride.RidePricingRegistry;
-import com.urbanmove.rides.architecture.usecases.ride.FinishRideUseCase;
+import com.urbanmove.rides.architecture.model.ride.pricing.RidePricingRegistry;
 import com.urbanmove.rides.architecture.usecases.ride.GetRideUseCase;
 import com.urbanmove.rides.architecture.usecases.ride.ListRidesUseCase;
-import com.urbanmove.rides.architecture.usecases.ride.StartRideUseCase;
-import com.urbanmove.rides.infrastructure.aws.AwsClients;
+import com.urbanmove.rides.architecture.usecases.ride.finish.FinishRideUseCase;
+import com.urbanmove.rides.architecture.usecases.ride.start.StartRideUseCase;
 import com.urbanmove.rides.infrastructure.aws.StartupWait;
-import com.urbanmove.rides.infrastructure.health.DynamoDbHealthCheck;
 import com.urbanmove.rides.infrastructure.health.HealthCheckHandler;
-import com.urbanmove.rides.infrastructure.health.HttpServiceHealthCheck;
-import com.urbanmove.rides.infrastructure.health.SnsHealthCheck;
-import com.urbanmove.rides.infrastructure.http.RequestContextHolder;
-import com.urbanmove.rides.infrastructure.in.http.RequestParser;
+import com.urbanmove.rides.infrastructure.health.probe.DynamoDbHealthCheck;
+import com.urbanmove.rides.infrastructure.health.probe.HttpServiceHealthCheck;
+import com.urbanmove.rides.infrastructure.health.probe.SnsHealthCheck;
+import com.urbanmove.rides.infrastructure.http.client.HttpClientSettings;
+import com.urbanmove.rides.infrastructure.http.context.RequestContextHolder;
 import com.urbanmove.rides.infrastructure.in.http.RideHandlers;
 import com.urbanmove.rides.infrastructure.in.http.RidesHttpApi;
-import com.urbanmove.rides.infrastructure.in.http.TokenVerifier;
+import com.urbanmove.rides.infrastructure.in.http.access.TokenVerifier;
+import com.urbanmove.rides.infrastructure.in.http.parsing.RequestParser;
 import com.urbanmove.rides.infrastructure.out.availability.HttpAvailabilityCatalog;
 import com.urbanmove.rides.infrastructure.out.events.EventEnvelopes;
 import com.urbanmove.rides.infrastructure.out.events.SnsOutboxPublisher;
@@ -39,9 +39,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import software.amazon.awssdk.http.SdkHttpClient;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
-import software.amazon.awssdk.services.sns.SnsClient;
 
 /** Punto de entrada y raíz de composición del servicio `rides` (inyección manual por constructor). */
 public final class RidesApplication {
@@ -63,105 +61,36 @@ public final class RidesApplication {
     public static RuntimeComponents start(
             ServiceConfig config, Clock clock, Supplier<UUID> uuidGenerator) {
         ObjectMapper json = new ObjectMapper();
-        SdkHttpClient sdkHttp = AwsClients.httpClient();
-        DynamoDbClient dynamo = AwsClients.dynamoDb(config.awsRegion(), config.endpoint(), sdkHttp);
-        SnsClient sns = AwsClients.sns(config.awsRegion(), config.endpoint(), sdkHttp);
+        AwsResources aws = AwsResources.open(config);
         HttpClient httpClient = HttpClient.newBuilder().connectTimeout(DEPENDENCY_TIMEOUT).build();
-        RequestContextHolder requestContextHolder = new RequestContextHolder();
-
-        ScheduledExecutorService outboxScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r, "rides-outbox-relay");
-            t.setDaemon(true);
-            return t;
-        });
+        RequestContextHolder requestContext = new RequestContextHolder();
+        ScheduledExecutorService outboxScheduler = createOutboxScheduler();
 
         try {
-            prepareInfrastructure(config, dynamo);
-
-            EventEnvelopes envelopes = new EventEnvelopes(json);
-            SnsOutboxPublisher outboxPublisher =
-                    new SnsOutboxPublisher(dynamo, sns, config.dynamoTable(), config.eventsTopicArn());
-            DynamoIdempotencyStore idempotencyStore =
-                    new DynamoIdempotencyStore(dynamo, config.dynamoTable());
-            DynamoRideReader rideReader = new DynamoRideReader(dynamo, config.dynamoTable());
-            DynamoRideWriter rideWriter =
-                    new DynamoRideWriter(dynamo, config.dynamoTable(), envelopes);
-
-            HttpReservationsCatalog reservationsCatalog = new HttpReservationsCatalog(
-                    httpClient,
-                    json,
-                    config.reservationsUri(),
-                    DEPENDENCY_TIMEOUT,
-                    RETRY_BASE_DELAY,
-                    requestContextHolder::get);
-            HttpAvailabilityCatalog availabilityCatalog = new HttpAvailabilityCatalog(
-                    httpClient,
-                    json,
-                    config.availabilityUri(),
-                    DEPENDENCY_TIMEOUT,
-                    RETRY_BASE_DELAY,
-                    requestContextHolder::get);
-            HttpZonesCatalog zonesCatalog = new HttpZonesCatalog(
-                    httpClient,
-                    config.zonesUri(),
-                    DEPENDENCY_TIMEOUT,
-                    RETRY_BASE_DELAY,
-                    requestContextHolder::get);
-
-            RidePricingRegistry pricingRegistry = RidePricingRegistry.defaultRegistry();
-
-            StartRideUseCase startRide = new StartRideUseCase(
-                    idempotencyStore,
-                    rideReader,
-                    rideWriter,
-                    reservationsCatalog,
-                    availabilityCatalog,
-                    outboxPublisher,
-                    clock,
-                    uuidGenerator);
-            FinishRideUseCase finishRide = new FinishRideUseCase(
-                    idempotencyStore,
-                    rideReader,
-                    rideWriter,
-                    zonesCatalog,
-                    pricingRegistry,
-                    outboxPublisher,
-                    clock,
-                    uuidGenerator);
-            GetRideUseCase getRide = new GetRideUseCase(rideReader);
-            ListRidesUseCase listRides = new ListRidesUseCase(rideReader);
-
-            RideHandlers handlers = new RideHandlers(
-                    new RequestParser(json), startRide, finishRide, getRide, listRides);
-            TokenVerifier tokenVerifier = new TokenVerifier(config.jwtSecret());
-            HealthCheckHandler healthHandler = new HealthCheckHandler(
-                    config.serviceName(),
-                    List.of(
-                            new DynamoDbHealthCheck(dynamo, config.dynamoTable()),
-                            new SnsHealthCheck(sns, config.eventsTopicArn()),
-                            new HttpServiceHealthCheck("reservations", httpClient, config.reservationsUri()),
-                            new HttpServiceHealthCheck("availability", httpClient, config.availabilityUri()),
-                            new HttpServiceHealthCheck("zones", httpClient, config.zonesUri())));
-
-            Javalin app = RidesHttpApi.create(
-                    json, tokenVerifier, healthHandler, requestContextHolder, handlers);
-            app.start(config.port());
-            outboxPublisher.start(outboxScheduler, OUTBOX_RELAY_INTERVAL_SECONDS);
-
-            log.atInfo()
-                    .addKeyValue("service", config.serviceName())
-                    .addKeyValue("port", app.port())
-                    .addKeyValue("table", config.dynamoTable())
-                    .log("Service started");
-
-            return new RuntimeComponents(app, outboxPublisher, outboxScheduler, dynamo, sns, sdkHttp);
+            prepareInfrastructure(config, aws.dynamo());
+            Persistence persistence = createPersistence(config, aws, json);
+            HttpClientSettings settings = new HttpClientSettings(
+                    httpClient, DEPENDENCY_TIMEOUT, RETRY_BASE_DELAY, requestContext::get);
+            Catalogs catalogs = createCatalogs(config, settings, json);
+            RideHandlers handlers = createUseCases(persistence, catalogs, json, clock, uuidGenerator);
+            Javalin app = startHttpServer(
+                    config, json, requestContext, createHealthHandler(config, aws, httpClient), handlers);
+            persistence.outbox().start(outboxScheduler, OUTBOX_RELAY_INTERVAL_SECONDS);
+            logStarted(config, app.port());
+            return new RuntimeComponents(app, persistence.outbox(), outboxScheduler, aws);
         } catch (RuntimeException e) {
             shutdownExecutor(outboxScheduler);
-            sns.close();
-            dynamo.close();
-            sdkHttp.close();
+            aws.close();
             throw e;
         }
+    }
+
+    private static ScheduledExecutorService createOutboxScheduler() {
+        return Executors.newSingleThreadScheduledExecutor(task -> {
+            Thread thread = new Thread(task, "rides-outbox-relay");
+            thread.setDaemon(true);
+            return thread;
+        });
     }
 
     private static void prepareInfrastructure(ServiceConfig config, DynamoDbClient dynamo) {
@@ -169,6 +98,76 @@ public final class RidesApplication {
         if (config.createTable()) {
             RidesTable.createIfMissing(dynamo, config.dynamoTable());
         }
+    }
+
+    private static Persistence createPersistence(ServiceConfig config, AwsResources aws, ObjectMapper json) {
+        String table = config.dynamoTable();
+        return new Persistence(
+                new DynamoIdempotencyStore(aws.dynamo(), table),
+                new DynamoRideReader(aws.dynamo(), table),
+                new DynamoRideWriter(aws.dynamo(), table, new EventEnvelopes(json)),
+                new SnsOutboxPublisher(aws.dynamo(), aws.sns(), table, config.eventsTopicArn()));
+    }
+
+    private static Catalogs createCatalogs(ServiceConfig config, HttpClientSettings settings, ObjectMapper json) {
+        return new Catalogs(
+                new HttpReservationsCatalog(settings, json, config.reservationsUri()),
+                new HttpAvailabilityCatalog(settings, json, config.availabilityUri()),
+                new HttpZonesCatalog(settings, config.zonesUri()));
+    }
+
+    private static RideHandlers createUseCases(
+            Persistence persistence,
+            Catalogs catalogs,
+            ObjectMapper json,
+            Clock clock,
+            Supplier<UUID> uuidGenerator) {
+        StartRideUseCase startRide = new StartRideUseCase(
+                persistence.idempotency(), persistence.reader(), persistence.writer(),
+                catalogs.reservations(), catalogs.availability(),
+                persistence.outbox(), clock, uuidGenerator);
+        FinishRideUseCase finishRide = new FinishRideUseCase(
+                persistence.idempotency(), persistence.reader(), persistence.writer(),
+                catalogs.zones(), RidePricingRegistry.defaultRegistry(),
+                persistence.outbox(), clock, uuidGenerator);
+        return new RideHandlers(
+                new RequestParser(json),
+                startRide,
+                finishRide,
+                new GetRideUseCase(persistence.reader()),
+                new ListRidesUseCase(persistence.reader()));
+    }
+
+    private static HealthCheckHandler createHealthHandler(
+            ServiceConfig config, AwsResources aws, HttpClient httpClient) {
+        return new HealthCheckHandler(
+                config.serviceName(),
+                List.of(
+                        new DynamoDbHealthCheck(aws.dynamo(), config.dynamoTable()),
+                        new SnsHealthCheck(aws.sns(), config.eventsTopicArn()),
+                        new HttpServiceHealthCheck("reservations", httpClient, config.reservationsUri()),
+                        new HttpServiceHealthCheck("availability", httpClient, config.availabilityUri()),
+                        new HttpServiceHealthCheck("zones", httpClient, config.zonesUri())));
+    }
+
+    private static Javalin startHttpServer(
+            ServiceConfig config,
+            ObjectMapper json,
+            RequestContextHolder requestContext,
+            HealthCheckHandler healthHandler,
+            RideHandlers handlers) {
+        TokenVerifier tokenVerifier = new TokenVerifier(config.jwtSecret());
+        Javalin app = RidesHttpApi.create(json, tokenVerifier, healthHandler, requestContext, handlers);
+        app.start(config.port());
+        return app;
+    }
+
+    private static void logStarted(ServiceConfig config, int port) {
+        log.atInfo()
+                .addKeyValue("service", config.serviceName())
+                .addKeyValue("port", port)
+                .addKeyValue("table", config.dynamoTable())
+                .log("Service started");
     }
 
     private static void shutdownExecutor(ExecutorService executor) {
@@ -189,23 +188,17 @@ public final class RidesApplication {
         private final Javalin app;
         private final SnsOutboxPublisher outboxPublisher;
         private final ScheduledExecutorService outboxScheduler;
-        private final DynamoDbClient dynamo;
-        private final SnsClient sns;
-        private final SdkHttpClient sdkHttp;
+        private final AwsResources aws;
 
         RuntimeComponents(
                 Javalin app,
                 SnsOutboxPublisher outboxPublisher,
                 ScheduledExecutorService outboxScheduler,
-                DynamoDbClient dynamo,
-                SnsClient sns,
-                SdkHttpClient sdkHttp) {
+                AwsResources aws) {
             this.app = app;
             this.outboxPublisher = outboxPublisher;
             this.outboxScheduler = outboxScheduler;
-            this.dynamo = dynamo;
-            this.sns = sns;
-            this.sdkHttp = sdkHttp;
+            this.aws = aws;
         }
 
         public int port() {
@@ -220,9 +213,18 @@ public final class RidesApplication {
         public void close() {
             app.stop();
             shutdownExecutor(outboxScheduler);
-            sns.close();
-            dynamo.close();
-            sdkHttp.close();
+            aws.close();
         }
     }
+
+    private record Persistence(
+            DynamoIdempotencyStore idempotency,
+            DynamoRideReader reader,
+            DynamoRideWriter writer,
+            SnsOutboxPublisher outbox) {}
+
+    private record Catalogs(
+            HttpReservationsCatalog reservations,
+            HttpAvailabilityCatalog availability,
+            HttpZonesCatalog zones) {}
 }

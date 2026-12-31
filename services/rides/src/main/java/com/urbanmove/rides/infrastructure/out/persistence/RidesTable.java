@@ -76,47 +76,55 @@ public final class RidesTable {
     }
 
     public static void createIfMissing(DynamoDbClient dynamo, String tableName) {
-        try {
-            dynamo.describeTable(r -> r.tableName(tableName)
-                    .overrideConfiguration(c -> c.apiCallTimeout(SETUP_TIMEOUT)));
+        if (exists(dynamo, tableName)) {
             return;
-        } catch (ResourceNotFoundException notFound) {
-            // La tabla todavía no existe; se crea a continuación.
         }
         try {
-            dynamo.createTable(r -> r
-                    .tableName(tableName)
-                    .billingMode(BillingMode.PAY_PER_REQUEST)
-                    .attributeDefinitions(
-                            attribute(PK),
-                            attribute(GSI1_PK),
-                            attribute(GSI1_SK),
-                            attribute(GSI2_PK),
-                            attribute(GSI2_SK))
-                    .keySchema(KeySchemaElement.builder().attributeName(PK).keyType(KeyType.HASH).build())
-                    .globalSecondaryIndexes(
-                            GlobalSecondaryIndex.builder()
-                                    .indexName(GSI1)
-                                    .keySchema(
-                                            KeySchemaElement.builder().attributeName(GSI1_PK).keyType(KeyType.HASH).build(),
-                                            KeySchemaElement.builder().attributeName(GSI1_SK).keyType(KeyType.RANGE).build())
-                                    .projection(Projection.builder().projectionType(ProjectionType.ALL).build())
-                                    .build(),
-                            GlobalSecondaryIndex.builder()
-                                    .indexName(GSI2)
-                                    .keySchema(
-                                            KeySchemaElement.builder().attributeName(GSI2_PK).keyType(KeyType.HASH).build(),
-                                            KeySchemaElement.builder().attributeName(GSI2_SK).keyType(KeyType.RANGE).build())
-                                    .projection(Projection.builder().projectionType(ProjectionType.ALL).build())
-                                    .build())
-                    .overrideConfiguration(c -> c.apiCallTimeout(SETUP_TIMEOUT)));
+            create(dynamo, tableName);
         } catch (ResourceInUseException alreadyCreated) {
             // Otra réplica la creó concurrentemente.
         }
         dynamo.waiter().waitUntilTableExists(r -> r.tableName(tableName));
         dynamo.updateTimeToLive(r -> r.tableName(tableName)
-                .timeToLiveSpecification(t -> t.attributeName(EXPIRES_AT).enabled(true)));
+                .timeToLiveSpecification(s -> s.attributeName(EXPIRES_AT).enabled(true)));
         log.atInfo().addKeyValue("table", tableName).log("DynamoDB table created");
+    }
+
+    private static boolean exists(DynamoDbClient dynamo, String tableName) {
+        try {
+            dynamo.describeTable(r -> r.tableName(tableName)
+                    .overrideConfiguration(c -> c.apiCallTimeout(SETUP_TIMEOUT)));
+            return true;
+        } catch (ResourceNotFoundException notFound) {
+            return false;
+        }
+    }
+
+    private static void create(DynamoDbClient dynamo, String tableName) {
+        dynamo.createTable(r -> r
+                .tableName(tableName)
+                .billingMode(BillingMode.PAY_PER_REQUEST)
+                .attributeDefinitions(
+                        attribute(PK),
+                        attribute(GSI1_PK),
+                        attribute(GSI1_SK),
+                        attribute(GSI2_PK),
+                        attribute(GSI2_SK))
+                .keySchema(key(PK, KeyType.HASH))
+                .globalSecondaryIndexes(index(GSI1, GSI1_PK, GSI1_SK), index(GSI2, GSI2_PK, GSI2_SK))
+                .overrideConfiguration(c -> c.apiCallTimeout(SETUP_TIMEOUT)));
+    }
+
+    private static GlobalSecondaryIndex index(String name, String partitionKey, String sortKey) {
+        return GlobalSecondaryIndex.builder()
+                .indexName(name)
+                .keySchema(key(partitionKey, KeyType.HASH), key(sortKey, KeyType.RANGE))
+                .projection(Projection.builder().projectionType(ProjectionType.ALL).build())
+                .build();
+    }
+
+    private static KeySchemaElement key(String name, KeyType type) {
+        return KeySchemaElement.builder().attributeName(name).keyType(type).build();
     }
 
     private static AttributeDefinition attribute(String name) {

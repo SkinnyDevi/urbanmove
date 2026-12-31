@@ -1,8 +1,10 @@
 package com.urbanmove.rides.unit;
 
-import com.urbanmove.rides.architecture.model.ride.Ride;
 import com.urbanmove.rides.architecture.model.ride.RideId;
 import com.urbanmove.rides.architecture.model.ride.UserId;
+import com.urbanmove.rides.architecture.model.ride.lifecycle.ActiveRide;
+import com.urbanmove.rides.architecture.model.ride.lifecycle.FinishedRide;
+import com.urbanmove.rides.architecture.model.ride.lifecycle.Ride;
 import com.urbanmove.rides.architecture.model.vehicle.VehicleId;
 import com.urbanmove.rides.architecture.ports.in.ride.ListRides;
 import com.urbanmove.rides.architecture.ports.out.Lookup;
@@ -78,7 +80,7 @@ final class InMemoryRidesStore implements IdempotencyStore, RideReader, RideWrit
                 .filter(r -> query.vehicleId().isEmpty() || r.vehicleId().equals(query.vehicleId().get()))
                 .filter(r -> query.originZoneId().isEmpty() || r.originZoneId().equals(query.originZoneId().get()))
                 .filter(r -> query.destinationZoneId().isEmpty()
-                        || (r instanceof Ride.Finished f && f.destinationZoneId().equals(query.destinationZoneId().get())))
+                        || (r instanceof FinishedRide f && f.destinationZoneId().equals(query.destinationZoneId().get())))
                 .filter(r -> before == null || sortKey(r).compareTo(before) < 0)
                 .sorted(Comparator.comparing(InMemoryRidesStore::sortKey).reversed())
                 .toList();
@@ -91,7 +93,7 @@ final class InMemoryRidesStore implements IdempotencyStore, RideReader, RideWrit
 
     @Override
     public StartOutcome start(
-            Ride.Active ride,
+            ActiveRide ride,
             UUID idempotencyKey,
             IdempotencyRecord idempotencyRecord,
             List<EventDispatcher.OutgoingEvent> events,
@@ -117,7 +119,7 @@ final class InMemoryRidesStore implements IdempotencyStore, RideReader, RideWrit
 
     @Override
     public FinishOutcome finish(
-            Ride.Finished ride,
+            FinishedRide ride,
             long expectedVersion,
             UUID idempotencyKey,
             IdempotencyRecord idempotencyRecord,
@@ -130,7 +132,7 @@ final class InMemoryRidesStore implements IdempotencyStore, RideReader, RideWrit
             return new FinishOutcome.IdempotencyKeyConflict();
         }
         Ride existing = rides.get(ride.rideId());
-        if (!(existing instanceof Ride.Active) || existing.version() != expectedVersion) {
+        if (!(existing instanceof ActiveRide) || existing.version() != expectedVersion) {
             return new FinishOutcome.VersionConflict();
         }
         rides.put(ride.rideId(), ride);
@@ -141,7 +143,7 @@ final class InMemoryRidesStore implements IdempotencyStore, RideReader, RideWrit
     }
 
     private static ListRides.StateFilter stateOf(Ride ride) {
-        return ride instanceof Ride.Active ? ListRides.StateFilter.ACTIVE : ListRides.StateFilter.FINISHED;
+        return ride instanceof ActiveRide ? ListRides.StateFilter.ACTIVE : ListRides.StateFilter.FINISHED;
     }
 
     private static String sortKey(Ride ride) {

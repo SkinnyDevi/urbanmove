@@ -7,11 +7,15 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.urbanmove.rides.architecture.model.TransitionResult;
-import com.urbanmove.rides.architecture.model.ride.Ride;
 import com.urbanmove.rides.architecture.model.ride.RideId;
-import com.urbanmove.rides.architecture.model.ride.RidePricingRegistry;
 import com.urbanmove.rides.architecture.model.ride.UserId;
 import com.urbanmove.rides.architecture.model.ride.ZoneId;
+import com.urbanmove.rides.architecture.model.ride.lifecycle.ActiveRide;
+import com.urbanmove.rides.architecture.model.ride.lifecycle.FinishedRide;
+import com.urbanmove.rides.architecture.model.ride.lifecycle.Ride;
+import com.urbanmove.rides.architecture.model.ride.lifecycle.RideChange;
+import com.urbanmove.rides.architecture.model.ride.lifecycle.RideDetails;
+import com.urbanmove.rides.architecture.model.ride.pricing.RidePricingRegistry;
 import com.urbanmove.rides.architecture.model.vehicle.VehicleId;
 import com.urbanmove.rides.architecture.model.vehicle.VehicleType;
 import com.urbanmove.rides.architecture.ports.out.persistence.IdempotencyStore;
@@ -129,7 +133,7 @@ class DynamoRideWriterTest {
     }
 
     private static RideWriter.StartOutcome start(RecordingDynamo dynamo) {
-        Ride.Active active = activeRide();
+        ActiveRide active = activeRide();
         return writer(dynamo).start(
                 active,
                 UUID.randomUUID(),
@@ -139,14 +143,14 @@ class DynamoRideWriterTest {
     }
 
     private static RideWriter.FinishOutcome finish(RecordingDynamo dynamo) {
-        Ride.Active active = activeRide();
-        TransitionResult<Ride.Transitioned<Ride.Finished>, Ride.Action> result = active.finish(
+        ActiveRide active = activeRide();
+        TransitionResult<RideChange<FinishedRide>, Ride.Action> result = active.finish(
                 new ZoneId("mesa-y-lopez"),
                 Optional.empty(),
                 T0.plusSeconds(600),
                 RidePricingRegistry.defaultRegistry().forType(active.vehicleType()));
-        if (!(result instanceof TransitionResult.Transitioned<Ride.Transitioned<Ride.Finished>, Ride.Action>(
-                Ride.Transitioned<Ride.Finished> transitioned))) {
+        if (!(result instanceof TransitionResult.Transitioned<RideChange<FinishedRide>, Ride.Action>(
+                RideChange<FinishedRide> transitioned))) {
             throw new AssertionError("An active ride must be finishable");
         }
         return writer(dynamo).finish(
@@ -163,15 +167,15 @@ class DynamoRideWriterTest {
                 dynamo.client(), RidesTable.TABLE_NAME, new EventEnvelopes(new ObjectMapper()), MAX_RETRIES, ms -> {});
     }
 
-    private static Ride.Active activeRide() {
-        return Ride.start(
+    private static ActiveRide activeRide() {
+        return ActiveRide.start(new RideDetails(
                 new RideId("ride-0001"),
                 new VehicleId("veh-0042"),
                 VehicleType.BIKE,
                 new UserId("usr-0007"),
                 Optional.empty(),
                 new ZoneId("tafira"),
-                T0).ride();
+                T0)).ride();
     }
 
     private static RuntimeException canceled(String... codes) {

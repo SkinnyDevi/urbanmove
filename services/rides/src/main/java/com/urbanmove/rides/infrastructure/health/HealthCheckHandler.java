@@ -102,10 +102,8 @@ public final class HealthCheckHandler implements Handler {
         }
     }
 
-    private record SubmittedCheck(HealthCheck check, Future<ProbeResult> future) {
-    }
+    private record SubmittedCheck(HealthCheck check, Future<ProbeResult> future) {}
 
     /** Respuesta JSON conforme a common.yaml#/components/schemas/Health. */
-    public record HealthResponse(String status, String service, Map<String, String> checks) {
-    }
+    public record HealthResponse(String status, String service, Map<String, String> checks) {}
 }

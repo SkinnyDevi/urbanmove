@@ -1,9 +1,9 @@
 package com.urbanmove.rides.architecture.ports.out.persistence;
 
-import com.urbanmove.rides.architecture.model.ride.Ride;
 import com.urbanmove.rides.architecture.model.ride.RideId;
 import com.urbanmove.rides.architecture.model.ride.UserId;
 import com.urbanmove.rides.architecture.model.ride.ZoneId;
+import com.urbanmove.rides.architecture.model.ride.lifecycle.Ride;
 import com.urbanmove.rides.architecture.model.vehicle.VehicleId;
 import com.urbanmove.rides.architecture.ports.in.ride.ListRides;
 import com.urbanmove.rides.architecture.ports.out.Lookup;
@@ -35,12 +35,10 @@ public interface RideReader {
         }
     }
 
-    sealed interface ListOutcome permits ListOutcome.Listed, ListOutcome.InvalidCursor {
+    sealed interface ListOutcome {
 
-        record Listed(ListRides.RidePage page) implements ListOutcome {
-        }
+        record Listed(ListRides.RidePage page) implements ListOutcome {}
 
-        record InvalidCursor() implements ListOutcome {
-        }
+        record InvalidCursor() implements ListOutcome {}
     }
 }

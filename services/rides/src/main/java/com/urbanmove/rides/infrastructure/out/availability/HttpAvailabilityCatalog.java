@@ -8,14 +8,11 @@ import com.urbanmove.rides.architecture.model.vehicle.VehicleId;
 import com.urbanmove.rides.architecture.model.vehicle.VehicleState;
 import com.urbanmove.rides.architecture.model.vehicle.VehicleType;
 import com.urbanmove.rides.architecture.ports.out.availability.AvailabilityCatalog;
-import com.urbanmove.rides.infrastructure.http.HttpDependencyClient;
-import com.urbanmove.rides.infrastructure.http.RequestContext;
+import com.urbanmove.rides.infrastructure.http.client.HttpClientSettings;
+import com.urbanmove.rides.infrastructure.http.client.HttpDependencyClient;
 import java.io.IOException;
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.time.Duration;
 import java.util.Objects;
-import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -27,15 +24,8 @@ public final class HttpAvailabilityCatalog implements AvailabilityCatalog {
     private final HttpDependencyClient client;
     private final ObjectMapper json;
 
-    public HttpAvailabilityCatalog(
-            HttpClient http,
-            ObjectMapper json,
-            URI availabilityUrl,
-            Duration timeout,
-            Duration baseDelay,
-            Supplier<RequestContext> requestContextSupplier) {
-        this.client = new HttpDependencyClient(
-                "availability", http, availabilityUrl, timeout, baseDelay, requestContextSupplier);
+    public HttpAvailabilityCatalog(HttpClientSettings settings, ObjectMapper json, URI availabilityUrl) {
+        this.client = new HttpDependencyClient("availability", availabilityUrl, settings);
         this.json = Objects.requireNonNull(json, "json");
     }
 
@@ -69,24 +59,7 @@ public final class HttpAvailabilityCatalog implements AvailabilityCatalog {
             if (root == null || !root.isObject()) {
                 return new VehicleCheckResult.Unavailable();
             }
-            ParseResult<VehicleState> parsedState = VehicleState.parse(textOrNull(root, "status"));
-            if (!(parsedState instanceof ParseResult.Valid<VehicleState>(VehicleState state))) {
-                log.atWarn().addKeyValue("vehicleId", vehicleId.value()).log("Availability returned invalid status");
-                return new VehicleCheckResult.Unavailable();
-            }
-            if (state != VehicleState.AVAILABLE && state != VehicleState.RESERVED) {
-                return new VehicleCheckResult.NotAvailable(state);
-            }
-            ParseResult<VehicleType> parsedType = VehicleType.parse(textOrNull(root, "vehicleType"));
-            ParseResult<ZoneId> parsedZone = ZoneId.parse(textOrNull(root, "zoneId"));
-            if (!(parsedType instanceof ParseResult.Valid<VehicleType>(VehicleType type))
-                    || !(parsedZone instanceof ParseResult.Valid<ZoneId>(ZoneId zoneId))) {
-                log.atWarn()
-                        .addKeyValue("vehicleId", vehicleId.value())
-                        .log("Availability returned invalid vehicleType or zoneId");
-                return new VehicleCheckResult.Unavailable();
-            }
-            return new VehicleCheckResult.Usable(state, type, zoneId);
+            return vehicleOf(vehicleId, root);
         } catch (IOException e) {
             log.atWarn()
                     .addKeyValue("vehicleId", vehicleId.value())
@@ -94,6 +67,31 @@ public final class HttpAvailabilityCatalog implements AvailabilityCatalog {
                     .log("Failed to parse availability response");
             return new VehicleCheckResult.Unavailable();
         }
+    }
+
+    private static VehicleCheckResult vehicleOf(VehicleId vehicleId, JsonNode root) {
+        ParseResult<VehicleState> parsedState = VehicleState.parse(textOrNull(root, "status"));
+        if (!(parsedState instanceof ParseResult.Valid<VehicleState>(VehicleState state))) {
+            log.atWarn().addKeyValue("vehicleId", vehicleId.value()).log("Availability returned invalid status");
+            return new VehicleCheckResult.Unavailable();
+        }
+        if (state != VehicleState.AVAILABLE && state != VehicleState.RESERVED) {
+            return new VehicleCheckResult.NotAvailable(state);
+        }
+        return usable(vehicleId, state, root);
+    }
+
+    private static VehicleCheckResult usable(VehicleId vehicleId, VehicleState state, JsonNode root) {
+        ParseResult<VehicleType> parsedType = VehicleType.parse(textOrNull(root, "vehicleType"));
+        ParseResult<ZoneId> parsedZone = ZoneId.parse(textOrNull(root, "zoneId"));
+        if (!(parsedType instanceof ParseResult.Valid<VehicleType>(VehicleType type))
+                || !(parsedZone instanceof ParseResult.Valid<ZoneId>(ZoneId zoneId))) {
+            log.atWarn()
+                    .addKeyValue("vehicleId", vehicleId.value())
+                    .log("Availability returned invalid vehicleType or zoneId");
+            return new VehicleCheckResult.Unavailable();
+        }
+        return new VehicleCheckResult.Usable(state, type, zoneId);
     }
 
     private static String textOrNull(JsonNode node, String field) {

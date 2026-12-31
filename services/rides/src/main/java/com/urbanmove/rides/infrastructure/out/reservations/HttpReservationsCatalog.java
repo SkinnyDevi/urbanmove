@@ -7,15 +7,12 @@ import com.urbanmove.rides.architecture.model.ride.ReservationId;
 import com.urbanmove.rides.architecture.model.ride.UserId;
 import com.urbanmove.rides.architecture.model.vehicle.VehicleId;
 import com.urbanmove.rides.architecture.ports.out.reservations.ReservationsCatalog;
-import com.urbanmove.rides.infrastructure.http.HttpDependencyClient;
-import com.urbanmove.rides.infrastructure.http.RequestContext;
+import com.urbanmove.rides.infrastructure.http.client.HttpClientSettings;
+import com.urbanmove.rides.infrastructure.http.client.HttpDependencyClient;
 import java.io.IOException;
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.time.Duration;
 import java.util.Objects;
 import java.util.Set;
-import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -28,15 +25,8 @@ public final class HttpReservationsCatalog implements ReservationsCatalog {
     private final HttpDependencyClient client;
     private final ObjectMapper json;
 
-    public HttpReservationsCatalog(
-            HttpClient http,
-            ObjectMapper json,
-            URI reservationsUrl,
-            Duration timeout,
-            Duration baseDelay,
-            Supplier<RequestContext> requestContextSupplier) {
-        this.client = new HttpDependencyClient(
-                "reservations", http, reservationsUrl, timeout, baseDelay, requestContextSupplier);
+    public HttpReservationsCatalog(HttpClientSettings settings, ObjectMapper json, URI reservationsUrl) {
+        this.client = new HttpDependencyClient("reservations", reservationsUrl, settings);
         this.json = Objects.requireNonNull(json, "json");
     }
 
@@ -89,21 +79,7 @@ public final class HttpReservationsCatalog implements ReservationsCatalog {
             if (root == null || !root.isObject()) {
                 return new ReservationLookupResult.Unavailable();
             }
-            ParseResult<ReservationId> resId = ReservationId.parse(textOrNull(root, "reservationId"));
-            ParseResult<UserId> userId = UserId.parse(textOrNull(root, "userId"));
-            ParseResult<VehicleId> vehicleId = VehicleId.parse(textOrNull(root, "vehicleId"));
-            String status = textOrNull(root, "status");
-            if (!(resId instanceof ParseResult.Valid<ReservationId>(var validResId))
-                    || !(userId instanceof ParseResult.Valid<UserId>(var validUserId))
-                    || !(vehicleId instanceof ParseResult.Valid<VehicleId>(var validVehicleId))
-                    || status == null
-                    || !KNOWN_STATUSES.contains(status)) {
-                log.atWarn()
-                        .addKeyValue("reservationId", requestedId.value())
-                        .log("Reservations returned malformed reservation payload");
-                return new ReservationLookupResult.Unavailable();
-            }
-            return new ReservationLookupResult.Found(validResId, validUserId, validVehicleId, status);
+            return reservationOf(requestedId, root);
         } catch (IOException e) {
             log.atWarn()
                     .addKeyValue("reservationId", requestedId.value())
@@ -122,27 +98,7 @@ public final class HttpReservationsCatalog implements ReservationsCatalog {
             if (root == null || !root.isObject()) {
                 return new VehicleHoldLookupResult.Unavailable();
             }
-            JsonNode heldNode = root.get("held");
-            JsonNode byRequesterNode = root.get("heldByRequester");
-            if (heldNode == null || !heldNode.isBoolean()
-                    || byRequesterNode == null || !byRequesterNode.isBoolean()) {
-                log.atWarn().addKeyValue("vehicleId", vehicleId.value()).log("Malformed hold response");
-                return new VehicleHoldLookupResult.Unavailable();
-            }
-            if (!heldNode.asBoolean()) {
-                return new VehicleHoldLookupResult.Free();
-            }
-            if (!byRequesterNode.asBoolean()) {
-                return new VehicleHoldLookupResult.HeldByAnother();
-            }
-            ParseResult<ReservationId> parsedId = ReservationId.parse(textOrNull(root, "reservationId"));
-            if (!(parsedId instanceof ParseResult.Valid<ReservationId>(var validResId))) {
-                log.atWarn()
-                        .addKeyValue("vehicleId", vehicleId.value())
-                        .log("Hold response reported heldByRequester=true without valid reservationId");
-                return new VehicleHoldLookupResult.Unavailable();
-            }
-            return new VehicleHoldLookupResult.HeldByRequester(validResId);
+            return holdOf(vehicleId, root);
         } catch (IOException e) {
             log.atWarn()
                     .addKeyValue("vehicleId", vehicleId.value())
@@ -150,6 +106,51 @@ public final class HttpReservationsCatalog implements ReservationsCatalog {
                     .log("Failed to parse vehicle hold response");
             return new VehicleHoldLookupResult.Unavailable();
         }
+    }
+
+    private static ReservationLookupResult reservationOf(ReservationId requestedId, JsonNode root) {
+        ParseResult<ReservationId> resId = ReservationId.parse(textOrNull(root, "reservationId"));
+        ParseResult<UserId> userId = UserId.parse(textOrNull(root, "userId"));
+        ParseResult<VehicleId> vehicleId = VehicleId.parse(textOrNull(root, "vehicleId"));
+        String status = textOrNull(root, "status");
+        if (!(resId instanceof ParseResult.Valid<ReservationId>(var validResId))
+                || !(userId instanceof ParseResult.Valid<UserId>(var validUserId))
+                || !(vehicleId instanceof ParseResult.Valid<VehicleId>(var validVehicleId))
+                || status == null
+                || !KNOWN_STATUSES.contains(status)) {
+            log.atWarn()
+                    .addKeyValue("reservationId", requestedId.value())
+                    .log("Reservations returned malformed reservation payload");
+            return new ReservationLookupResult.Unavailable();
+        }
+        return new ReservationLookupResult.Found(validResId, validUserId, validVehicleId, status);
+    }
+
+    private static VehicleHoldLookupResult holdOf(VehicleId vehicleId, JsonNode root) {
+        JsonNode held = root.get("held");
+        JsonNode byRequester = root.get("heldByRequester");
+        if (held == null || !held.isBoolean() || byRequester == null || !byRequester.isBoolean()) {
+            log.atWarn().addKeyValue("vehicleId", vehicleId.value()).log("Malformed hold response");
+            return new VehicleHoldLookupResult.Unavailable();
+        }
+        if (!held.asBoolean()) {
+            return new VehicleHoldLookupResult.Free();
+        }
+        if (!byRequester.asBoolean()) {
+            return new VehicleHoldLookupResult.HeldByAnother();
+        }
+        return ownHoldOf(vehicleId, root);
+    }
+
+    private static VehicleHoldLookupResult ownHoldOf(VehicleId vehicleId, JsonNode root) {
+        ParseResult<ReservationId> parsedId = ReservationId.parse(textOrNull(root, "reservationId"));
+        if (!(parsedId instanceof ParseResult.Valid<ReservationId>(var validResId))) {
+            log.atWarn()
+                    .addKeyValue("vehicleId", vehicleId.value())
+                    .log("Hold response reported heldByRequester=true without valid reservationId");
+            return new VehicleHoldLookupResult.Unavailable();
+        }
+        return new VehicleHoldLookupResult.HeldByRequester(validResId);
     }
 
     private static String textOrNull(JsonNode node, String field) {

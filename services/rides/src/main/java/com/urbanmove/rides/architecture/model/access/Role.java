@@ -29,12 +29,4 @@ public enum Role {
             default -> new ParseResult.Invalid<>("must be one of: user, maintenance, admin");
         };
     }
-
-    public static Role fromValue(String raw) {
-        return switch (parse(raw)) {
-            case ParseResult.Valid<Role> valid -> valid.value();
-            case ParseResult.Invalid<Role> invalid ->
-                    throw new IllegalArgumentException("Invalid role: " + invalid.reason());
-        };
-    }
 }

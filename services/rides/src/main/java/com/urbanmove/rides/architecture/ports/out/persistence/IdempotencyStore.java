@@ -10,6 +10,5 @@ public interface IdempotencyStore {
     Lookup<IdempotencyRecord> find(UUID idempotencyKey);
 
     /** Operación, huella y reserva asociada a una clave de idempotencia ya confirmada. */
-    record IdempotencyRecord(String operation, String fingerprint, RideId resourceId) {
-    }
+    record IdempotencyRecord(String operation, String fingerprint, RideId resourceId) {}
 }
