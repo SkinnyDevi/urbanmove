@@ -18,8 +18,6 @@
 .trip-panel { max-width: 520px; }
 .trip-panel form { display: grid; gap: 14px; justify-items: start; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); }
 .trip-panel .field { width: 100%; }
-/* Con el texto agrandado, los nombres no dejarían sitio a sus valores */
-.trip-panel dl { grid-template-columns: fit-content(45%) 1fr; }
 .trip-check { margin-bottom: 12px; }
 .trip-clock { display: grid; margin: 12px 0; color: var(--muted); }
 /* El tope según el ancho evita que `1:04:05` se salga en un móvil con el texto agrandado */
