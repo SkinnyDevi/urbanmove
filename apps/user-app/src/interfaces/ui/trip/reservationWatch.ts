@@ -11,7 +11,8 @@ const AWAY_MS = 30_000;
 
 interface WatchOptions {
   screens: Pick<TripScreens, 'reservations' | 'notifier' | 'clock'>;
-  onRetry: () => void;
+  /** El botón de repetir se oculta y el foco se perdería: hay que llevarlo a otro sitio. */
+  onFocusLost: () => void;
   onClosed: (closure: Closure) => void;
 }
 
@@ -32,7 +33,7 @@ export class ReservationWatch {
   ) {
     this.retry = h(
       'button',
-      { type: 'button', class: 'secondary trip-check', hidden: true, onclick: options.onRetry },
+      { type: 'button', class: 'secondary trip-check', hidden: true, onclick: () => this.checkAgain() },
       'Volver a comprobar',
     );
     this.start(watched);
@@ -59,6 +60,12 @@ export class ReservationWatch {
     this.say(notice === TIME_UP && !isChecking ? null : notice);
   }
 
+  private checkAgain(): void {
+    // Siempre, porque hay navegadores que no dan el foco al botón que se pulsa con el ratón.
+    this.options.onFocusLost();
+    void this.recheck();
+  }
+
   /** Consulta ya y dice el resultado: la persona lo está esperando, o acaba de volver y puede haber cambiado. */
   recheck(): Promise<void> {
     const { reservation } = this.watched;
@@ -78,12 +85,16 @@ export class ReservationWatch {
 
   /** Llamarla otra vez sustituye a la vigilancia anterior. */
   private async follow(options: Omit<FollowOptions, 'signal'> = {}): Promise<void> {
-    const { screens, onClosed } = this.options;
+    const { screens, onClosed, onFocusLost } = this.options;
     const { reservation } = this.watched;
     this.following.abort();
     this.following = abortableWithin(this.watched.signal);
     const { signal } = this.following;
+    const hadFocus = document.activeElement === this.retry;
     this.retry.hidden = true;
+    if (hadFocus) {
+      onFocusLost();
+    }
     try {
       onClosed(await screens.reservations.whenClosed(reservation, { ...options, signal }));
     } catch (error) {

@@ -52,7 +52,7 @@ class ReservationPanel {
     this.reservation = options.reservation;
     this.closed = abortableWithin(options.context.signal);
     this.watch = new ReservationWatch(
-      { screens: options.screens, onRetry: () => this.checkAgain(), onClosed: (closure) => this.close(closure) },
+      { screens: options.screens, onFocusLost: () => this.content.focus(), onClosed: (closure) => this.close(closure) },
       this.watched(),
     );
     this.element = h('div', {}, this.watch.status, this.watch.retry, this.content);
@@ -153,12 +153,6 @@ class ReservationPanel {
     } else {
       void this.watch.recheck();
     }
-  }
-
-  /** El botón desaparece al pulsarlo: el foco pasa al panel para no perderse. */
-  private checkAgain(): void {
-    this.content.focus();
-    void this.watch.recheck();
   }
 
   private close(closure: Closure): void {

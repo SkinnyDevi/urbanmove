@@ -196,14 +196,16 @@ describe('an active reservation', () => {
   });
 
   it('trying again with no time left does not say that it is still active, but that the time is up', async () => {
-    const { named, status, services, time } = await openReservation();
+    const { main, named, status, services, time } = await openReservation();
     services.getReservation = () => problem(403, 'forbidden');
     await time.advance(TEN_MINUTES);
     services.getReservation = () => json(200, activeReservation());
 
+    // Sin foco en el botón, como al pulsarlo con el ratón en Safari.
     await press(named('Volver a comprobar'));
 
     expect(status()).toBe('Se ha agotado el tiempo. Estamos comprobando la reserva…');
+    expect(document.activeElement).toBe(main().querySelector('.trip-panel'));
   });
 
   it('trying again says so and keeps the focus on the screen, although its button goes away', async () => {
@@ -259,6 +261,34 @@ describe('coming back to the tab', () => {
 
     expect(status()).toBe('La reserva sigue activa.');
     expect(named('Volver a comprobar')).toBeUndefined();
+  });
+
+  it('if the focus was on the button to try again, which goes away, takes it to the reservation', async () => {
+    const { main, named, services, time } = await openReservation();
+    services.getReservation = () => problem(403, 'forbidden');
+    await time.advance(TEN_MINUTES);
+    named('Volver a comprobar').focus();
+    visibility('hidden');
+    await time.advance(31_000);
+    services.getReservation = hangingReply;
+
+    visibility('visible');
+    await settle();
+
+    expect(named('Volver a comprobar')).toBeUndefined();
+    expect(document.activeElement).toBe(main().querySelector('.trip-panel'));
+  });
+
+  it('coming back does not take the focus from where it was', async () => {
+    const { labelled, time } = await openReservation();
+    labelled(REASON).focus();
+    visibility('hidden');
+    await time.advance(31_000);
+
+    visibility('visible');
+    await settle();
+
+    expect(document.activeElement).toBe(labelled(REASON));
   });
 
   it('replaces the previous watch, so that the service is asked once, and offers nothing', async () => {
