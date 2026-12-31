@@ -64,8 +64,12 @@ h1:focus { outline: none; }
 .main-nav ul { display: flex; justify-content: safe center; margin: 0; padding: 0; list-style: none; overflow-x: auto; }
 .main-nav li { flex: 1 1 0; min-width: max-content; }
 .main-nav a {
-  display: grid; place-items: center; min-height: var(--nav-height); padding: 0 8px;
+  display: grid; place-items: center; min-height: var(--nav-height); padding: 0 4px;
   color: var(--muted); font-size: 0.82rem; text-decoration: none; border-top: 3px solid transparent;
+}
+/* Con un viaje o una reserva hay cinco apartados: así caben en los móviles más estrechos. */
+@media (max-width: 359px) {
+  .main-nav a { font-size: 0.76rem; }
 }
 .main-nav a:focus-visible { outline-offset: -3px; }
 .main-nav a[aria-current] { color: var(--text); font-weight: 600; border-top-color: var(--primary); }
