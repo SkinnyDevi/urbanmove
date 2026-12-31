@@ -100,9 +100,9 @@ describe('starting a ride', () => {
     expect(await after(quick.time, 6500, quick.rideWorkflow.start(USER_ID, RIDE))).toEqual({ kind: 'refused', error });
 
     const slow = tripWorld();
-    slow.rides.start.mockImplementation(() => new Promise((_resolve, reject) => slow.time.after(3300, () => reject(error))));
+    slow.rides.start.mockRejectedValue(error.afterLostAttempt());
     void slow.rideWorkflow.start(USER_ID, RIDE);
-    await slow.time.advance(3300 + 19_000);
+    await slow.time.advance(19_000);
     expect(slow.expected.isExpectedBy(USER_ID)).toBe(true);
   });
 
@@ -141,32 +141,32 @@ describe('starting a ride', () => {
     '%s after an attempt that was cut waits for the list to show the ride before saying it',
     async (slug) => {
       const { rideWorkflow, rides, time } = tripWorld();
-      const listedAt = time.now().getTime() + 7000;
+      const listedAt = time.now().getTime() + 3000;
       const onDoubt = vi.fn();
-      rides.start.mockImplementation(refusedAfterACut(time, slug));
+      rides.start.mockImplementation(refusedAfterACut(slug));
       rides.list.mockImplementation(async () => page(time.now().getTime() >= listedAt ? [activeRide()] : []));
 
-      expect(await after(time, 10_000, rideWorkflow.start(USER_ID, RIDE, { onDoubt }))).toEqual(riding());
+      expect(await after(time, 6500, rideWorkflow.start(USER_ID, RIDE, { onDoubt }))).toEqual(riding());
       expect(onDoubt).toHaveBeenCalledTimes(1);
     },
   );
 
   it('vehicle-not-available after an attempt that was cut is true if no ride appears', async () => {
     const { fleet, rideWorkflow, rides, time } = tripWorld();
-    rides.start.mockImplementation(refusedAfterACut(time, 'vehicle-not-available'));
+    rides.start.mockImplementation(refusedAfterACut('vehicle-not-available'));
 
-    const result = await after(time, 11_000, rideWorkflow.start(USER_ID, RIDE));
+    const result = await after(time, 6500, rideWorkflow.start(USER_ID, RIDE));
 
     expect(result).toMatchObject({ kind: 'refused', error: { problem: { kind: 'vehicle-not-available' } } });
     expect((await fleet.search({})).items).toEqual([]);
   });
 
   it('vehicle-not-available after an attempt that was cut is unknown if it cannot be checked', async () => {
-    const { rideWorkflow, rides, time } = tripWorld();
-    rides.start.mockImplementation(refusedAfterACut(time, 'vehicle-not-available'));
+    const { rideWorkflow, rides } = tripWorld();
+    rides.start.mockImplementation(refusedAfterACut('vehicle-not-available'));
     rides.list.mockRejectedValue(timeout());
 
-    expect(await after(time, 4000, rideWorkflow.start(USER_ID, RIDE))).toMatchObject({ kind: 'unknown' });
+    expect(await rideWorkflow.start(USER_ID, RIDE)).toMatchObject({ kind: 'unknown' });
   });
 
   it('vehicle-not-available at once is said at once', async () => {

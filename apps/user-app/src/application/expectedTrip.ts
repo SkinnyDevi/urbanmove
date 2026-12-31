@@ -10,8 +10,6 @@ const REQUEST_MS = 20_000;
 const LATE_CREATION_MS = 20_000;
 /** Cuando el servicio sí ha respondido, basta con lo que tarda el listado en mostrar algo recién creado. */
 const LISTING_DELAY_MS = 4000;
-/** Si la petición ha durado más, el cliente cortó algún intento sin respuesta, aunque la última sí llegara. */
-const CUT_ATTEMPT_MS = 3000;
 const FIRST_PAUSE_MS = 500;
 const MAX_PAUSE_MS = 3000;
 
@@ -30,7 +28,6 @@ export class ExpectedTrip {
   /** Hace la petición y espera su resultado hasta saber qué ha pasado con ella. */
   async track<T>(userId: string, goal: TripInProgress['kind'], send: () => Promise<T>): Promise<T> {
     const { pending } = this.deps;
-    const startedAt = this.now();
     const expectFor = (ms: number) => pending.save({ userId, goal, until: this.now() + ms });
     expectFor(REQUEST_MS + LATE_CREATION_MS);
     try {
@@ -38,7 +35,7 @@ export class ExpectedTrip {
       pending.clear();
       return result;
     } catch (error) {
-      const wait = lateBy(error, this.now() - startedAt);
+      const wait = lateBy(error);
       if (wait === null) {
         pending.clear();
       } else {
@@ -94,17 +91,21 @@ export function meets(trip: CurrentTrip, goal: TripInProgress['kind']): trip is 
 }
 
 /** Cuánto puede tardar aún en aparecer lo que se pidió, o null si es seguro que no se ha creado. */
-function lateBy(error: unknown, elapsedMs: number): number | null {
-  const wasCut = elapsedMs >= CUT_ATTEMPT_MS;
-  if (error instanceof CancelledError || isDoubtful(error)) {
-    const isUnanswered = error instanceof CancelledError || error.status === 0;
-    return isUnanswered || wasCut ? LATE_CREATION_MS : LISTING_DELAY_MS;
+function lateBy(error: unknown): number | null {
+  if (error instanceof CancelledError) {
+    return LATE_CREATION_MS;
   }
-  return wasCut && isConflictWithItself(error) ? LISTING_DELAY_MS : null;
+  if (isDoubtful(error)) {
+    return error.status === 0 || error.lostAttempt ? LATE_CREATION_MS : LISTING_DELAY_MS;
+  }
+  return isConflictWithItself(error) ? LISTING_DELAY_MS : null;
 }
 
-/** Rechazos que puede provocar un intento anterior de la misma petición, si llegó a ocupar el vehículo o a usar la reserva. */
+/** El rechazo puede deberse a un intento anterior sin respuesta que sí llegó a ocupar el vehículo o a usar la reserva. */
 function isConflictWithItself(error: unknown): boolean {
-  const kind = error instanceof ApiError ? error.problem.kind : null;
+  if (!(error instanceof ApiError) || !error.lostAttempt) {
+    return false;
+  }
+  const { kind } = error.problem;
   return kind === 'vehicle-not-available' || kind === 'invalid-state-transition';
 }

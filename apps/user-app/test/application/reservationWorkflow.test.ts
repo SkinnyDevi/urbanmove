@@ -66,11 +66,11 @@ describe('reserving', () => {
 
   it('vehicle-not-available after an attempt that was cut waits for the list to show the reservation before saying it', async () => {
     const { reservationWorkflow, reservations, time } = tripWorld();
-    const listedAt = time.now().getTime() + 7000;
-    reservations.create.mockImplementation(refusedAfterACut(time, 'vehicle-not-available'));
+    const listedAt = time.now().getTime() + 3000;
+    reservations.create.mockImplementation(refusedAfterACut('vehicle-not-available'));
     reservations.list.mockImplementation(async () => page(time.now().getTime() >= listedAt ? [activeReservation()] : []));
 
-    const result = await after(time, 10_000, reservationWorkflow.reserve(USER_ID, 'veh-0042'));
+    const result = await after(time, 6500, reservationWorkflow.reserve(USER_ID, 'veh-0042'));
 
     expect(result).toEqual({ kind: 'trip', trip: { kind: 'reserved', reservation: activeReservation() } });
   });

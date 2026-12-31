@@ -285,6 +285,22 @@ describe('starting a ride from the list', () => {
     expect(address.read()).toBe('#/viaje');
   });
 
+  it('a refusal after a lost attempt is checked even if the clock is corrected backwards meanwhile', async () => {
+    // La respuesta al segundo intento, que llega casi al final de su segundo, retrasa la hora estimada: parece que no ha habido corte.
+    const { named, sent, address, services, time } = await openApp({ reloadedAt: new Date('2026-12-01T09:00:00.050Z') });
+    await time.advance(5700);
+    const listedAt = time.now().getTime() + 5000;
+    services.startRide = (call) => (sent('startRide').length === 1 ? hangingReply(call) : problem(409, 'vehicle-not-available'));
+    services.listRides = () => json(200, page(time.now().getTime() >= listedAt ? [activeRide()] : []));
+    services.getRide = () => json(200, activeRide());
+
+    await press(named(START));
+    await time.advance(9000);
+
+    expect(sent('startRide')).toHaveLength(2);
+    expect(address.read()).toBe('#/viaje');
+  });
+
   it('if it cannot even be checked, goes to the arrival screen, which insists', async () => {
     const { named, main, notices, address, services } = await openApp();
     services.startRide = () => problem(409, 'concurrent-update');

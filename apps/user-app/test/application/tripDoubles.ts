@@ -22,9 +22,8 @@ export function failure(status: number, slug: string, extra: Record<string, unkn
 
 export const timeout = () => ApiError.network(CORRELATION_ID, 'timeout');
 
-/** El primer intento se queda sin respuesta y el cliente lo corta; el segundo recibe este rechazo, a los 3,3 s. */
-export const refusedAfterACut = (time: ManualTime, slug: string) => () =>
-  new Promise<never>((_resolve, reject) => void time.after(3300, () => reject(failure(409, slug))));
+/** El primer intento se queda sin respuesta y el cliente lo corta; el segundo recibe este rechazo. */
+export const refusedAfterACut = (slug: string) => async () => Promise.reject(failure(409, slug).afterLostAttempt());
 
 /** Una petición que no termina hasta que se aborta su señal; si no la lleva, no termina nunca. */
 export const untilAborted = (...args: unknown[]) =>
