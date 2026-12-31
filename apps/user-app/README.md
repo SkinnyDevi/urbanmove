@@ -11,13 +11,13 @@ Bloque A. La app con la que una persona se registra, reserva un vehículo, viaja
 | `#/registro`, `#/entrar` | Crear la cuenta y entrar | identity |
 | `#/` | Averigua qué tiene la persona en marcha y la lleva allí: su viaje, su reserva o los vehículos | rides, reservations |
 | `#/vehiculos` | Vehículos libres por zona y tipo; reservar o empezar un viaje | availability, zones, reservations, rides |
-| `#/reserva` | Cuenta atrás de la reserva; empezar el viaje o cancelarla | reservations, rides |
-| `#/viaje` | Cronómetro y fin del viaje, eligiendo la zona de destino | rides, zones |
+| `#/reserva` | Cuenta atrás de la reserva; empezar el viaje o cancelarla | reservations, rides, zones |
+| `#/viaje` | Cronómetro y fin del viaje, eligiendo la zona de destino | rides, reservations, zones |
 | `#/historial`, `#/historial/viajes/{id}` | Viajes, actividad y detalle con duración y coste | rides, history, zones |
 | `#/incidencias`, `#/incidencias/{id}`, `#/incidencias/nueva?vehiculo={id}` | Informar de un problema y seguir los avisos propios | incidents, zones |
-| `#/perfil` | Editar los datos y darse de baja | profiles, identity, zones |
+| `#/perfil` | Editar los datos y darse de baja | profiles, identity, zones; para la baja, también rides y reservations |
 
-Sin sesión, cualquier dirección lleva a `#/entrar`.
+Sin sesión, cualquier dirección lleva a `#/entrar`. También al volver con Atrás desde otra web, si el navegador había guardado la página en memoria: en esa copia la sesión seguiría abierta aunque después se hubiera salido.
 
 ## Quién decide
 
@@ -30,7 +30,7 @@ La app no aplica reglas de negocio: las decide cada servicio y la app cuenta el 
 
 ## Cuando se pierde una respuesta
 
-Cada petición se corta a los 3 s y se repite hasta tres veces, siempre con la misma `Idempotency-Key`. Si aun así no hay respuesta, la app no da la operación por fallida: busca la reserva o el viaje durante el tiempo que todavía puede tardar en aparecer, y lo recuerda aunque se recargue la página.
+Cada petición se corta a los 3 s y se intenta hasta tres veces, siempre con la misma `Idempotency-Key`. Si aun así no hay respuesta, la app no da la operación por fallida: busca la reserva o el viaje durante el tiempo que todavía puede tardar en aparecer, y lo recuerda aunque se recargue la página.
 
 ```mermaid
 sequenceDiagram
@@ -129,4 +129,6 @@ El navegador solo ofrece la ubicación por HTTPS o en `localhost`. Sin ella, las
 
 - **Otra pestaña abierta conserva su sesión tras la baja** hasta que caduca el token (8 h como máximo), porque los servicios validan el JWT sin consultar a `identity`.
 - **Un viaje recién empezado en otro dispositivo** puede no verse al darse de baja en ese mismo instante, por el retraso del listado. Se puede terminar desde ese dispositivo, o lo cierra una cuenta administradora.
+- **Recargar `#/reserva` o `#/viaje` justo después de crearlos** puede decir que no hay nada, por el retraso del listado. Aparece al cambiar de pantalla.
+- **Si la sesión caduca al reservar o empezar un viaje**, al volver a entrar la app puede pasar unos segundos comprobando algo que no se llegó a crear.
 - **Si la sesión caduca mientras se envía una incidencia**, repetirla después de entrar puede duplicarla: las claves se olvidan al cerrar la sesión.
