@@ -22,7 +22,7 @@ export type ClaimResult =
   | { kind: 'trip'; trip: TripInProgress }
   | { kind: 'refused'; error: ApiError }
   /** Hay o puede haber un trayecto en marcha que no se ha podido encontrar. */
-  | { kind: 'unknown'; error: ApiError };
+  | { kind: 'unknown' };
 
 export interface ClaimDependencies {
   trips: Pick<ActiveTrip, 'record' | 'awaitRide' | 'awaitReservation'>;
@@ -56,7 +56,7 @@ export class VehicleClaims {
     }
     const isTaken = error.problem.kind === 'vehicle-not-available';
     if (!trip && (isExpected || !isTaken)) {
-      return { kind: 'unknown', error };
+      return { kind: 'unknown' };
     }
     if (isTaken) {
       this.deps.fleet.markTaken(claim.vehicleId);

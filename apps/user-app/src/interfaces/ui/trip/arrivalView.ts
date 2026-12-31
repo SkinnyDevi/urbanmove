@@ -9,7 +9,7 @@ const LATE =
   'Puede que lo que acabas de pedir se haya hecho sin que nos llegara la respuesta. ' +
   'Lo comprobamos antes de seguir: puede tardar unos segundos.';
 
-export function arrivalScreen({ expected, notifier }: Pick<TripScreens, 'expected' | 'notifier'>, context: SignedInContext): HTMLElement {
+export function arrivalScreen({ expected }: Pick<TripScreens, 'expected'>, context: SignedInContext): HTMLElement {
   const { session, signal, navigation } = context;
   return h(
     'div',
@@ -19,10 +19,6 @@ export function arrivalScreen({ expected, notifier }: Pick<TripScreens, 'expecte
       signal,
       load: (options) => expected.whereabouts(session.userId, options),
       render: (trip) => {
-        if (trip.kind !== 'none') {
-          // El error que trajo a la persona aquí decía que quizá había fallado, y no ha sido así.
-          notifier.clear();
-        }
         navigation.replaceWith(tripLink(trip));
         return null;
       },

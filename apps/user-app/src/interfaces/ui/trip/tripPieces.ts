@@ -45,8 +45,8 @@ export interface ClaimContext {
 }
 
 /**
- * Lleva al trayecto conseguido, o al que ya había. Si no se sabe si lo hay, a la pantalla de inicio, que lo comprueba y
- * permite reintentarlo. Devuelve el error solo si el servicio lo ha rechazado, y entonces la pantalla sigue abierta.
+ * Lleva al trayecto conseguido, o al que ya había. Si no se sabe si lo hay, a la pantalla de inicio, que lo comprueba, y sin
+ * enseñar el error: invitaría a repetir lo que quizá se ha hecho. Devuelve el error solo si el servicio lo ha rechazado, y entonces la pantalla sigue abierta.
  */
 export function followClaim(result: ClaimResult, { vehicleId, notifier, go }: ClaimContext): ApiError | null {
   switch (result.kind) {
@@ -57,7 +57,6 @@ export function followClaim(result: ClaimResult, { vehicleId, notifier, go }: Cl
       go(tripLink(result.trip));
       return null;
     case 'unknown':
-      notifier.error(result.error);
       go(links.home());
       return null;
     case 'refused':

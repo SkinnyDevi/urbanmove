@@ -301,7 +301,7 @@ describe('starting a ride from the list', () => {
     expect(address.read()).toBe('#/viaje');
   });
 
-  it('if it cannot even be checked, goes to the arrival screen, which insists', async () => {
+  it('if it cannot even be checked, goes to the arrival screen, which insists, without inviting to repeat it', async () => {
     const { named, main, notices, address, services } = await openApp();
     services.startRide = () => problem(409, 'concurrent-update');
     services.listRides = () => problem(400, 'validation');
@@ -309,7 +309,8 @@ describe('starting a ride from the list', () => {
     await press(named(START));
 
     expect(address.read()).toBe('#/');
-    expect(notices()[0]).toContain('Se ha guardado otro cambio a la vez.');
+    expect(notices()).toEqual([]);
+    expect(main().textContent).toContain('Puede que lo que acabas de pedir se haya hecho');
     expect(named('Reintentar')).toBeTruthy();
     services.listRides = () => json(200, page([activeRide()]));
     services.getRide = () => json(200, activeRide());
@@ -317,27 +318,6 @@ describe('starting a ride from the list', () => {
 
     expect(address.read()).toBe('#/viaje');
     expect(main().querySelector('h1')?.textContent).toBe('Mi viaje');
-  });
-
-  it('the error goes away once the ride is found, but stays if there is none', async () => {
-    const openInDoubt = async () => {
-      const app = await openApp({ services: { startRide: () => problem(409, 'concurrent-update') } });
-      app.services.listRides = () => problem(400, 'validation');
-      await press(app.named(START));
-      expect(app.notices()).toHaveLength(1);
-      return app;
-    };
-    const found = await openInDoubt();
-    found.services.listRides = () => json(200, page([activeRide()]));
-    found.services.getRide = () => json(200, activeRide());
-    await press(found.named('Reintentar'));
-    expect([found.address.read(), found.notices()]).toEqual(['#/viaje', []]);
-
-    const missing = await openInDoubt();
-    missing.services.listRides = () => json(200, page([]));
-    await press(missing.named('Reintentar'));
-    await missing.time.advance(8000);
-    expect([missing.address.read(), missing.notices().length]).toEqual(['#/vehiculos', 1]);
   });
 
   it('leaving halfway cancels everything and goes first through the arrival screen, which finds the ride', async () => {

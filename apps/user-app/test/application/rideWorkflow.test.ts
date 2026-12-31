@@ -46,7 +46,7 @@ describe('starting a ride', () => {
     const error = failure(409, 'active-ride-exists');
     rides.start.mockRejectedValue(error);
 
-    expect(await after(time, 3500, rideWorkflow.start(USER_ID, RIDE))).toEqual({ kind: 'unknown', error });
+    expect(await after(time, 3500, rideWorkflow.start(USER_ID, RIDE))).toEqual({ kind: 'unknown' });
   });
 
   it.each([
@@ -112,7 +112,7 @@ describe('starting a ride', () => {
     rides.start.mockRejectedValue(error);
     rides.list.mockRejectedValue(timeout());
 
-    expect(await rideWorkflow.start(USER_ID, RIDE)).toEqual({ kind: 'unknown', error });
+    expect(await rideWorkflow.start(USER_ID, RIDE)).toEqual({ kind: 'unknown' });
     expect(expected.isExpectedBy(USER_ID)).toBe(true);
   });
 
