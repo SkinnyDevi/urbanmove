@@ -1,9 +1,8 @@
 /* Pantallas del trayecto: vehículos, reserva y viaje. */
 .trip-results:focus:not(:focus-visible) { outline: none; }
 /* Enlaces sueltos: 44 px de alto como los botones, para poder pulsarlos con el dedo */
-.trip-report, .trip-empty a, .trip-banner a, .trip-panel > a { display: inline-flex; align-items: center; min-height: 44px; }
-.trip-empty { display: grid; gap: 4px; justify-items: start; }
-.trip-empty p, .trip-banner p { margin: 0; }
+.trip-report, .trip-banner a, .trip-panel > a { display: inline-flex; align-items: center; min-height: 44px; }
+.trip-banner p { margin: 0; }
 .trip-banner { margin-bottom: 12px; }
 .trip-banner:empty { margin: 0; }
 

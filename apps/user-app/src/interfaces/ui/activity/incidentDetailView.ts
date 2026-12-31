@@ -3,7 +3,7 @@ import type { IncidentReader } from '../../../application/ports/activityPorts';
 import type { ZoneDirectory } from '../../../application/zoneDirectory';
 import type { Incident } from '../../../domain/incident';
 import { h } from '../dom';
-import { VEHICLE_TYPE, when } from '../labels';
+import { vehicleName, when } from '../labels';
 import { details, zoneLabel } from '../pieces';
 import { links, type SignedInContext } from '../routes';
 import { INCIDENT_STATUS, INCIDENT_TYPE } from './labels';
@@ -39,7 +39,7 @@ function incidentCard(incident: Incident, zone: (zoneId: string) => HTMLElement)
     { class: 'card' },
     h('header', {}, h('h2', {}, INCIDENT_TYPE[incident.type]), h('span', { class: 'badge' }, INCIDENT_STATUS[incident.status])),
     details([
-      ['Vehículo', `${VEHICLE_TYPE[incident.vehicleType]} ${incident.vehicleId}`],
+      ['Vehículo', vehicleName(incident)],
       ['Zona', zone(incident.zoneId)],
       ['Ubicación', location && `${location.lat}, ${location.lon}`],
       ['Enviada', when(incident.reportedAt)],

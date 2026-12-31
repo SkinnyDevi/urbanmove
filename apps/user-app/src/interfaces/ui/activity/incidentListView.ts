@@ -46,7 +46,7 @@ export function incidentListView({ incidents, zones }: IncidentListDependencies,
     'div',
     {},
     h('p', {}, h('a', { class: 'activity-link', href: links.newIncident() }, 'Informar de una incidencia')),
-    h('div', { class: 'toolbar' }, statusFilter.element, typeFilter.element),
+    h('div', { class: 'toolbar', role: 'group', 'aria-label': 'Filtros' }, statusFilter.element, typeFilter.element),
     h('p', { class: 'hint' }, 'Una incidencia recién enviada puede tardar unos segundos en aparecer aquí.'),
     results,
   );

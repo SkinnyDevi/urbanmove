@@ -9,9 +9,8 @@ import type { RideWorkflow } from '../../../application/rideWorkflow';
 import type { ClaimResult } from '../../../application/vehicleClaims';
 import { every } from '../../../application/waiting';
 import type { ZoneDirectory } from '../../../application/zoneDirectory';
-import type { VehicleType } from '../../../domain/fleet';
 import { h, replaceChildren, type Link } from '../dom';
-import { stopwatch, VEHICLE_TYPE } from '../labels';
+import { stopwatch } from '../labels';
 import type { Notifier } from '../notifier';
 import { links } from '../routes';
 
@@ -63,15 +62,6 @@ export function followClaim(result: ClaimResult, { vehicleId, notifier, go }: Cl
       notifier.error(result.error);
       return result.error;
   }
-}
-
-export function vehicleName({ vehicleType, vehicleId }: { vehicleType: VehicleType; vehicleId: string }): string {
-  return `${VEHICLE_TYPE[vehicleType]} ${vehicleId}`;
-}
-
-/** Aviso con su salida para una pantalla que no tiene nada que enseñar. */
-export function nothingHere(message: string, link: Link, label: string): HTMLElement {
-  return h('div', { class: 'trip-empty' }, h('p', {}, message), h('a', { href: link }, label));
 }
 
 export interface TickerOptions {

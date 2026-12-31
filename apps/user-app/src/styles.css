@@ -118,6 +118,11 @@ h1:focus { outline: none; }
 .load-status { color: var(--muted); }
 .load-status small { overflow-wrap: anywhere; }
 .load-error { margin: 0; color: var(--danger); }
+/* Pantalla sin nada que enseñar, con su salida */
+.dead-end { display: grid; gap: 4px; justify-items: start; }
+.dead-end p { margin: 0; }
+.dead-end a { display: inline-flex; align-items: center; min-height: 44px; }
+.dead-end small { color: var(--muted); overflow-wrap: anywhere; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-bottom: 12px; }
 /* En rem: al agrandar el texto, o en un móvil, cada filtro pasa a su línea en vez de cortar la opción elegida */
 .toolbar .field { flex: 1 1 14rem; }

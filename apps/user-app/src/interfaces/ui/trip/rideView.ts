@@ -3,11 +3,11 @@ import type { Zone } from '../../../domain/fleet';
 import { distanceProblem, elapsed, type ActiveRide } from '../../../domain/ride';
 import { h, select } from '../dom';
 import { allValid, createForm, field, submit, type Field } from '../forms';
-import { when } from '../labels';
+import { vehicleName, when } from '../labels';
 import { loadable } from '../loading';
-import { details, zoneLabel } from '../pieces';
+import { deadEnd, details, zoneLabel } from '../pieces';
 import { links, type SignedInContext } from '../routes';
-import { nothingHere, ticker, vehicleName, type TripScreens } from './tripPieces';
+import { ticker, type TripScreens } from './tripPieces';
 
 type RideScreens = Pick<TripScreens, 'trips' | 'rides' | 'zones' | 'notifier' | 'clock' | 'scheduler'>;
 
@@ -21,9 +21,12 @@ export function rideScreen(screens: RideScreens, context: SignedInContext): HTML
         case 'riding':
           return ridePanel(trip.ride, screens, context);
         case 'reserved':
-          return nothingHere('No tienes ningún viaje en curso, pero sí una reserva.', links.reservation(), 'Ir a mi reserva');
+          return deadEnd([h('p', {}, 'No tienes ningún viaje en curso, pero sí una reserva.')], {
+            link: links.reservation(),
+            label: 'Ir a mi reserva',
+          });
         case 'none':
-          return nothingHere('No tienes ningún viaje en curso.', links.vehicles(), 'Buscar un vehículo');
+          return deadEnd([h('p', {}, 'No tienes ningún viaje en curso.')], { link: links.vehicles(), label: 'Buscar un vehículo' });
       }
     },
   });

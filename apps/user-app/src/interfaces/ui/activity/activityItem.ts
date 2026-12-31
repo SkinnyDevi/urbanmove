@@ -3,7 +3,7 @@ import { payloadMoney, payloadNumber, payloadText, type ActivityEvent } from '..
 import { VEHICLE_TYPES } from '../../../domain/fleet';
 import { cancelledBySystem } from '../../../domain/reservation';
 import { h } from '../dom';
-import { duration, money, VEHICLE_TYPE, when } from '../labels';
+import { duration, money, vehicleName, when } from '../labels';
 import { details } from '../pieces';
 import { ACTIVITY, OTHER_ACTIVITY } from './labels';
 
@@ -29,8 +29,9 @@ export function activityItem(event: ActivityEvent, zone: (zoneId: string) => HTM
 }
 
 function vehicle(event: ActivityEvent): string | null {
-  const type = VEHICLE_TYPES.find((known) => known === payloadText(event, 'vehicleType'));
-  return event.vehicleId && (type ? `${VEHICLE_TYPE[type]} ${event.vehicleId}` : event.vehicleId);
+  const { vehicleId } = event;
+  const vehicleType = VEHICLE_TYPES.find((known) => known === payloadText(event, 'vehicleType'));
+  return vehicleId && vehicleType ? vehicleName({ vehicleType, vehicleId }) : vehicleId;
 }
 
 function cancellationReason(event: ActivityEvent): string | null {

@@ -4,14 +4,14 @@ import { abortableWithin } from '../../../application/waiting';
 import { cancellationReasonProblem, remaining, type ActiveReservation } from '../../../domain/reservation';
 import { h, type Child, type Link } from '../dom';
 import { allValid, createForm, field, submit, type Field } from '../forms';
-import { when } from '../labels';
+import { vehicleName, when } from '../labels';
 import { loadable } from '../loading';
 import { explain, type Notifier } from '../notifier';
-import { details, zoneLabel } from '../pieces';
+import { deadEnd, details, zoneLabel } from '../pieces';
 import { links, type SignedInContext } from '../routes';
 import { countdownNotices } from './countdown';
 import { ReservationWatch } from './reservationWatch';
-import { followClaim, nothingHere, ticker, vehicleName, type TripScreens } from './tripPieces';
+import { followClaim, ticker, type TripScreens } from './tripPieces';
 
 type ReservationScreens = Pick<TripScreens, 'reservations' | 'rides' | 'trips' | 'zones' | 'notifier' | 'clock' | 'scheduler'>;
 
@@ -28,7 +28,7 @@ export function reservationScreen(screens: ReservationScreens, context: SignedIn
         navigation.replaceWith(links.ride());
         return null;
       }
-      return nothingHere('No tienes ninguna reserva activa.', links.vehicles(), 'Buscar un vehículo');
+      return deadEnd([h('p', {}, 'No tienes ninguna reserva activa.')], { link: links.vehicles(), label: 'Buscar un vehículo' });
     },
   });
 }

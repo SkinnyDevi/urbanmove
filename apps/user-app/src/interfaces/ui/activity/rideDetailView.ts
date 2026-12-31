@@ -3,7 +3,7 @@ import type { RideReader } from '../../../application/ports/tripPorts';
 import type { ZoneDirectory } from '../../../application/zoneDirectory';
 import { isActiveRide, type Ride } from '../../../domain/ride';
 import { h } from '../dom';
-import { duration, money, VEHICLE_TYPE, when } from '../labels';
+import { duration, money, vehicleName, when } from '../labels';
 import { details, zoneLabel } from '../pieces';
 import { links, type SignedInContext } from '../routes';
 import { RIDE_STATUS } from './labels';
@@ -37,7 +37,7 @@ function rideCard(ride: Ride, zone: (zoneId: string) => HTMLElement): HTMLElemen
     h(
       'header',
       {},
-      h('h2', {}, `${VEHICLE_TYPE[ride.vehicleType]} ${ride.vehicleId}`),
+      h('h2', {}, vehicleName(ride)),
       h('span', { class: 'badge' }, RIDE_STATUS[ride.status]),
     ),
     isActiveRide(ride) && h('p', {}, 'Este viaje sigue en curso: el coste se sabrá al terminarlo.'),

@@ -5,12 +5,12 @@ import { abortableWithin } from '../../../application/waiting';
 import { VEHICLE_TYPES, type VehicleAvailability } from '../../../domain/fleet';
 import { h, replaceChildren, select } from '../dom';
 import { field, whileBusy } from '../forms';
-import { VEHICLE_TYPE } from '../labels';
+import { VEHICLE_TYPE, vehicleName } from '../labels';
 import { pagedList } from '../loading';
 import { explain } from '../notifier';
 import { details, zoneLabel } from '../pieces';
 import { links, type SignedInContext } from '../routes';
-import { followClaim, tripLink, vehicleName, type TripScreens } from './tripPieces';
+import { followClaim, tripLink, type TripScreens } from './tripPieces';
 
 type VehicleScreens = Pick<TripScreens, 'fleet' | 'reservations' | 'rides' | 'trips' | 'zones' | 'notifier'>;
 

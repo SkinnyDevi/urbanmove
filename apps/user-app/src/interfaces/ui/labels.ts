@@ -4,6 +4,10 @@ import type { Money } from '../../domain/ride';
 
 export const VEHICLE_TYPE: Record<VehicleType, string> = { BIKE: 'Bicicleta', SCOOTER: 'Patinete' };
 
+export function vehicleName({ vehicleType, vehicleId }: { vehicleType: VehicleType; vehicleId: string }): string {
+  return `${VEHICLE_TYPE[vehicleType]} ${vehicleId}`;
+}
+
 /** Fecha y hora locales, o un guion si no hay fecha. */
 export function when(iso: string | null): string {
   const date = new Date(iso ?? NaN);

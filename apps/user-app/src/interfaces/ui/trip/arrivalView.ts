@@ -2,8 +2,9 @@
 import { meets } from '../../../application/expectedTrip';
 import { h } from '../dom';
 import { loadable } from '../loading';
+import { deadEnd } from '../pieces';
 import { links, type SignedInContext } from '../routes';
-import { nothingHere, tripLink, type TripScreens } from './tripPieces';
+import { tripLink, type TripScreens } from './tripPieces';
 
 const USUAL = 'Antes de seguir, comprobamos si tienes un viaje o una reserva en curso.';
 const LATE =
@@ -18,7 +19,7 @@ export function arrivalScreen({ expected, notifier }: Pick<TripScreens, 'expecte
   return h(
     'div',
     {},
-    goal ? nothingHere(LATE, links.history(), 'Ver mi historial mientras tanto') : h('p', {}, USUAL),
+    goal ? deadEnd([h('p', {}, LATE)], { link: links.history(), label: 'Ver mi historial mientras tanto' }) : h('p', {}, USUAL),
     loadable({
       signal,
       load: (options) => expected.whereabouts(session.userId, options),

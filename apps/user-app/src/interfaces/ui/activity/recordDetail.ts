@@ -4,6 +4,7 @@ import type { RequestOptions } from '../../../application/ports/devicePorts';
 import { h, type Child, type Link } from '../dom';
 import { loadable } from '../loading';
 import { supportCode } from '../notifier';
+import { deadEnd } from '../pieces';
 
 export interface RecordDetail<T> {
   /** Viene de la dirección, así que no se pide nada hasta comprobar su formato. */
@@ -19,15 +20,17 @@ export interface RecordDetail<T> {
 
 /** Que no exista o sea de otra persona es una respuesta definitiva: se explica con una salida, sin ofrecer reintentar. */
 export function recordDetail<T>({ id, format, read, render, texts, back, signal }: RecordDetail<T>): HTMLElement {
+  const absent = (message: string, correlationId?: string) =>
+    deadEnd([h('p', { role: 'alert' }, message), supportCode(correlationId)], back);
   if (!format.test(id)) {
-    return deadEnd(back, texts.unknown);
+    return absent(texts.unknown);
   }
   const explainAbsence = (error: unknown) => {
     if (error instanceof ApiError && error.problem.kind === 'not-found') {
-      return () => deadEnd(back, texts.unknown, error.correlationId);
+      return () => absent(texts.unknown, error.correlationId);
     }
     if (error instanceof ApiError && error.problem.kind === 'forbidden') {
-      return () => deadEnd(back, texts.foreign, error.correlationId);
+      return () => absent(texts.foreign, error.correlationId);
     }
     throw error;
   };
@@ -36,14 +39,4 @@ export function recordDetail<T>({ id, format, read, render, texts, back, signal 
     render: (paint) => paint(),
     signal,
   });
-}
-
-function deadEnd(back: RecordDetail<unknown>['back'], message: string, correlationId?: string): HTMLElement {
-  return h(
-    'div',
-    { class: 'activity-dead-end' },
-    h('p', { role: 'alert' }, message),
-    supportCode(correlationId),
-    h('a', { href: back.link }, back.label),
-  );
 }
