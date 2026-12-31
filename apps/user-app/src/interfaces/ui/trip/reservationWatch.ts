@@ -104,16 +104,12 @@ export class ReservationWatch {
   /** Consulta ya y dice el resultado: la persona lo está esperando, o acaba de volver y puede haber cambiado. */
   recheck(): Promise<void> {
     const { reservation } = this.watched;
-    let isAnswered = false;
     this.say('Comprobando la reserva…');
     return this.follow({
       checkNow: true,
       onActive: () => {
-        if (!isAnswered) {
-          isAnswered = true;
-          const secondsLeft = remaining(reservation.expiresAt, this.options.screens.clock.now());
-          this.say(secondsLeft === 0 ? TIME_UP : 'La reserva sigue activa.');
-        }
+        const secondsLeft = remaining(reservation.expiresAt, this.options.screens.clock.now());
+        this.say(secondsLeft === 0 ? TIME_UP : 'La reserva sigue activa.');
       },
     });
   }

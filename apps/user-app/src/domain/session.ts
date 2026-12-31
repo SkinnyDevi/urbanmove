@@ -8,7 +8,7 @@ export interface Session {
 
 export class InvalidSessionError extends Error {}
 
-export const REQUIRED_ROLE = 'user';
+const REQUIRED_ROLE = 'user';
 const USER_ID = /^usr-[a-z0-9-]+$/;
 
 /** Se le enseñan a la persona: qué falla en el token no le ayuda. */

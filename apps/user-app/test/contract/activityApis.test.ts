@@ -1,6 +1,5 @@
 /** Lo que envían de verdad los adaptadores del historial y las incidencias cumple los contratos de history e incidents. */
 import { describe, expect, it } from 'vitest';
-import type { ActivityEventType } from '../../src/domain/activity';
 import type { IncidentReport } from '../../src/domain/incident';
 import { HttpActivity, HttpIncidents } from '../../src/infrastructure/activityApis';
 import { headersOf, httpClient, json, problem, type Call } from '../doubles';
@@ -37,13 +36,6 @@ describe('history', () => {
 
     expect(result).toEqual(body);
     expect(call.url).toBe('/api/history/history/users/usr-0007?cursor=abc&limit=20');
-  });
-
-  it('filters by type and dates', async () => {
-    const query = { userId: USER_ID, eventType: 'RideFinished' as ActivityEventType, from: '2026-12-01T00:00:00Z', to: '2026-12-02T00:00:00Z' };
-    const { call } = await exchange(HttpActivity, (api) => api.ofUser(query), ['history', 'getUserHistory', 200], body);
-
-    expect(new URL(call.url, 'http://app.invalid').searchParams.get('eventType')).toBe('RideFinished');
   });
 
   it('may answer that it does not know the user', async () => {

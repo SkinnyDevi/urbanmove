@@ -1,14 +1,11 @@
 /** Puertos del historial y las incidencias: lo que la app necesita de history e incidents. */
-import type { ActivityEvent, ActivityEventType } from '../../domain/activity';
+import type { ActivityEvent } from '../../domain/activity';
 import type { Page } from '../../domain/fleet';
 import type { Incident, IncidentReport, IncidentStatus, IncidentType } from '../../domain/incident';
 import type { RequestOptions } from './devicePorts';
 
 export interface ActivityQuery {
   userId: string;
-  eventType?: ActivityEventType;
-  from?: string;
-  to?: string;
   cursor?: string;
 }
 
