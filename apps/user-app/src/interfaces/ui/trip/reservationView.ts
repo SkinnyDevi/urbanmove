@@ -6,6 +6,7 @@ import { h, type Child, type Link } from '../dom';
 import { allValid, createForm, field, submit, type Field } from '../forms';
 import { when } from '../labels';
 import { loadable } from '../loading';
+import { explain, type Notifier } from '../notifier';
 import { details, zoneLabel } from '../pieces';
 import { links, type SignedInContext } from '../routes';
 import { countdownNotices } from './countdown';
@@ -104,8 +105,9 @@ class ReservationPanel {
 
   private async start(): Promise<void> {
     const { screens, context } = this.options;
-    const { notifier, rides } = screens;
+    const { rides } = screens;
     const { closed } = this;
+    const notifier = this.notifierOf(this.reservation);
     const { vehicleId, reservationId } = this.reservation;
     const send = async (sayMeanwhile: (text: string) => void) => {
       const options = { signal: context.signal, onDoubt: () => sayMeanwhile(DOUBT) };
@@ -125,7 +127,7 @@ class ReservationPanel {
       return;
     }
     const { closed, reservation } = this;
-    const closure = await submit({ form: this.content, fields: { reason: written }, notifier: screens.notifier }, () =>
+    const closure = await submit({ form: this.content, fields: { reason: written }, notifier: this.notifierOf(reservation) }, () =>
       this.watch.during(() => screens.reservations.cancel(reservation, reason, { signal: context.signal })),
     );
     // Entretanto se ha podido salir de la pantalla, o la vigilancia ha visto antes cómo ha acabado.
@@ -141,6 +143,16 @@ class ReservationPanel {
     } else {
       void this.watch.recheck();
     }
+  }
+
+  /** Si otra reserva ha sustituido a esta, sus errores no se enseñan: parecerían de la nueva. */
+  private notifierOf(reservation: ActiveReservation): Pick<Notifier, 'ok' | 'error' | 'clear'> {
+    const { notifier } = this.options.screens;
+    return {
+      ok: (message) => notifier.ok(message),
+      clear: () => notifier.clear(),
+      error: (error) => (this.reservation === reservation ? notifier.error(error) : void explain(error)),
+    };
   }
 
   private close(closure: Closure): void {

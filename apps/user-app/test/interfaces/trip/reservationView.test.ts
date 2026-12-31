@@ -466,6 +466,31 @@ describe('starting the ride', () => {
     expect(sent('cancelReservation').map(({ url }) => url)).toEqual([expect.stringContaining('/res-9/')]);
   });
 
+  it.each([
+    ['Empezar viaje', 'startRide'],
+    ['Cancelar reserva', 'cancelReservation'],
+  ] as const)('if «%s» is refused when another reservation has replaced it, its error is not shown over that one', async (name, operation) => {
+    let answer: (response: Response) => void = () => undefined;
+    const { headings, named, notices, status, services, time } = await openReservation({
+      [operation]: () => new Promise<Response>((resolve) => (answer = resolve)),
+    });
+    await time.advance(TEN_MINUTES - 1000);
+    services.getReservation = ({ url }) => json(200, url.endsWith('/res-9') ? OTHER : cancelledReservation());
+    services.listReservations = () => json(200, page([OTHER]));
+    await press(named(name));
+    await time.advance(1000);
+    expect(headings()).toContain('H2 Patinete veh-0009');
+
+    answer(problem(404, 'not-found'));
+    await settle();
+
+    expect(notices()).toEqual([]);
+    expect(status()).toBe('La reserva anterior ya no estaba activa. Esta es otra que tienes en marcha.');
+    services[operation] = () => problem(404, 'not-found');
+    await press(named(name));
+    expect(notices()).toHaveLength(1);
+  });
+
   it('a vehicle that cannot be used leaves the reservation there, to cancel it', async () => {
     const { named, notices, address, services } = await openReservation();
     services.startRide = () => problem(409, 'vehicle-not-available', { vehicleId: 'veh-0042', currentState: 'LOW_BATTERY' });
