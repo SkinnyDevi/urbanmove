@@ -22,14 +22,16 @@ describe('session from token', () => {
   });
 
   it.each([
-    ['not a jwt', 'abc', /formato JWT/],
-    ['unreadable claims', 'a.@@@.c', /No se pueden leer/],
-    ['no user', jwt({ roles: ['maintenance'] }), /sub/],
-    ['wrong role', jwt({ sub: 'usr-1', roles: ['user'] }), /rol maintenance/],
-    ['expired', jwt({ sub: 'usr-1', roles: ['maintenance'], exp: now.getTime() / 1000 - 1 }), /caducado/],
-  ])('rejects a token with %s', (_name, token, message) => {
+    ['not a jwt', 'abc', 'unreadable', /formato válido/],
+    ['unreadable claims', 'a.@@@.c', 'unreadable', /No se pueden leer/],
+    ['no user', jwt({ roles: ['maintenance'] }), 'unreadable', /quién es el técnico/],
+    ['wrong role', jwt({ sub: 'usr-1', roles: ['user'] }), 'no-access', /no tiene acceso a mantenimiento/],
+    ['only the admin role', jwt({ sub: 'usr-1', roles: ['admin'] }), 'no-access', /no tiene acceso a mantenimiento/],
+    ['expired', jwt({ sub: 'usr-1', roles: ['maintenance'], exp: now.getTime() / 1000 - 1 }), 'expired', /caducado/],
+  ])('rejects a token with %s', (_name, token, reason, message) => {
     expect(() => sessionFromToken(token, now)).toThrow(InvalidSessionError);
     expect(() => sessionFromToken(token, now)).toThrow(message);
+    expect(() => sessionFromToken(token, now)).toThrow(expect.objectContaining({ reason }));
   });
 
   it('knows when it expires', () => {

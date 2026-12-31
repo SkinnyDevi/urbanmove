@@ -173,15 +173,16 @@ describe('restoring on page load', () => {
   });
 
   it.each([
-    ['unreadable', 'not-a-jwt'],
-    ['expired', jwt({ sub: 'usr-tecnico-01', roles: ['maintenance'], exp: NOW.getTime() / 1000 - 1 })],
-  ])('deletes a saved session that is %s and shows the login', (_name, token) => {
+    ['expired', jwt({ sub: 'usr-tecnico-01', roles: ['maintenance'], exp: NOW.getTime() / 1000 - 1 }), EXPIRED],
+    ['unreadable', 'not-a-jwt', undefined],
+    ['without the maintenance role', jwt({ sub: 'usr-7', roles: ['admin'], exp: inAnHour }), undefined],
+  ])('deletes a saved session that is %s and shows the login', (_name, token, message) => {
     const { lifecycle, screens, stored } = setUp(token);
 
     lifecycle.restore();
 
     expect(stored.token).toBeNull();
-    expect(screens).toEqual([{ login: undefined }]);
+    expect(screens).toEqual([{ login: message }]);
   });
 
   it('shows the login without a message when nothing is saved', () => {

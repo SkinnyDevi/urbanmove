@@ -1,5 +1,5 @@
 /** Ciclo de la sesión del técnico: restaurarla al cargar, abrirla, y cerrarla al salir o al caducar. */
-import { isExpired, sessionFromToken, type Session } from '../domain/session';
+import { InvalidSessionError, isExpired, sessionFromToken, type Session } from '../domain/session';
 import type { Timer, TokenStore } from './ports';
 
 /** Lo máximo que admite setTimeout: con una espera mayor, la tarea se ejecutaría al momento. */
@@ -33,8 +33,8 @@ export class SessionLifecycle {
     let session: Session;
     try {
       session = sessionFromToken(saved, this.deps.now());
-    } catch {
-      this.end();
+    } catch (error) {
+      this.end(error instanceof InvalidSessionError && error.reason === 'expired' ? SESSION_EXPIRED : undefined);
       return;
     }
     this.open(session);
