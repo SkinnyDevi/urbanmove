@@ -16,5 +16,6 @@ startApp({
   root,
   address,
   core: createCore(browserPlatform(window, address)),
-  features: [accountFeature, tripFeature, activityFeature],
+  // El trayecto va primero: terminar una baja a medias mientras se busca un viaje que quizá se creó lo dejaría sin cuenta.
+  features: [tripFeature, accountFeature, activityFeature],
 });
