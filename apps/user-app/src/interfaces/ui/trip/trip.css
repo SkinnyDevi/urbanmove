@@ -1,0 +1,24 @@
+/* Pantallas del trayecto: vehículos, reserva y viaje. */
+.trip-results:focus:not(:focus-visible) { outline: none; }
+/* Enlaces sueltos: 44 px de alto como los botones, para poder pulsarlos con el dedo */
+.trip-report, .trip-empty a, .trip-banner a, .trip-panel > a { display: inline-flex; align-items: center; min-height: 44px; }
+.trip-empty { display: grid; gap: 4px; justify-items: start; }
+.trip-empty p, .trip-banner p { margin: 0; }
+.trip-banner { margin-bottom: 12px; }
+.trip-banner:empty { margin: 0; }
+
+/* Se queda a la vista al desplazarse: quien pulsa en una tarjeta de abajo tiene que ver qué está pasando. */
+.trip-status {
+  position: sticky; top: 8px; z-index: 5; margin: 0 0 12px; padding: 10px 12px;
+  background: var(--surface); border: 1px solid var(--primary); border-radius: 8px;
+}
+/* Vacío sigue en la página: un lector de pantalla no anuncia el primer texto de una zona que acaba de aparecer. */
+.trip-status:empty { margin: 0; padding: 0; border: 0; }
+
+.trip-panel { max-width: 520px; }
+.trip-panel form { display: grid; gap: 14px; justify-items: start; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); }
+.trip-panel .field { width: 100%; }
+.trip-check { margin-bottom: 12px; }
+.trip-clock { display: grid; margin: 12px 0; color: var(--muted); }
+/* El tope según el ancho evita que `1:04:05` se salga en un móvil con el texto agrandado */
+.trip-time { color: var(--text); font-size: min(2.6rem, 15vw); font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
