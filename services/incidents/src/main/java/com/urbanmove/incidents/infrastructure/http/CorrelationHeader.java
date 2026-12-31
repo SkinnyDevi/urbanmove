@@ -1,6 +1,7 @@
 package com.urbanmove.incidents.infrastructure.http;
 
-import com.urbanmove.incidents.architecture.model.ParseResult;
+import com.urbanmove.incidents.architecture.model.parse.Invalid;
+import com.urbanmove.incidents.architecture.model.parse.Valid;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -11,9 +12,9 @@ public record CorrelationHeader(Optional<String> received) {
 
     /** El UUID recibido o, si falta o no es válido, uno nuevo. */
     public UUID validOrNew() {
-        return switch (received.map(CanonicalUuid::parse).orElseGet(() -> new ParseResult.Invalid<>("missing"))) {
-            case ParseResult.Valid<CanonicalUuid>(var correlationId) -> correlationId.value();
-            case ParseResult.Invalid<CanonicalUuid> ignored -> UUID.randomUUID();
+        return switch (received.map(CanonicalUuid::parse).orElseGet(() -> new Invalid<>("missing"))) {
+            case Valid<CanonicalUuid>(var correlationId) -> correlationId.value();
+            case Invalid<CanonicalUuid> ignored -> UUID.randomUUID();
         };
     }
 }

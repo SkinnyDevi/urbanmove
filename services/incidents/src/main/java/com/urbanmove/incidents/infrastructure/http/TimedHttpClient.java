@@ -1,5 +1,8 @@
 package com.urbanmove.incidents.infrastructure.http;
 
+import com.urbanmove.incidents.infrastructure.http.reply.HttpReply;
+import com.urbanmove.incidents.infrastructure.http.reply.NoReply;
+import com.urbanmove.incidents.infrastructure.http.reply.Received;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -43,7 +46,7 @@ public final class TimedHttpClient implements AutoCloseable {
     /** Espera como mucho `available` si es menor que el tiempo máximo, y sin tiempo disponible no llama. */
     public HttpReply send(HttpRequest request, Duration available) {
         if (!available.isPositive()) {
-            return new HttpReply.NoReply("no time left to call");
+            return new NoReply("no time left to call");
         }
         return sendWithin(available.compareTo(timeout) < 0 ? available : timeout, request);
     }
@@ -59,21 +62,21 @@ public final class TimedHttpClient implements AutoCloseable {
                 http.sendAsync(request, HttpResponse.BodyHandlers.ofString());
         try {
             HttpResponse<String> response = exchange.get(limit.toNanos(), TimeUnit.NANOSECONDS);
-            return new HttpReply.Received(response.statusCode(), response.body());
+            return new Received(response.statusCode(), response.body());
         } catch (TimeoutException late) {
             return abandon(exchange, "no complete reply in " + limit.toMillis() + " ms");
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             return abandon(exchange, "interrupted");
         } catch (ExecutionException failed) {
-            return new HttpReply.NoReply(causesOf(failed));
+            return new NoReply(causesOf(failed));
         }
     }
 
     /** Cancelar un intercambio pendiente cierra su conexión. */
     private static HttpReply abandon(CompletableFuture<?> exchange, String reason) {
         exchange.cancel(true);
-        return new HttpReply.NoReply(reason);
+        return new NoReply(reason);
     }
 
     /** Solo los tipos: un mensaje podría repetir lo que envió el servidor. */
@@ -86,46 +89,5 @@ public final class TimedHttpClient implements AutoCloseable {
     /** El JDK repite por su cuenta un GET si el servidor corta sin responder, y solo se evita con esta propiedad. */
     private static void sendEachRequestOnlyOnce() {
         System.setProperty("jdk.httpclient.redirects.retrylimit", "1");
-    }
-
-    /** Resultado sellado de una llamada HTTP. */
-    public sealed interface HttpReply {
-
-        /** Resumen para los logs, sin el cuerpo. */
-        String summary();
-
-        /** Respuesta completa. */
-        record Received(int status, String body) implements HttpReply {
-
-            private static final int REQUEST_TIMEOUT = 408;
-            private static final int TOO_MANY_REQUESTS = 429;
-            private static final int FIRST_SERVER_ERROR = 500;
-
-            public boolean isRequestTimeout() {
-                return status == REQUEST_TIMEOUT;
-            }
-
-            public boolean isOverload() {
-                return status == TOO_MANY_REQUESTS;
-            }
-
-            public boolean isServerError() {
-                return status >= FIRST_SERVER_ERROR;
-            }
-
-            @Override
-            public String summary() {
-                return "HTTP " + status;
-            }
-        }
-
-        /** No llegó una respuesta completa a tiempo. */
-        record NoReply(String reason) implements HttpReply {
-
-            @Override
-            public String summary() {
-                return reason;
-            }
-        }
     }
 }

@@ -1,6 +1,8 @@
 package com.urbanmove.incidents.architecture.model.incident;
 
-import com.urbanmove.incidents.architecture.model.ParseResult;
+import com.urbanmove.incidents.architecture.model.parse.Invalid;
+import com.urbanmove.incidents.architecture.model.parse.ParseResult;
+import com.urbanmove.incidents.architecture.model.parse.Valid;
 import java.util.Optional;
 
 /** Página pedida: tamaño y cursor opaco de la anterior. */
@@ -21,9 +23,9 @@ public record PageRequest(Limit limit, Optional<String> cursor) {
 
         private static ParseResult<Integer> validate(int raw) {
             if (raw < 1 || raw > MAX) {
-                return new ParseResult.Invalid<>("must be between 1 and " + MAX);
+                return new Invalid<>("must be between 1 and " + MAX);
             }
-            return new ParseResult.Valid<>(raw);
+            return new Valid<>(raw);
         }
     }
 }

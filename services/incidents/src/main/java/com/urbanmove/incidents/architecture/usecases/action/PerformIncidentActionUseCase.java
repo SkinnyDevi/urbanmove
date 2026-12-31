@@ -1,21 +1,21 @@
 package com.urbanmove.incidents.architecture.usecases.action;
 
 import com.urbanmove.incidents.architecture.model.TransitionResult;
-import com.urbanmove.incidents.architecture.model.access.Caller;
 import com.urbanmove.incidents.architecture.model.access.UserId;
-import com.urbanmove.incidents.architecture.model.incident.ActionRejection;
-import com.urbanmove.incidents.architecture.model.incident.Incident;
-import com.urbanmove.incidents.architecture.model.incident.IncidentAction.Reject;
-import com.urbanmove.incidents.architecture.model.incident.IncidentAction.Resolve;
-import com.urbanmove.incidents.architecture.model.incident.IncidentAction.RetryRelay;
-import com.urbanmove.incidents.architecture.model.incident.IncidentAction.Start;
+import com.urbanmove.incidents.architecture.model.access.caller.HumanCaller;
+import com.urbanmove.incidents.architecture.model.incident.action.RejectAction;
+import com.urbanmove.incidents.architecture.model.incident.action.ResolveAction;
+import com.urbanmove.incidents.architecture.model.incident.action.RetryRelayAction;
+import com.urbanmove.incidents.architecture.model.incident.action.StartAction;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.ActionRejection;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Incident;
 import com.urbanmove.incidents.architecture.ports.in.action.PerformIncidentAction;
 import com.urbanmove.incidents.architecture.ports.out.Lookup;
 import com.urbanmove.incidents.architecture.ports.out.persistence.IdempotencyStore;
 import com.urbanmove.incidents.architecture.ports.out.persistence.IncidentReader;
 import com.urbanmove.incidents.architecture.ports.out.persistence.IncidentWriter;
-import com.urbanmove.incidents.architecture.usecases.IdempotencyCheck.Verdict;
 import com.urbanmove.incidents.architecture.usecases.IdempotencyCheck;
+import com.urbanmove.incidents.architecture.usecases.IdempotencyCheck.Verdict;
 import com.urbanmove.incidents.architecture.usecases.IdempotentRequest;
 import java.time.Clock;
 import java.util.Objects;
@@ -43,7 +43,7 @@ public final class PerformIncidentActionUseCase implements PerformIncidentAction
 
     @Override
     public Outcome execute(Command command) {
-        if (!(command.caller() instanceof Caller.Human human)
+        if (!(command.caller() instanceof HumanCaller human)
                 || !human.can(command.action().requiredPermission())) {
             return new Outcome.Forbidden();
         }
@@ -96,11 +96,11 @@ public final class PerformIncidentActionUseCase implements PerformIncidentAction
         String user = userId.value();
         String incident = command.incidentId().value();
         return switch (command.action()) {
-            case Start ignored -> IdempotentRequest.of(key, "START", user, incident);
-            case Resolve(var resolution) ->
+            case StartAction ignored -> IdempotentRequest.of(key, "START", user, incident);
+            case ResolveAction(var resolution) ->
                     IdempotentRequest.of(key, "RESOLVE", user, incident, resolution.value());
-            case Reject(var reason) -> IdempotentRequest.of(key, "REJECT", user, incident, reason.value());
-            case RetryRelay ignored -> IdempotentRequest.of(key, "RETRY_RELAY", user, incident);
+            case RejectAction(var reason) -> IdempotentRequest.of(key, "REJECT", user, incident, reason.value());
+            case RetryRelayAction ignored -> IdempotentRequest.of(key, "RETRY_RELAY", user, incident);
         };
     }
 }

@@ -1,6 +1,6 @@
 package com.urbanmove.incidents.architecture.model.incident;
 
-import com.urbanmove.incidents.architecture.model.ParseResult;
+import com.urbanmove.incidents.architecture.model.parse.ParseResult;
 
 /** Descripción del problema observado por el usuario. */
 public record IncidentDescription(String value) {

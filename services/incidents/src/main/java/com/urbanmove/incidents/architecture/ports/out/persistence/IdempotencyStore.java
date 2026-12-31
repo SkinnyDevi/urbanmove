@@ -10,6 +10,5 @@ public interface IdempotencyStore {
     Lookup<IdempotencyRecord> find(UUID key);
 
     /** Clave usada, huella de su petición e incidencia afectada. */
-    record IdempotencyRecord(UUID key, String fingerprint, IncidentId incidentId) {
-    }
+    record IdempotencyRecord(UUID key, String fingerprint, IncidentId incidentId) {}
 }

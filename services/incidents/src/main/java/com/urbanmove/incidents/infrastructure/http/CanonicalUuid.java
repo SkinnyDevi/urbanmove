@@ -1,6 +1,8 @@
 package com.urbanmove.incidents.infrastructure.http;
 
-import com.urbanmove.incidents.architecture.model.ParseResult;
+import com.urbanmove.incidents.architecture.model.parse.Invalid;
+import com.urbanmove.incidents.architecture.model.parse.ParseResult;
+import com.urbanmove.incidents.architecture.model.parse.Valid;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -11,7 +13,7 @@ public record CanonicalUuid(UUID value) {
 
     public static ParseResult<CanonicalUuid> parse(String raw) {
         return FORMAT.matcher(raw).matches()
-                ? new ParseResult.Valid<>(new CanonicalUuid(UUID.fromString(raw)))
-                : new ParseResult.Invalid<>("must be a UUID");
+                ? new Valid<>(new CanonicalUuid(UUID.fromString(raw)))
+                : new Invalid<>("must be a UUID");
     }
 }

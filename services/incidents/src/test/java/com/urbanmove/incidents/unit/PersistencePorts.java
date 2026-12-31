@@ -2,12 +2,12 @@ package com.urbanmove.incidents.unit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.Open;
-import com.urbanmove.incidents.architecture.model.incident.Incident;
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Incident;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Open;
 import com.urbanmove.incidents.architecture.ports.out.Lookup;
-import com.urbanmove.incidents.architecture.ports.out.persistence.IdempotencyStore.IdempotencyRecord;
 import com.urbanmove.incidents.architecture.ports.out.persistence.IdempotencyStore;
+import com.urbanmove.incidents.architecture.ports.out.persistence.IdempotencyStore.IdempotencyRecord;
 import com.urbanmove.incidents.architecture.ports.out.persistence.IncidentReader;
 import com.urbanmove.incidents.architecture.ports.out.persistence.IncidentWriter;
 import com.urbanmove.incidents.architecture.ports.out.persistence.RelayQueue;

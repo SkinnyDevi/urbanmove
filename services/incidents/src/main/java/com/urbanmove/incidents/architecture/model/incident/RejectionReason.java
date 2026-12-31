@@ -1,6 +1,6 @@
 package com.urbanmove.incidents.architecture.model.incident;
 
-import com.urbanmove.incidents.architecture.model.ParseResult;
+import com.urbanmove.incidents.architecture.model.parse.ParseResult;
 
 /** Motivo por el que se rechaza una incidencia. */
 public record RejectionReason(String value) {

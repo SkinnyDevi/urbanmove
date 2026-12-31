@@ -1,7 +1,7 @@
 package com.urbanmove.incidents.architecture.usecases.incident;
 
-import com.urbanmove.incidents.architecture.model.access.Caller;
-import com.urbanmove.incidents.architecture.model.incident.Incident;
+import com.urbanmove.incidents.architecture.model.access.caller.HumanCaller;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Incident;
 import com.urbanmove.incidents.architecture.ports.in.incident.GetIncident;
 import com.urbanmove.incidents.architecture.ports.out.Lookup;
 import com.urbanmove.incidents.architecture.ports.out.persistence.IncidentReader;
@@ -18,7 +18,7 @@ public final class GetIncidentUseCase implements GetIncident {
 
     @Override
     public Outcome execute(Query query) {
-        if (!(query.caller() instanceof Caller.Human human)) {
+        if (!(query.caller() instanceof HumanCaller human)) {
             return new Outcome.Forbidden();
         }
         return switch (reader.findById(query.incidentId())) {

@@ -15,29 +15,30 @@ import static com.urbanmove.incidents.unit.IncidentSamples.open;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
-import com.urbanmove.incidents.architecture.model.access.Caller;
 import com.urbanmove.incidents.architecture.model.access.Role;
 import com.urbanmove.incidents.architecture.model.access.RoleSet;
 import com.urbanmove.incidents.architecture.model.access.ServiceId;
-import com.urbanmove.incidents.architecture.model.incident.ActionRejection;
-import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.InProgress;
-import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.Open;
-import com.urbanmove.incidents.architecture.model.incident.Handling.Assigned;
-import com.urbanmove.incidents.architecture.model.incident.Incident.Rejected;
-import com.urbanmove.incidents.architecture.model.incident.Incident.Resolved;
-import com.urbanmove.incidents.architecture.model.incident.Incident;
-import com.urbanmove.incidents.architecture.model.incident.IncidentAction.Reject;
-import com.urbanmove.incidents.architecture.model.incident.IncidentAction.Resolve;
-import com.urbanmove.incidents.architecture.model.incident.IncidentAction.RetryRelay;
-import com.urbanmove.incidents.architecture.model.incident.IncidentAction.Start;
-import com.urbanmove.incidents.architecture.model.incident.IncidentAction;
+import com.urbanmove.incidents.architecture.model.access.caller.Caller;
+import com.urbanmove.incidents.architecture.model.access.caller.ServiceCaller;
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
 import com.urbanmove.incidents.architecture.model.incident.RejectionReason;
 import com.urbanmove.incidents.architecture.model.incident.Resolution;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.Failed;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.Linked;
-import com.urbanmove.incidents.architecture.model.relay.Pending.Queued;
-import com.urbanmove.incidents.architecture.model.relay.Pending.Relaunched;
+import com.urbanmove.incidents.architecture.model.incident.action.IncidentAction;
+import com.urbanmove.incidents.architecture.model.incident.action.RejectAction;
+import com.urbanmove.incidents.architecture.model.incident.action.ResolveAction;
+import com.urbanmove.incidents.architecture.model.incident.action.RetryRelayAction;
+import com.urbanmove.incidents.architecture.model.incident.action.StartAction;
+import com.urbanmove.incidents.architecture.model.incident.handling.Assigned;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.ActionRejection;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.InProgress;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Incident;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Open;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Rejected;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Resolved;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Failed;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Linked;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Queued;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Relaunched;
 import com.urbanmove.incidents.architecture.ports.in.action.PerformIncidentAction.Command;
 import com.urbanmove.incidents.architecture.ports.in.action.PerformIncidentAction.Outcome;
 import com.urbanmove.incidents.architecture.usecases.action.PerformIncidentActionUseCase;
@@ -70,16 +71,16 @@ class PerformIncidentActionUseCaseTest {
         store.put(open(LINKED));
         InProgress started = new InProgress(
                 open(LINKED).report(), new Assigned(TECHNICIAN.userId(), T0), LINKED, 2);
-        assertEquals(new Outcome.Applied(started), perform(TECHNICIAN, new Start()));
+        assertEquals(new Outcome.Applied(started), perform(TECHNICIAN, new StartAction()));
         assertEquals(started, store.only());
     }
 
     @Test
     void anIncidentCanBeStartedAndResolvedWithDifferentKeys() {
         store.put(open(LINKED));
-        perform(TECHNICIAN, new Start());
+        perform(TECHNICIAN, new StartAction());
         Outcome outcome = actions.execute(
-                new Command(ADMIN, INCIDENT_ID, new Resolve(RESOLUTION), UUID.randomUUID()));
+                new Command(ADMIN, INCIDENT_ID, new ResolveAction(RESOLUTION), UUID.randomUUID()));
         Resolved resolved = assertInstanceOf(Resolved.class, store.only());
         assertEquals(new Outcome.Applied(resolved), outcome);
         assertEquals(3, resolved.version());
@@ -89,18 +90,19 @@ class PerformIncidentActionUseCaseTest {
     void onlyAnAdministratorRelaunchesAFailedRelay() {
         Incident failed = open(new Failed(5, ERROR));
         store.put(failed);
-        assertEquals(new Outcome.Forbidden(), perform(TECHNICIAN, new RetryRelay()));
+        assertEquals(new Outcome.Forbidden(), perform(TECHNICIAN, new RetryRelayAction()));
         assertEquals(failed, store.only());
-        assertInstanceOf(Outcome.Applied.class, perform(ADMIN, new RetryRelay()));
+        assertInstanceOf(Outcome.Applied.class, perform(ADMIN, new RetryRelayAction()));
         assertEquals(new Relaunched(T0), store.only().relay());
     }
 
     @Test
     void usersAndServicesCannotActOnIncidents() {
         store.put(open(LINKED));
-        Caller service = new Caller.Service(new ServiceId("svc-incidents"), RoleSet.of(Role.ADMIN));
+        Caller service = new ServiceCaller(new ServiceId("svc-incidents"), RoleSet.of(Role.ADMIN));
         List<IncidentAction> everyAction =
-                List.of(new Start(), new Resolve(RESOLUTION), new Reject(REASON), new RetryRelay());
+                List.of(
+                new StartAction(), new ResolveAction(RESOLUTION), new RejectAction(REASON), new RetryRelayAction());
         for (IncidentAction action : everyAction) {
             assertEquals(new Outcome.Forbidden(), perform(USER, action));
             assertEquals(new Outcome.Forbidden(), perform(service, action));
@@ -111,29 +113,29 @@ class PerformIncidentActionUseCaseTest {
     @Test
     void repeatingAnActionReturnsTheCurrentIncident() {
         store.put(open(LINKED));
-        perform(TECHNICIAN, new Start());
-        actions.execute(new Command(ADMIN, INCIDENT_ID, new Resolve(RESOLUTION), UUID.randomUUID()));
+        perform(TECHNICIAN, new StartAction());
+        actions.execute(new Command(ADMIN, INCIDENT_ID, new ResolveAction(RESOLUTION), UUID.randomUUID()));
         Incident resolved = store.only();
-        assertEquals(new Outcome.Replayed(resolved), perform(TECHNICIAN, new Start()));
+        assertEquals(new Outcome.Replayed(resolved), perform(TECHNICIAN, new StartAction()));
         assertEquals(resolved, store.only());
     }
 
     @Test
     void theKeyCannotBeReusedWithAnotherActionOrResolution() {
         store.put(inProgress(LINKED));
-        perform(TECHNICIAN, new Resolve(RESOLUTION));
+        perform(TECHNICIAN, new ResolveAction(RESOLUTION));
         Outcome reused = new Outcome.IdempotencyKeyReused();
-        assertEquals(reused, perform(TECHNICIAN, new Resolve(new Resolution("Something else."))));
-        assertEquals(reused, perform(TECHNICIAN, new Start()));
+        assertEquals(reused, perform(TECHNICIAN, new ResolveAction(new Resolution("Something else."))));
+        assertEquals(reused, perform(TECHNICIAN, new StartAction()));
     }
 
     @Test
     void theKeyCannotBeReusedWithAnotherRejectionReason() {
         store.put(open(LINKED));
-        assertInstanceOf(Outcome.Applied.class, perform(TECHNICIAN, new Reject(REASON)));
+        assertInstanceOf(Outcome.Applied.class, perform(TECHNICIAN, new RejectAction(REASON)));
         assertEquals(
                 new Outcome.IdempotencyKeyReused(),
-                perform(TECHNICIAN, new Reject(new RejectionReason("False alarm."))));
+                perform(TECHNICIAN, new RejectAction(new RejectionReason("False alarm."))));
     }
 
     @ParameterizedTest
@@ -148,26 +150,26 @@ class PerformIncidentActionUseCaseTest {
 
     private static Stream<Arguments> theKeyOfEveryActionIsTiedToItsUserAndIncident() {
         return Stream.of(
-                Arguments.of(new Start(), open(LINKED)),
-                Arguments.of(new Resolve(RESOLUTION), inProgress(LINKED)),
-                Arguments.of(new Reject(REASON), open(LINKED)),
-                Arguments.of(new RetryRelay(), open(new Failed(5, ERROR))));
+                Arguments.of(new StartAction(), open(LINKED)),
+                Arguments.of(new ResolveAction(RESOLUTION), inProgress(LINKED)),
+                Arguments.of(new RejectAction(REASON), open(LINKED)),
+                Arguments.of(new RetryRelayAction(), open(new Failed(5, ERROR))));
     }
 
     @Test
     void anIllegalActionReportsTheCurrentIncidentAndSpendsNoKey() {
         store.put(open(LINKED));
         ActionRejection rejection =
-                new ActionRejection(new Resolve(RESOLUTION), ActionRejection.Cause.INCIDENT_STATE);
+                new ActionRejection(new ResolveAction(RESOLUTION), ActionRejection.Cause.INCIDENT_STATE);
         assertEquals(
                 new Outcome.InvalidTransition(open(LINKED), rejection),
-                perform(TECHNICIAN, new Resolve(RESOLUTION)));
-        assertInstanceOf(Outcome.Applied.class, perform(TECHNICIAN, new Start()));
+                perform(TECHNICIAN, new ResolveAction(RESOLUTION)));
+        assertInstanceOf(Outcome.Applied.class, perform(TECHNICIAN, new StartAction()));
     }
 
     @Test
     void anUnknownIncidentIsNotFound() {
-        assertEquals(new Outcome.NotFound(INCIDENT_ID), perform(TECHNICIAN, new Start()));
+        assertEquals(new Outcome.NotFound(INCIDENT_ID), perform(TECHNICIAN, new StartAction()));
     }
 
     private Outcome perform(Caller caller, IncidentAction action) {
@@ -178,7 +180,7 @@ class PerformIncidentActionUseCaseTest {
     @Nested
     class SimultaneousActions {
 
-        private static final Command START = command(new Start());
+        private static final Command START = command(new StartAction());
 
         @BeforeEach
         void storeOneIncident() {
@@ -200,7 +202,7 @@ class PerformIncidentActionUseCaseTest {
             assertInstanceOf(Outcome.Applied.class, actions.execute(START));
             store.put(open(new Queued(T0)));
             interruptWrites(5);
-            assertEquals(new Outcome.ConcurrentConflict(), actions.execute(command(new Start())));
+            assertEquals(new Outcome.ConcurrentConflict(), actions.execute(command(new StartAction())));
             assertInstanceOf(Open.class, store.only());
         }
 
@@ -212,9 +214,9 @@ class PerformIncidentActionUseCaseTest {
 
         @Test
         void anActionThatStopsBeingLegalIsAnInvalidTransition() {
-            store.beforeNextWrite(() -> actions.execute(command(new Reject(REASON))));
+            store.beforeNextWrite(() -> actions.execute(command(new RejectAction(REASON))));
             Outcome outcome = actions.execute(START);
-            ActionRejection rejection = new ActionRejection(new Start(), ActionRejection.Cause.INCIDENT_STATE);
+            ActionRejection rejection = new ActionRejection(new StartAction(), ActionRejection.Cause.INCIDENT_STATE);
             Rejected rejected = assertInstanceOf(Rejected.class, store.only());
             assertEquals(new Outcome.InvalidTransition(rejected, rejection), outcome);
         }
@@ -238,7 +240,7 @@ class PerformIncidentActionUseCaseTest {
         void ofManyDifferentRequestsAtOnceExactlyOneStartsTheIncident() throws Exception {
             List<Callable<Outcome>> requests = new ArrayList<>();
             for (int request = 0; request < 20; request++) {
-                requests.add(() -> actions.execute(command(new Start())));
+                requests.add(() -> actions.execute(command(new StartAction())));
             }
             long applied = 0;
             try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {

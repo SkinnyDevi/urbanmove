@@ -7,18 +7,18 @@ import static com.urbanmove.incidents.unit.IncidentSamples.inProgress;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
-import com.urbanmove.incidents.architecture.model.incident.ActionRejection;
-import com.urbanmove.incidents.architecture.model.incident.Incident;
-import com.urbanmove.incidents.architecture.model.incident.IncidentAction;
 import com.urbanmove.incidents.architecture.model.incident.IncidentPage;
-import com.urbanmove.incidents.architecture.model.relay.Pending.Queued;
+import com.urbanmove.incidents.architecture.model.incident.action.StartAction;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.ActionRejection;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Incident;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Queued;
 import com.urbanmove.incidents.architecture.ports.in.action.PerformIncidentAction;
 import com.urbanmove.incidents.architecture.ports.in.incident.GetIncident;
 import com.urbanmove.incidents.architecture.ports.in.incident.ListIncidents;
 import com.urbanmove.incidents.architecture.ports.in.incident.ReportIncident;
 import com.urbanmove.incidents.infrastructure.in.http.ApiScenario;
-import com.urbanmove.incidents.infrastructure.in.http.Call.Operations;
 import com.urbanmove.incidents.infrastructure.in.http.Call;
+import com.urbanmove.incidents.infrastructure.in.http.Call.Operations;
 import com.urbanmove.incidents.infrastructure.in.http.Tokens;
 import com.urbanmove.incidents.unit.IncidentSamples;
 import java.net.http.HttpResponse;
@@ -49,7 +49,7 @@ class IncidentsContractTest extends ApiScenario {
                         arguments(action, 409, new PerformIncidentAction.Outcome.InvalidTransition(
                                 INCIDENT,
                                 new ActionRejection(
-                                        new IncidentAction.Start(), ActionRejection.Cause.INCIDENT_STATE))),
+                                        new StartAction(), ActionRejection.Cause.INCIDENT_STATE))),
                         arguments(action, 409, new PerformIncidentAction.Outcome.ConcurrentConflict()),
                         arguments(action, 409, new PerformIncidentAction.Outcome.IdempotencyKeyReused()))));
     }

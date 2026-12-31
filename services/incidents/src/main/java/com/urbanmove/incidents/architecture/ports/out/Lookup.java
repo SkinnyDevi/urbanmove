@@ -4,10 +4,8 @@ package com.urbanmove.incidents.architecture.ports.out;
 public sealed interface Lookup<T> {
 
     /** Elemento encontrado. */
-    record Found<T>(T value) implements Lookup<T> {
-    }
+    record Found<T>(T value) implements Lookup<T> {}
 
     /** No existe ningún elemento con esa clave. */
-    record NotFound<T>() implements Lookup<T> {
-    }
+    record NotFound<T>() implements Lookup<T> {}
 }

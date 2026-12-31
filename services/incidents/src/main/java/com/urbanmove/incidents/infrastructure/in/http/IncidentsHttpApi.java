@@ -11,8 +11,11 @@ import com.urbanmove.incidents.architecture.ports.in.incident.GetIncident;
 import com.urbanmove.incidents.architecture.ports.in.incident.ListIncidents;
 import com.urbanmove.incidents.architecture.ports.in.incident.ReportIncident;
 import com.urbanmove.incidents.infrastructure.http.CurrentRequest;
-import com.urbanmove.incidents.infrastructure.in.http.AccessControl.RouteAccess;
-import com.urbanmove.incidents.infrastructure.in.http.Answer.ApiResponse;
+import com.urbanmove.incidents.infrastructure.in.http.access.PublicRoute;
+import com.urbanmove.incidents.infrastructure.in.http.access.RouteAccess;
+import com.urbanmove.incidents.infrastructure.in.http.answer.Answer;
+import com.urbanmove.incidents.infrastructure.in.http.answer.ApiProblem;
+import com.urbanmove.incidents.infrastructure.in.http.answer.ApiResponse;
 import io.javalin.config.RoutesConfig;
 import io.javalin.http.Context;
 import io.javalin.http.Handler;
@@ -48,7 +51,7 @@ public final class IncidentsHttpApi {
     void registerIn(RoutesConfig routes) {
         routes.beforeMatched(IncidentsHttpApi::rejectHead);
         routes.beforeMatched(access);
-        routes.get("/health", health, new RouteAccess.Open());
+        routes.get("/health", health, new PublicRoute());
         routes.post(INCIDENTS, answering(incidents::report), RouteAccess.withAnyOf(REPORT));
         routes.get(INCIDENTS, answering(incidents::list), RouteAccess.withAnyOf(VIEW_OWN, VIEW_ALL));
         routes.get(INCIDENT, answering(incidents::get), RouteAccess.withAnyOf(VIEW_OWN, VIEW_ALL));
@@ -73,8 +76,7 @@ public final class IncidentsHttpApi {
 
     /** Casos de uso que ofrece la API. */
     public record UseCases(
-            ReportIncident report, GetIncident get, ListIncidents list, PerformIncidentAction perform) {
-    }
+            ReportIncident report, GetIncident get, ListIncidents list, PerformIncidentAction perform) {}
 
     /** Respuesta a los errores de protocolo y a los inesperados; los previstos son respuestas normales. */
     private record ApiErrors(RoutesConfig routes) {

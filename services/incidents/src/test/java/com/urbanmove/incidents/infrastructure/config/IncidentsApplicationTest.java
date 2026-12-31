@@ -11,10 +11,10 @@ import com.urbanmove.incidents.infrastructure.aws.StartupWait;
 import com.urbanmove.incidents.infrastructure.config.IncidentsApplication.Connections;
 import com.urbanmove.incidents.infrastructure.config.IncidentsApplication.ServiceTiming;
 import com.urbanmove.incidents.infrastructure.http.ListeningPort;
-import com.urbanmove.incidents.infrastructure.http.StubServer.StubReply;
 import com.urbanmove.incidents.infrastructure.http.StubServer;
-import com.urbanmove.incidents.infrastructure.http.TimedHttpClient.HttpReply;
+import com.urbanmove.incidents.infrastructure.http.StubServer.StubReply;
 import com.urbanmove.incidents.infrastructure.http.TimedHttpClient;
+import com.urbanmove.incidents.infrastructure.http.reply.NoReply;
 import com.urbanmove.incidents.infrastructure.in.http.ApiScenario;
 import com.urbanmove.incidents.infrastructure.in.http.Call.Operations;
 import com.urbanmove.incidents.infrastructure.in.http.Tokens;
@@ -127,7 +127,7 @@ class IncidentsApplicationTest {
         assertThrows(RejectedExecutionException.class, () -> connections.dynamo().listTables());
         try (StubServer working = new StubServer(request -> NO_TABLES)) {
             HttpRequest request = HttpRequest.newBuilder(working.url().base()).build();
-            assertInstanceOf(HttpReply.NoReply.class, connections.http().send(request));
+            assertInstanceOf(NoReply.class, connections.http().send(request));
         }
     }
 

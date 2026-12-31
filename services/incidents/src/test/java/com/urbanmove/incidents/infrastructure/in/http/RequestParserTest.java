@@ -9,22 +9,31 @@ import static com.urbanmove.incidents.unit.IncidentSamples.open;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
-import com.urbanmove.incidents.architecture.model.incident.IncidentAction;
 import com.urbanmove.incidents.architecture.model.incident.IncidentDescription;
-import com.urbanmove.incidents.architecture.model.incident.IncidentType;
 import com.urbanmove.incidents.architecture.model.incident.Location;
 import com.urbanmove.incidents.architecture.model.incident.RejectionReason;
 import com.urbanmove.incidents.architecture.model.incident.Resolution;
-import com.urbanmove.incidents.architecture.model.relay.Pending.Queued;
+import com.urbanmove.incidents.architecture.model.incident.action.IncidentAction;
+import com.urbanmove.incidents.architecture.model.incident.action.RejectAction;
+import com.urbanmove.incidents.architecture.model.incident.action.ResolveAction;
+import com.urbanmove.incidents.architecture.model.incident.action.RetryRelayAction;
+import com.urbanmove.incidents.architecture.model.incident.action.StartAction;
+import com.urbanmove.incidents.architecture.model.incident.type.IncidentType;
+import com.urbanmove.incidents.architecture.model.incident.type.WithOrder;
+import com.urbanmove.incidents.architecture.model.incident.type.WithoutOrder;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Queued;
 import com.urbanmove.incidents.architecture.model.vehicle.VehicleId;
 import com.urbanmove.incidents.architecture.ports.in.action.PerformIncidentAction;
 import com.urbanmove.incidents.architecture.ports.in.incident.GetIncident;
 import com.urbanmove.incidents.architecture.ports.in.incident.ReportIncident;
 import com.urbanmove.incidents.infrastructure.http.RawHttp;
 import com.urbanmove.incidents.infrastructure.in.http.Call.Operations;
-import com.urbanmove.incidents.infrastructure.in.http.Parsed.FieldError;
 import com.urbanmove.incidents.infrastructure.in.http.RequestParser.JsonFields;
 import com.urbanmove.incidents.infrastructure.in.http.RequestParser.ReportBody;
+import com.urbanmove.incidents.infrastructure.in.http.parsing.Parsed;
+import com.urbanmove.incidents.infrastructure.in.http.parsing.Parsed.FieldError;
+import com.urbanmove.incidents.infrastructure.in.http.parsing.ParsedErrors;
+import com.urbanmove.incidents.infrastructure.in.http.parsing.ParsedValue;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -51,10 +60,10 @@ class RequestParserTest {
     @Test
     void aCompleteReportIsRead() {
         assertEquals(
-                valid(IncidentType.WithOrder.BREAKDOWN, Optional.of(new Location(28.5, -15))),
+                valid(WithOrder.BREAKDOWN, Optional.of(new Location(28.5, -15))),
                 parse("{" + REQUIRED_FIELDS + ", \"location\": {\"lat\": 28.5, \"lon\": -15}}"));
         assertEquals(
-                valid(IncidentType.WithoutOrder.MISSING_VEHICLE, Optional.empty()),
+                valid(WithoutOrder.MISSING_VEHICLE, Optional.empty()),
                 parse("{" + REQUIRED_FIELDS.replace("BREAKDOWN", "MISSING_VEHICLE") + "}"));
     }
 
@@ -64,19 +73,19 @@ class RequestParserTest {
         "{} /** note */"
     })
     void aMalformedTextIsRejected(String body) {
-        assertEquals(new Parsed.Invalid<>(List.of(MALFORMED)), parse(body));
+        assertEquals(new ParsedErrors<>(List.of(MALFORMED)), parse(body));
     }
 
     @Test
     void aRepeatedFieldIsRejectedAtAnyDepth() {
         String repeated = "{" + REQUIRED_FIELDS + ", \"location\": {\"lat\": 1, \"lon\": 2, \"lat\": 3}}";
-        assertEquals(new Parsed.Invalid<>(List.of(MALFORMED)), parse(repeated));
+        assertEquals(new ParsedErrors<>(List.of(MALFORMED)), parse(repeated));
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"", "  ", "null", "[]", "7", "\"text\""})
     void onlyAnObjectIsAccepted(String body) {
-        assertEquals(new Parsed.Invalid<>(List.of(NOT_AN_OBJECT)), parse(body));
+        assertEquals(new ParsedErrors<>(List.of(NOT_AN_OBJECT)), parse(body));
     }
 
     @ParameterizedTest
@@ -84,7 +93,7 @@ class RequestParserTest {
     void eachRuleIsReportedOnItsField(String change, String replacement, String field, String message) {
         String body = "{" + REQUIRED_FIELDS + "}";
         assertEquals(
-                new Parsed.Invalid<>(List.of(new FieldError(field, message))),
+                new ParsedErrors<>(List.of(new FieldError(field, message))),
                 parse(body.replace(change, replacement)));
     }
 
@@ -113,17 +122,17 @@ class RequestParserTest {
         String longest = " \uD83D\uDEB2".repeat(500);
         ReportBody report = new ReportBody(
                 new VehicleId("veh-1"),
-                IncidentType.WithOrder.BREAKDOWN,
+                WithOrder.BREAKDOWN,
                 new IncidentDescription(longest),
                 Optional.empty());
-        assertEquals(new Parsed.Valid<>(report), parse("{" + REQUIRED_FIELDS.replace("Broken.", longest) + "}"));
+        assertEquals(new ParsedValue<>(report), parse("{" + REQUIRED_FIELDS.replace("Broken.", longest) + "}"));
     }
 
     @ParameterizedTest
     @MethodSource("locationErrors")
     void aPresentLocationMustBeComplete(String location, List<FieldError> errors) {
         assertEquals(
-                new Parsed.Invalid<>(errors), parse("{" + REQUIRED_FIELDS + ", \"location\": " + location + "}"));
+                new ParsedErrors<>(errors), parse("{" + REQUIRED_FIELDS + ", \"location\": " + location + "}"));
     }
 
     private static Stream<Arguments> locationErrors() {
@@ -145,7 +154,7 @@ class RequestParserTest {
     }
 
     private static Parsed<ReportBody> valid(IncidentType type, Optional<Location> location) {
-        return new Parsed.Valid<>(
+        return new ParsedValue<>(
                 new ReportBody(new VehicleId("veh-1"), type, new IncidentDescription("Broken."), location));
     }
 
@@ -170,7 +179,7 @@ class RequestParserTest {
             assertEquals(201, response.statusCode());
             assertEquals(List.of("/incidents/inc-0089"), response.headers().allValues("Location"));
             ReportIncident.Command expected = new ReportIncident.Command(
-                    USER, new VehicleId("veh-0042"), IncidentType.WithOrder.BREAKDOWN,
+                    USER, new VehicleId("veh-0042"), WithOrder.BREAKDOWN,
                     new IncidentDescription("Broken brake."), Optional.of(new Location(28.0725, -15.4514)),
                     KEY, CORRELATION_ID);
             assertEquals(List.of(expected), useCases.received());
@@ -178,9 +187,9 @@ class RequestParserTest {
 
         private static Stream<Arguments> actions() {
             return Stream.of(
-                    arguments(Operations.START, new IncidentAction.Start()),
-                    arguments(Operations.RESOLVE, new IncidentAction.Resolve(new Resolution("Fixed."))),
-                    arguments(Operations.REJECT, new IncidentAction.Reject(new RejectionReason("Duplicate."))));
+                    arguments(Operations.START, new StartAction()),
+                    arguments(Operations.RESOLVE, new ResolveAction(new Resolution("Fixed."))),
+                    arguments(Operations.REJECT, new RejectAction(new RejectionReason("Duplicate."))));
         }
 
         @ParameterizedTest
@@ -199,7 +208,7 @@ class RequestParserTest {
             useCases.answerWith(new PerformIncidentAction.Outcome.Applied(open(new Queued(T0))));
             send(Operations.RETRY_RELAY.as(ADMIN_TOKEN));
             var command = (PerformIncidentAction.Command) useCases.received().getFirst();
-            assertEquals(new IncidentAction.RetryRelay(), command.action());
+            assertEquals(new RetryRelayAction(), command.action());
             useCases.answerWith(new GetIncident.Outcome.Forbidden());
             assertProblem(403, "/problems/forbidden", send(Operations.GET.as(USER_TOKEN)));
             assertEquals(new GetIncident.Query(USER, INCIDENT_ID), useCases.received().getLast());

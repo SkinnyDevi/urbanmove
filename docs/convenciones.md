@@ -96,6 +96,39 @@ Reglas que se cumplen en todos los servicios (y se comprueban en cada revisión)
 6. **`<Servicio>Application.start(ServiceConfig)`** crea los clientes, espera a DynamoDB (`StartupWait`), crea la tabla solo si `DYNAMODB_CREATE_TABLE=true`, conecta las piezas, arranca Javalin y devuelve un objeto `AutoCloseable`. Si algo falla durante el arranque, cierra los clientes ya creados.
 7. **El código transversal se copia tal cual** (`ApiProblem`, `JwtVerifier`, `Role`, `HealthCheckHandler`, `JsonLogEncoder`, `AwsClients`, `StartupWait`): no hay librería compartida y está prohibido importar código de otro servicio (AGENTS 4.1). Lo único que se adapta es el nombre del paquete.
 
+### 4.1 Tamaño y forma (Bloque A)
+
+Las líneas son **solo de código**: no cuentan `package`, `import`, comentarios, Javadoc ni líneas en blanco.
+
+| Ámbito | Aviso en revisión | Límite duro |
+|---|---|---|
+| Interfaz, sellada o no | > 35 | 50 |
+| Clases y records de `architecture/` | > 70 | 120 |
+| Métodos de `architecture/` (sin contar constructores que solo inyectan) | > 12 | 30 |
+| Ficheros de `infrastructure/` | — | 200 (se extraen 1 o 2 colaboradores con sentido) |
+| Métodos de `infrastructure/` | > 20 | 35 (única excepción: un `switch` plano de correspondencia uno a uno) |
+
+`<Servicio>Application.start` se lee como un índice: la composición se reparte en métodos privados con nombre (`createPersistence`, `createUseCases`, `startHttpServer`…).
+
+**Jerarquías selladas:**
+
+- Si **todos** los subtipos son datos sin cuerpo, van anidados en el fichero de la interfaz, sin `permits`.
+- Si **alguno** tiene métodos, constantes o constructor compacto, **todos** van en ficheros hermanos, con `permits` explícito.
+- Cada familia repartida en ficheros tiene **su propia subcarpeta** (`model/relay/lifecycle/`, `model/access/caller/`, `in/http/answer/`…), para no llenar el directorio que la contiene. Java exige que la familia entera esté en un mismo paquete; si usa métodos visibles solo en el paquete, la clase que los define se mueve con ella (`IncidentReport`, `RetryPolicy`).
+- Un subtipo que se importa desde fuera lleva un nombre que se entienda solo (`StartAction`, `HumanCaller`).
+- Los records vacíos se escriben `record Nombre() implements X {}`, en una línea.
+
+**Puertos y objetos:**
+
+- Un `Reader` o `Writer` que supere 50 líneas por juntar 4 o más operaciones, cada una con su resultado sellado, se divide por capacidad.
+- No se crean ficheros de menos de 15 líneas en `infrastructure/` cuyo único fin sea reenviar una llamada o envolver un primitivo.
+- Un record o evento de dominio con más de 7 campos agrupa los que van juntos en un value object. Varios adaptadores HTTP no repiten los mismos argumentos: reciben un record de configuración.
+- Los casos de uso se construyen con su constructor, sin *builders*. Los *builders* quedan para los tests y para filtros con muchos campos opcionales.
+
+**Tests:** las cinco carpetas `architecture/`, `contract/`, `infrastructure/`, `integration/` y `unit/`, con *suites* cohesivas (orientativamente 20–30 ficheros), sin borrar casos límite, de concurrencia ni de contrato.
+
+Los límites duros y la forma de las jerarquías selladas los comprueba `StyleRulesTest`. Cada servicio lo incorpora cuando se limpia; hoy lo tiene `incidents`.
+
 ---
 
 ## 5. Patrones de diseño, tal y como están implementados

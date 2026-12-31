@@ -254,7 +254,6 @@ class RelaySchedulerTest {
         }
 
         /** Límite pedido e instantes, en nanosegundos, en que empezó y terminó una llamada. */
-        record Call(int limit, long start, long end) {
-        }
+        record Call(int limit, long start, long end) {}
     }
 }

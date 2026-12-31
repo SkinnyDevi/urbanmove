@@ -1,7 +1,7 @@
 package com.urbanmove.incidents.infrastructure.config;
 
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
-import com.urbanmove.incidents.architecture.model.relay.RetryPolicy;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.RetryPolicy;
 import com.urbanmove.incidents.architecture.ports.in.incident.ReportIncident;
 import com.urbanmove.incidents.architecture.ports.in.relay.RelayPendingIncidents;
 import com.urbanmove.incidents.architecture.ports.out.availability.VehicleCatalog;
@@ -18,8 +18,8 @@ import com.urbanmove.incidents.infrastructure.health.DynamoDbHealthCheck;
 import com.urbanmove.incidents.infrastructure.health.HealthCheckHandler;
 import com.urbanmove.incidents.infrastructure.health.HttpServiceHealthCheck;
 import com.urbanmove.incidents.infrastructure.http.CurrentRequest;
-import com.urbanmove.incidents.infrastructure.in.http.IncidentsHttpApi.UseCases;
 import com.urbanmove.incidents.infrastructure.in.http.IncidentsHttpApi;
+import com.urbanmove.incidents.infrastructure.in.http.IncidentsHttpApi.UseCases;
 import com.urbanmove.incidents.infrastructure.in.http.TokenVerifier;
 import com.urbanmove.incidents.infrastructure.out.availability.HttpVehicleCatalog;
 import com.urbanmove.incidents.infrastructure.out.availability.LookupRetries;

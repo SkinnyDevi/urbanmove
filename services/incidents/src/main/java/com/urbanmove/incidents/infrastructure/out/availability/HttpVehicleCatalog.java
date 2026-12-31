@@ -1,6 +1,8 @@
 package com.urbanmove.incidents.infrastructure.out.availability;
 
-import com.urbanmove.incidents.architecture.model.ParseResult;
+import com.urbanmove.incidents.architecture.model.parse.Invalid;
+import com.urbanmove.incidents.architecture.model.parse.ParseResult;
+import com.urbanmove.incidents.architecture.model.parse.Valid;
 import com.urbanmove.incidents.architecture.model.vehicle.VehicleId;
 import com.urbanmove.incidents.architecture.model.vehicle.VehicleType;
 import com.urbanmove.incidents.architecture.model.vehicle.ZoneId;
@@ -8,8 +10,10 @@ import com.urbanmove.incidents.architecture.ports.out.availability.VehicleCatalo
 import com.urbanmove.incidents.infrastructure.http.CurrentRequest.RequestContext;
 import com.urbanmove.incidents.infrastructure.http.JsonObject;
 import com.urbanmove.incidents.infrastructure.http.ServiceUrl;
-import com.urbanmove.incidents.infrastructure.http.TimedHttpClient.HttpReply;
 import com.urbanmove.incidents.infrastructure.http.TimedHttpClient;
+import com.urbanmove.incidents.infrastructure.http.reply.HttpReply;
+import com.urbanmove.incidents.infrastructure.http.reply.NoReply;
+import com.urbanmove.incidents.infrastructure.http.reply.Received;
 import java.net.http.HttpRequest;
 import java.time.Duration;
 import java.util.Objects;
@@ -97,20 +101,20 @@ public final class HttpVehicleCatalog implements VehicleCatalog {
 
         VehicleLookup toLookup() {
             return switch (reply) {
-                case HttpReply.Received(int status, String body) when status == OK -> JsonObject.parse(body)
+                case Received(int status, String body) when status == OK -> JsonObject.parse(body)
                         .flatMap(VehicleResponse::vehicleIn)
                         .orElseGet(VehicleLookup.Unavailable::new);
-                case HttpReply.Received(int status, String ignored) when status == NOT_FOUND ->
+                case Received(int status, String ignored) when status == NOT_FOUND ->
                         new VehicleLookup.NotFound();
-                case HttpReply.Received ignored -> new VehicleLookup.Unavailable();
-                case HttpReply.NoReply ignored -> new VehicleLookup.Unavailable();
+                case Received ignored -> new VehicleLookup.Unavailable();
+                case NoReply ignored -> new VehicleLookup.Unavailable();
             };
         }
 
         boolean isTransientFailure() {
             return switch (reply) {
-                case HttpReply.NoReply ignored -> true;
-                case HttpReply.Received received ->
+                case NoReply ignored -> true;
+                case Received received ->
                         received.isRequestTimeout() || received.isOverload() || received.isServerError();
             };
         }
@@ -124,10 +128,10 @@ public final class HttpVehicleCatalog implements VehicleCatalog {
         private static ParseResult<VehicleType> vehicleType(String raw) {
             for (VehicleType type : VehicleType.values()) {
                 if (type.name().equals(raw)) {
-                    return new ParseResult.Valid<>(type);
+                    return new Valid<>(type);
                 }
             }
-            return new ParseResult.Invalid<>("must be a known vehicle type");
+            return new Invalid<>("must be a known vehicle type");
         }
     }
 

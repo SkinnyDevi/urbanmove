@@ -4,10 +4,8 @@ package com.urbanmove.incidents.architecture.model;
 public sealed interface TransitionResult<T, R> {
 
     /** Transición aplicada. */
-    record Transitioned<T, R>(T value) implements TransitionResult<T, R> {
-    }
+    record Transitioned<T, R>(T value) implements TransitionResult<T, R> {}
 
     /** Transición ilegal en el estado actual. */
-    record Rejected<T, R>(R rejection) implements TransitionResult<T, R> {
-    }
+    record Rejected<T, R>(R rejection) implements TransitionResult<T, R> {}
 }

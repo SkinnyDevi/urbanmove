@@ -2,8 +2,9 @@ package com.urbanmove.incidents.infrastructure.health;
 
 import com.urbanmove.incidents.infrastructure.http.CorrelationHeader;
 import com.urbanmove.incidents.infrastructure.http.ServiceUrl;
-import com.urbanmove.incidents.infrastructure.http.TimedHttpClient.HttpReply;
 import com.urbanmove.incidents.infrastructure.http.TimedHttpClient;
+import com.urbanmove.incidents.infrastructure.http.reply.HttpReply;
+import com.urbanmove.incidents.infrastructure.http.reply.Received;
 import java.net.http.HttpRequest;
 import java.util.UUID;
 
@@ -23,7 +24,7 @@ public record HttpServiceHealthCheck(String name, TimedHttpClient http, ServiceU
                 .header(CorrelationHeader.NAME, correlationId.toString())
                 .build();
         HttpReply reply = http.send(request);
-        return reply instanceof HttpReply.Received(var status, var ignored) && status == OK
+        return reply instanceof Received(var status, var ignored) && status == OK
                 ? new ProbeResult.Up()
                 : new ProbeResult.Down(reply.summary());
     }

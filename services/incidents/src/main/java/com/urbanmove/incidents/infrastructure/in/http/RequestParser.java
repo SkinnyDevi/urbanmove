@@ -5,16 +5,23 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectReader;
 import com.fasterxml.jackson.databind.json.JsonMapper;
-import com.urbanmove.incidents.architecture.model.ParseResult;
-import com.urbanmove.incidents.architecture.model.access.Caller;
+import com.urbanmove.incidents.architecture.model.access.caller.Caller;
 import com.urbanmove.incidents.architecture.model.incident.IncidentDescription;
 import com.urbanmove.incidents.architecture.model.incident.IncidentFilter;
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
-import com.urbanmove.incidents.architecture.model.incident.IncidentType;
 import com.urbanmove.incidents.architecture.model.incident.Location;
+import com.urbanmove.incidents.architecture.model.incident.type.IncidentType;
+import com.urbanmove.incidents.architecture.model.incident.type.WithOrder;
+import com.urbanmove.incidents.architecture.model.incident.type.WithoutOrder;
+import com.urbanmove.incidents.architecture.model.parse.Invalid;
+import com.urbanmove.incidents.architecture.model.parse.ParseResult;
+import com.urbanmove.incidents.architecture.model.parse.Valid;
 import com.urbanmove.incidents.architecture.model.vehicle.VehicleId;
 import com.urbanmove.incidents.infrastructure.http.CanonicalUuid;
 import com.urbanmove.incidents.infrastructure.http.CorrelationFilter;
+import com.urbanmove.incidents.infrastructure.in.http.parsing.Parsed;
+import com.urbanmove.incidents.infrastructure.in.http.parsing.ParsedErrors;
+import com.urbanmove.incidents.infrastructure.in.http.parsing.ParsedValue;
 import io.javalin.http.Context;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -46,7 +53,7 @@ record RequestParser(Context ctx) {
         String name = "Idempotency-Key";
         return new Parameter(name, Collections.list(ctx.req().getHeaders(name)))
                 .required(CanonicalUuid::parse)
-                .then(key -> new Parsed.Valid<>(key.value()));
+                .then(key -> new ParsedValue<>(key.value()));
     }
 
     Parsed<IncidentId> incidentId() {
@@ -82,7 +89,7 @@ record RequestParser(Context ctx) {
 
         static Parsed<JsonFields> of(String name, JsonNode node) {
             return node.isObject()
-                    ? new Parsed.Valid<>(new JsonFields(name, node))
+                    ? new ParsedValue<>(new JsonFields(name, node))
                     : Parsed.invalid(name, "must be a JSON object");
         }
 
@@ -93,7 +100,7 @@ record RequestParser(Context ctx) {
                     return Parsed.invalid(name, "only accepts " + String.join(", ", accepted));
                 }
             }
-            return new Parsed.Valid<>(this);
+            return new ParsedValue<>(this);
         }
 
         /** Un surrogate suelto no es texto Unicode y se guardaría cambiado. */
@@ -114,7 +121,7 @@ record RequestParser(Context ctx) {
         <T> Parsed<T> onlyText(String field, Function<String, ParseResult<T>> parser) {
             Parsed<JsonFields> known = onlyWith(field);
             Parsed<T> value = text(field, parser);
-            return known.errors().isEmpty() ? value : new Parsed.Invalid<>(Parsed.errorsOf(known, value));
+            return known.errors().isEmpty() ? value : new ParsedErrors<>(Parsed.errorsOf(known, value));
         }
     }
 
@@ -127,7 +134,7 @@ record RequestParser(Context ctx) {
 
         <T> Parsed<Optional<T>> optional(Function<String, ParseResult<T>> parser) {
             return values.isEmpty()
-                    ? new Parsed.Valid<>(Optional.empty())
+                    ? new ParsedValue<>(Optional.empty())
                     : single(raw -> parser.apply(raw).map(Optional::of));
         }
 
@@ -143,7 +150,7 @@ record RequestParser(Context ctx) {
 
         static NamedValues<IncidentType> incidentTypes() {
             Stream<IncidentType> types = Stream.concat(
-                    Stream.of(IncidentType.WithOrder.values()), Stream.of(IncidentType.WithoutOrder.values()));
+                    Stream.of(WithOrder.values()), Stream.of(WithoutOrder.values()));
             return of(types.toList(), IncidentType::name);
         }
 
@@ -161,8 +168,8 @@ record RequestParser(Context ctx) {
 
         ParseResult<T> parse(String name) {
             return byName.containsKey(name)
-                    ? new ParseResult.Valid<>(byName.get(name))
-                    : new ParseResult.Invalid<>("must be one of " + String.join(", ", byName.keySet()));
+                    ? new Valid<>(byName.get(name))
+                    : new Invalid<>("must be one of " + String.join(", ", byName.keySet()));
         }
     }
 
@@ -178,21 +185,21 @@ record RequestParser(Context ctx) {
             Parsed<IncidentType> type = body.text("type", NamedValues.incidentTypes()::parse);
             Parsed<IncidentDescription> description = body.text("description", IncidentDescription::parse);
             Parsed<Optional<Location>> location = parseLocation(body);
-            if (known instanceof Parsed.Valid<JsonFields>
-                    && vehicleId instanceof Parsed.Valid<VehicleId>(var validId)
-                    && type instanceof Parsed.Valid<IncidentType>(var validType)
-                    && description instanceof Parsed.Valid<IncidentDescription>(var validDescription)
-                    && location instanceof Parsed.Valid<Optional<Location>>(var validLocation)) {
-                return new Parsed.Valid<>(new ReportBody(validId, validType, validDescription, validLocation));
+            if (known instanceof ParsedValue<JsonFields>
+                    && vehicleId instanceof ParsedValue<VehicleId>(var validId)
+                    && type instanceof ParsedValue<IncidentType>(var validType)
+                    && description instanceof ParsedValue<IncidentDescription>(var validDescription)
+                    && location instanceof ParsedValue<Optional<Location>>(var validLocation)) {
+                return new ParsedValue<>(new ReportBody(validId, validType, validDescription, validLocation));
             }
-            return new Parsed.Invalid<>(Parsed.errorsOf(known, vehicleId, type, description, location));
+            return new ParsedErrors<>(Parsed.errorsOf(known, vehicleId, type, description, location));
         }
 
         /** Puede faltar, pero si está debe ser un objeto con sus dos coordenadas. */
         private static Parsed<Optional<Location>> parseLocation(JsonFields report) {
             JsonNode sent = report.node().path(LOCATION);
             return sent.isMissingNode()
-                    ? new Parsed.Valid<>(Optional.empty())
+                    ? new ParsedValue<>(Optional.empty())
                     : JsonFields.of(LOCATION, sent).then(ReportBody::parseCoordinates);
         }
 
@@ -201,12 +208,12 @@ record RequestParser(Context ctx) {
             Parsed<JsonFields> known = fields.onlyWith("lat", "lon");
             Parsed<Location> lat = coordinate(fields, "lat", value -> Location.parse(value, 0));
             Parsed<Location> lon = coordinate(fields, "lon", value -> Location.parse(0, value));
-            if (known instanceof Parsed.Valid<JsonFields>
-                    && lat instanceof Parsed.Valid<Location>(var onMeridian)
-                    && lon instanceof Parsed.Valid<Location>(var onEquator)) {
-                return new Parsed.Valid<>(Optional.of(new Location(onMeridian.lat(), onEquator.lon())));
+            if (known instanceof ParsedValue<JsonFields>
+                    && lat instanceof ParsedValue<Location>(var onMeridian)
+                    && lon instanceof ParsedValue<Location>(var onEquator)) {
+                return new ParsedValue<>(Optional.of(new Location(onMeridian.lat(), onEquator.lon())));
             }
-            return new Parsed.Invalid<>(Parsed.errorsOf(known, lat, lon));
+            return new ParsedErrors<>(Parsed.errorsOf(known, lat, lon));
         }
 
         private static Parsed<Location> coordinate(

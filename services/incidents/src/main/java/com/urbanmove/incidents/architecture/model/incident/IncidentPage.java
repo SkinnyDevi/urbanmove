@@ -1,5 +1,6 @@
 package com.urbanmove.incidents.architecture.model.incident;
 
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Incident;
 import java.util.List;
 import java.util.Optional;
 

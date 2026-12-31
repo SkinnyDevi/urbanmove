@@ -1,6 +1,6 @@
 package com.urbanmove.incidents.infrastructure.in.scheduling;
 
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.DeliveryResult;
+import com.urbanmove.incidents.architecture.model.relay.DeliveryResult;
 import com.urbanmove.incidents.architecture.ports.in.relay.RelayOutcome;
 import com.urbanmove.incidents.infrastructure.logging.CorrelationScope;
 import org.slf4j.Logger;

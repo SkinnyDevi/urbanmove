@@ -1,8 +1,10 @@
 package com.urbanmove.incidents.infrastructure.out.persistence;
 
-import com.urbanmove.incidents.architecture.model.ParseResult;
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
-import com.urbanmove.incidents.architecture.model.incident.IncidentReport;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.IncidentReport;
+import com.urbanmove.incidents.architecture.model.parse.Invalid;
+import com.urbanmove.incidents.architecture.model.parse.ParseResult;
+import com.urbanmove.incidents.architecture.model.parse.Valid;
 import com.urbanmove.incidents.infrastructure.out.persistence.ItemKey.KeyLimit;
 import java.nio.charset.StandardCharsets;
 import java.time.DateTimeException;
@@ -73,10 +75,10 @@ record SortKey(Instant instant, IncidentId incidentId) implements Comparable<Sor
                 byte[] text = Base64.getUrlDecoder().decode(raw);
                 ListCursor cursor = new ListCursor(SortKey.parse(new String(text, StandardCharsets.UTF_8)));
                 return cursor.encode().equals(raw)
-                        ? new ParseResult.Valid<>(cursor)
-                        : new ParseResult.Invalid<>("cursor is not in canonical form");
+                        ? new Valid<>(cursor)
+                        : new Invalid<>("cursor is not in canonical form");
             } catch (IllegalArgumentException | DateTimeException malformed) {
-                return new ParseResult.Invalid<>("malformed cursor: " + malformed.getMessage());
+                return new Invalid<>("malformed cursor: " + malformed.getMessage());
             }
         }
     }

@@ -17,20 +17,25 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
-import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.Open;
-import com.urbanmove.incidents.architecture.model.incident.Incident;
-import com.urbanmove.incidents.architecture.model.incident.IncidentAction;
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
-import com.urbanmove.incidents.architecture.model.incident.IncidentType;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.Failed;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.Linked;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.NotApplicable;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay;
-import com.urbanmove.incidents.architecture.model.relay.Pending.Queued;
-import com.urbanmove.incidents.architecture.model.relay.Pending.Relaunched;
-import com.urbanmove.incidents.architecture.model.relay.Pending.Sending;
-import com.urbanmove.incidents.architecture.model.relay.Pending.Waiting;
-import com.urbanmove.incidents.architecture.model.relay.Pending;
+import com.urbanmove.incidents.architecture.model.incident.action.IncidentAction;
+import com.urbanmove.incidents.architecture.model.incident.action.RejectAction;
+import com.urbanmove.incidents.architecture.model.incident.action.ResolveAction;
+import com.urbanmove.incidents.architecture.model.incident.action.RetryRelayAction;
+import com.urbanmove.incidents.architecture.model.incident.action.StartAction;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Incident;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Open;
+import com.urbanmove.incidents.architecture.model.incident.type.WithOrder;
+import com.urbanmove.incidents.architecture.model.incident.type.WithoutOrder;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Failed;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Linked;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.MaintenanceRelay;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.NotApplicable;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Pending;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Queued;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Relaunched;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Sending;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Waiting;
 import com.urbanmove.incidents.architecture.ports.in.action.PerformIncidentAction;
 import com.urbanmove.incidents.architecture.ports.out.maintenance.MaintenanceFailure;
 import com.urbanmove.incidents.architecture.ports.out.maintenance.OpenOrderReply;
@@ -133,7 +138,7 @@ class DynamoStorageTest {
 
         @Test
         void theRelayStaysQueuedUntilItsOrderIsLinked() {
-            report(IncidentType.WithOrder.BREAKDOWN);
+            report(WithOrder.BREAKDOWN);
             assertRelay(Queued.class);
             maintenance.replyWith(new MaintenanceFailure.Unreachable());
             maintenance.beforeReplying(() -> assertRelay(Sending.class));
@@ -142,20 +147,20 @@ class DynamoStorageTest {
             clock.advance(Duration.ofSeconds(30));
             sweep();
             assertRelay(Linked.class);
-            act(new IncidentAction.Start());
-            act(new IncidentAction.Resolve(RESOLUTION));
+            act(new StartAction());
+            act(new ResolveAction(RESOLUTION));
             assertRelay(Linked.class);
         }
 
         @Test
         void aRelaunchedRelayReturnsToTheQueueAndSurvivesTheClosing() {
-            report(IncidentType.WithOrder.BREAKDOWN);
+            report(WithOrder.BREAKDOWN);
             maintenance.replyWith(REFUSED, new OpenOrderReply.ActiveOrder(ORDER_ID));
             sweep();
             assertRelay(Failed.class);
-            act(new IncidentAction.RetryRelay());
+            act(new RetryRelayAction());
             assertRelay(Relaunched.class);
-            act(new IncidentAction.Reject(REASON));
+            act(new RejectAction(REASON));
             assertRelay(Relaunched.class);
             sweep();
             assertRelay(Linked.class);
@@ -163,25 +168,25 @@ class DynamoStorageTest {
 
         @Test
         void closingCancelsARelayThatWasNeverSent() {
-            report(IncidentType.WithOrder.VANDALISM);
-            act(new IncidentAction.Start());
+            report(WithOrder.VANDALISM);
+            act(new StartAction());
             assertRelay(Queued.class);
-            act(new IncidentAction.Resolve(RESOLUTION));
+            act(new ResolveAction(RESOLUTION));
             assertRelay(NotApplicable.class);
         }
 
         @Test
         void anIncidentWithoutOrderNeverHasARelay() {
-            report(IncidentType.WithoutOrder.MISSING_VEHICLE);
+            report(WithoutOrder.MISSING_VEHICLE);
             assertRelay(NotApplicable.class);
-            act(new IncidentAction.Start());
+            act(new StartAction());
             assertRelay(NotApplicable.class);
         }
 
         @Test
         void eachOperationStoresItsKeyFor24Hours() {
-            report(IncidentType.WithoutOrder.MISSING_VEHICLE);
-            act(new IncidentAction.Start());
+            report(WithoutOrder.MISSING_VEHICLE);
+            act(new StartAction());
             var expirations = table.items().entrySet().stream()
                     .filter(item -> item.getValue().containsKey("expiresAt"))
                     .toList();

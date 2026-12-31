@@ -4,9 +4,9 @@ import static com.urbanmove.incidents.contract.ServiceContract.MAINTENANCE;
 
 import com.urbanmove.incidents.contract.MaintenanceReplies;
 import com.urbanmove.incidents.infrastructure.http.ServiceUrl;
+import com.urbanmove.incidents.infrastructure.http.StubServer;
 import com.urbanmove.incidents.infrastructure.http.StubServer.ReceivedRequest;
 import com.urbanmove.incidents.infrastructure.http.StubServer.StubReply;
-import com.urbanmove.incidents.infrastructure.http.StubServer;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;

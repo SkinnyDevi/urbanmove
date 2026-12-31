@@ -17,11 +17,9 @@ public interface HealthCheck {
     sealed interface ProbeResult {
 
         /** Responde y se puede usar. */
-        record Up() implements ProbeResult {
-        }
+        record Up() implements ProbeResult {}
 
         /** No se puede usar; el motivo es solo para los logs. */
-        record Down(String reason) implements ProbeResult {
-        }
+        record Down(String reason) implements ProbeResult {}
     }
 }

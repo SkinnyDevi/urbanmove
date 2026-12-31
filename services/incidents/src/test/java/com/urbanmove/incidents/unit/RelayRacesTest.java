@@ -14,21 +14,24 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.InProgress;
-import com.urbanmove.incidents.architecture.model.incident.Incident.Rejected;
-import com.urbanmove.incidents.architecture.model.incident.Incident.Resolved;
-import com.urbanmove.incidents.architecture.model.incident.IncidentAction;
+import com.urbanmove.incidents.architecture.model.incident.action.IncidentAction;
+import com.urbanmove.incidents.architecture.model.incident.action.RejectAction;
+import com.urbanmove.incidents.architecture.model.incident.action.ResolveAction;
+import com.urbanmove.incidents.architecture.model.incident.action.RetryRelayAction;
+import com.urbanmove.incidents.architecture.model.incident.action.StartAction;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.InProgress;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Rejected;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Resolved;
+import com.urbanmove.incidents.architecture.model.relay.DeliveryResult;
 import com.urbanmove.incidents.architecture.model.relay.MaintenanceOrderId;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.DeliveryResult;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.Failed;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.Linked;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.NotApplicable;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay;
-import com.urbanmove.incidents.architecture.model.relay.Pending.Queued;
-import com.urbanmove.incidents.architecture.model.relay.Pending.Relaunched;
-import com.urbanmove.incidents.architecture.model.relay.Pending.Sending;
-import com.urbanmove.incidents.architecture.model.relay.Pending.Waiting;
 import com.urbanmove.incidents.architecture.model.relay.RelayError;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Failed;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Linked;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.NotApplicable;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Queued;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Relaunched;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Sending;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Waiting;
 import com.urbanmove.incidents.architecture.ports.in.relay.RelayOutcome;
 import com.urbanmove.incidents.architecture.ports.in.relay.UnexpectedRelayException;
 import com.urbanmove.incidents.architecture.ports.out.maintenance.MaintenanceFailure;
@@ -51,8 +54,8 @@ class RelayRacesTest extends RelayTestSupport {
     @Nested
     class SimultaneousChanges {
 
-        private static final MaintenanceRelay.Linked LINKED =
-                new MaintenanceRelay.Linked(new MaintenanceOrderId("mnt-1"), 1);
+        private static final Linked LINKED =
+                new Linked(new MaintenanceOrderId("mnt-1"), 1);
 
         @BeforeEach
         void storeAQueuedIncident() {
@@ -84,7 +87,7 @@ class RelayRacesTest extends RelayTestSupport {
 
         @Test
         void anActionDuringTheCallIsNotLost() {
-            maintenance.beforeReplying(() -> perform(new IncidentAction.Start()));
+            maintenance.beforeReplying(() -> perform(new StartAction()));
             sweep();
             InProgress started = assertInstanceOf(InProgress.class, store.only());
             assertEquals(LINKED, started.relay());
@@ -95,7 +98,7 @@ class RelayRacesTest extends RelayTestSupport {
         @Test
         void anActionBetweenTheReadAndTheWriteOfTheResultIsNotLost() {
             store.beforeNextWrite(() -> { });
-            store.beforeNextWrite(() -> perform(new IncidentAction.Start()));
+            store.beforeNextWrite(() -> perform(new StartAction()));
             assertEquals(List.of(linked(1)), sweep());
             assertEquals(LINKED, assertInstanceOf(InProgress.class, store.only()).relay());
         }
@@ -118,7 +121,7 @@ class RelayRacesTest extends RelayTestSupport {
             clock.advance(LEASE);
             RelayError error = new RelayError("Attempt 5 ended without a recorded reply");
             assertEquals(List.of(new RelayOutcome.Failed(INCIDENT_ID, CORRELATION_ID, 5, error)), sweep());
-            assertEquals(new MaintenanceRelay.Failed(5, error), storedRelay());
+            assertEquals(new Failed(5, error), storedRelay());
             assertEquals(1, maintenance.requests().size());
         }
 
@@ -139,7 +142,7 @@ class RelayRacesTest extends RelayTestSupport {
             DeliveryResult ignored = new DeliveryResult.TransientFailure(ERROR);
             assertEquals(
                     List.of(new RelayOutcome.Superseded(INCIDENT_ID, CORRELATION_ID, 1, ignored)), sweep());
-            assertEquals(new MaintenanceRelay.Linked(LINKED.orderId(), 2), storedRelay());
+            assertEquals(new Linked(LINKED.orderId(), 2), storedRelay());
         }
 
         @Test
@@ -175,8 +178,8 @@ class RelayRacesTest extends RelayTestSupport {
     @Nested
     class ClosingWithPendingRelay {
 
-        private static final IncidentAction REJECT = new IncidentAction.Reject(REASON);
-        private static final IncidentAction RESOLVE = new IncidentAction.Resolve(RESOLUTION);
+        private static final IncidentAction REJECT = new RejectAction(REASON);
+        private static final IncidentAction RESOLVE = new ResolveAction(RESOLUTION);
         private static final MaintenanceOrderId FIRST_ORDER = new MaintenanceOrderId("mnt-1");
 
         @Test
@@ -214,7 +217,7 @@ class RelayRacesTest extends RelayTestSupport {
         @Test
         void aRelaunchedRelayContinuesEvenWithZeroAttempts() {
             store.put(open(new Failed(5, ERROR)));
-            perform(new IncidentAction.RetryRelay());
+            perform(new RetryRelayAction());
             assertEquals(new Relaunched(T0), perform(REJECT).relay());
             sweep();
             assertEquals(new Linked(FIRST_ORDER, 1), assertInstanceOf(Rejected.class, store.only()).relay());

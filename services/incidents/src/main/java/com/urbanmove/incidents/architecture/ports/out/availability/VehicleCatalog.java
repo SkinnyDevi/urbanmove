@@ -13,15 +13,12 @@ public interface VehicleCatalog {
     sealed interface VehicleLookup {
 
         /** Tipo del vehículo y zona donde está. */
-        record Found(VehicleType type, ZoneId zoneId) implements VehicleLookup {
-        }
+        record Found(VehicleType type, ZoneId zoneId) implements VehicleLookup {}
 
         /** El vehículo no existe. */
-        record NotFound() implements VehicleLookup {
-        }
+        record NotFound() implements VehicleLookup {}
 
         /** `availability` no respondió. */
-        record Unavailable() implements VehicleLookup {
-        }
+        record Unavailable() implements VehicleLookup {}
     }
 }

@@ -13,22 +13,24 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.urbanmove.incidents.architecture.model.access.Caller;
 import com.urbanmove.incidents.architecture.model.access.Role;
 import com.urbanmove.incidents.architecture.model.access.RoleSet;
 import com.urbanmove.incidents.architecture.model.access.ServiceId;
-import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.Open;
-import com.urbanmove.incidents.architecture.model.incident.Incident;
+import com.urbanmove.incidents.architecture.model.access.caller.Caller;
+import com.urbanmove.incidents.architecture.model.access.caller.ServiceCaller;
 import com.urbanmove.incidents.architecture.model.incident.IncidentDescription;
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
-import com.urbanmove.incidents.architecture.model.incident.IncidentType;
 import com.urbanmove.incidents.architecture.model.incident.Location;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.Linked;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Incident;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Open;
+import com.urbanmove.incidents.architecture.model.incident.type.IncidentType;
+import com.urbanmove.incidents.architecture.model.incident.type.WithOrder;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Linked;
 import com.urbanmove.incidents.architecture.model.vehicle.VehicleId;
 import com.urbanmove.incidents.architecture.ports.in.incident.ReportIncident.Command;
 import com.urbanmove.incidents.architecture.ports.in.incident.ReportIncident.Outcome;
-import com.urbanmove.incidents.architecture.ports.out.availability.VehicleCatalog.VehicleLookup;
 import com.urbanmove.incidents.architecture.ports.out.availability.VehicleCatalog;
+import com.urbanmove.incidents.architecture.ports.out.availability.VehicleCatalog.VehicleLookup;
 import com.urbanmove.incidents.architecture.usecases.IdempotentRequest;
 import com.urbanmove.incidents.architecture.usecases.incident.ReportIncidentUseCase;
 import java.util.ArrayList;
@@ -50,7 +52,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 class ReportIncidentUseCaseTest {
 
     private static final UUID KEY = UUID.randomUUID();
-    private static final Command COMMAND = command(USER, IncidentType.WithOrder.BREAKDOWN, "Loose cable.");
+    private static final Command COMMAND = command(USER, WithOrder.BREAKDOWN, "Loose cable.");
 
     private final InMemoryIncidentStore store = new InMemoryIncidentStore();
     private final FakeVehicleCatalog vehicles = new FakeVehicleCatalog();
@@ -95,9 +97,9 @@ class ReportIncidentUseCaseTest {
 
     private static Stream<Command> theKeyCannotBeReusedWithOtherContent() {
         return Stream.of(
-                command(OTHER_USER, IncidentType.WithOrder.BREAKDOWN, "Loose cable."),
-                command(USER, IncidentType.WithOrder.VANDALISM, "Loose cable."),
-                command(USER, IncidentType.WithOrder.BREAKDOWN, "Broken lock."),
+                command(OTHER_USER, WithOrder.BREAKDOWN, "Loose cable."),
+                command(USER, WithOrder.VANDALISM, "Loose cable."),
+                command(USER, WithOrder.BREAKDOWN, "Broken lock."),
                 new Command(
                         USER, COMMAND.vehicleId(), COMMAND.type(), COMMAND.description(),
                         Optional.of(new Location(28.0725, -15.4515)), KEY, CORRELATION_ID),
@@ -108,9 +110,9 @@ class ReportIncidentUseCaseTest {
 
     @Test
     void onlyHumanUsersCanReport() {
-        Caller service = new Caller.Service(new ServiceId("svc-incidents"), RoleSet.of(Role.USER, Role.ADMIN));
+        Caller service = new ServiceCaller(new ServiceId("svc-incidents"), RoleSet.of(Role.USER, Role.ADMIN));
         for (Caller caller : new Caller[] {TECHNICIAN, ADMIN, service}) {
-            Command command = command(caller, IncidentType.WithOrder.BREAKDOWN, "Loose cable.");
+            Command command = command(caller, WithOrder.BREAKDOWN, "Loose cable.");
             assertEquals(new Outcome.Forbidden(), report.execute(command));
         }
         assertEquals(0, vehicles.calls());

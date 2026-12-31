@@ -8,11 +8,12 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.PlainJWT;
-import com.urbanmove.incidents.architecture.model.access.Caller;
 import com.urbanmove.incidents.architecture.model.access.Role;
 import com.urbanmove.incidents.architecture.model.access.RoleSet;
 import com.urbanmove.incidents.architecture.model.access.ServiceId;
 import com.urbanmove.incidents.architecture.model.access.UserId;
+import com.urbanmove.incidents.architecture.model.access.caller.HumanCaller;
+import com.urbanmove.incidents.architecture.model.access.caller.ServiceCaller;
 import com.urbanmove.incidents.infrastructure.in.http.TokenVerifier.BearerToken;
 import com.urbanmove.incidents.infrastructure.in.http.TokenVerifier.TokenVerification;
 import com.urbanmove.incidents.infrastructure.security.JwtSecret;
@@ -45,10 +46,10 @@ class TokenVerifierTest {
     void aUserAndAServiceAreIdentifiedWithTheirRoles() {
         RoleSet both = RoleSet.of(Role.USER, Role.ADMIN);
         assertEquals(
-                new TokenVerification.Authenticated(new Caller.Human(new UserId("usr-0007"), both)),
+                new TokenVerification.Authenticated(new HumanCaller(new UserId("usr-0007"), both)),
                 verify(VALID.with("roles", List.of("admin", "unknown", "user"))));
         assertEquals(
-                new TokenVerification.Authenticated(new Caller.Service(new ServiceId("svc-rides"), both)),
+                new TokenVerification.Authenticated(new ServiceCaller(new ServiceId("svc-rides"), both)),
                 verify(VALID.with("sub", "svc-rides").with("roles", List.of("admin", "user"))));
     }
 

@@ -1,5 +1,6 @@
 package com.urbanmove.incidents.architecture.model.incident;
 
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.IncidentReport;
 import com.urbanmove.incidents.architecture.model.relay.MaintenanceReason;
 import com.urbanmove.incidents.architecture.model.vehicle.ReportedVehicle;
 import java.nio.charset.StandardCharsets;
@@ -12,7 +13,7 @@ public record MaintenanceOrderRequest(
     private static final String KEY_PURPOSE = "urbanmove.incidents/maintenance-order/";
     private static final int MAX_NOTES_LENGTH = 1000;
 
-    static MaintenanceOrderRequest of(IncidentReport report, MaintenanceReason reason) {
+    public static MaintenanceOrderRequest of(IncidentReport report, MaintenanceReason reason) {
         return new MaintenanceOrderRequest(
                 keyFor(report.incidentId()), report.vehicle(), reason, notesFor(report));
     }

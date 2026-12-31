@@ -11,25 +11,27 @@ import static com.urbanmove.incidents.unit.IncidentSamples.TECHNICIAN;
 import static com.urbanmove.incidents.unit.IncidentSamples.USER;
 import static com.urbanmove.incidents.unit.IncidentSamples.VEHICLE;
 
-import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.InProgress;
-import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.Open;
-import com.urbanmove.incidents.architecture.model.incident.Handling.Assigned;
-import com.urbanmove.incidents.architecture.model.incident.Handling.Unassigned;
-import com.urbanmove.incidents.architecture.model.incident.Incident.Rejected;
-import com.urbanmove.incidents.architecture.model.incident.Incident.Resolved;
-import com.urbanmove.incidents.architecture.model.incident.Incident;
 import com.urbanmove.incidents.architecture.model.incident.IncidentDescription;
-import com.urbanmove.incidents.architecture.model.incident.IncidentReport;
-import com.urbanmove.incidents.architecture.model.incident.IncidentType;
 import com.urbanmove.incidents.architecture.model.incident.Location;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.Failed;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.Linked;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.NotApplicable;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay;
-import com.urbanmove.incidents.architecture.model.relay.Pending.Queued;
-import com.urbanmove.incidents.architecture.model.relay.Pending.Relaunched;
-import com.urbanmove.incidents.architecture.model.relay.Pending.Sending;
-import com.urbanmove.incidents.architecture.model.relay.Pending.Waiting;
+import com.urbanmove.incidents.architecture.model.incident.handling.Assigned;
+import com.urbanmove.incidents.architecture.model.incident.handling.Unassigned;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.InProgress;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Incident;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.IncidentReport;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Open;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Rejected;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Resolved;
+import com.urbanmove.incidents.architecture.model.incident.type.IncidentType;
+import com.urbanmove.incidents.architecture.model.incident.type.WithOrder;
+import com.urbanmove.incidents.architecture.model.incident.type.WithoutOrder;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Failed;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Linked;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.MaintenanceRelay;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.NotApplicable;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Queued;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Relaunched;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Sending;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Waiting;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -57,10 +59,10 @@ interface StoredIncidents {
             new Failed(5, ERROR));
 
     static Stream<Incident> all() {
-        Stream<Incident> withoutOrder = everyState(IncidentType.WithoutOrder.MISSING_VEHICLE, new NotApplicable());
-        Stream<Incident> cancelled = closed(report(IncidentType.WithOrder.BREAKDOWN), new NotApplicable());
+        Stream<Incident> withoutOrder = everyState(WithoutOrder.MISSING_VEHICLE, new NotApplicable());
+        Stream<Incident> cancelled = closed(report(WithOrder.BREAKDOWN), new NotApplicable());
         Stream<Incident> withOrder = ACTIVE_RELAYS.stream()
-                .flatMap(relay -> everyState(IncidentType.WithOrder.BREAKDOWN, relay));
+                .flatMap(relay -> everyState(WithOrder.BREAKDOWN, relay));
         return Stream.of(withoutOrder, cancelled, withOrder).flatMap(incidents -> incidents);
     }
 

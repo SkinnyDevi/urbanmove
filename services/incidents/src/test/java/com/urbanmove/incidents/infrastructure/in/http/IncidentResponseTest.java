@@ -18,19 +18,20 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.Open;
-import com.urbanmove.incidents.architecture.model.incident.Incident.Rejected;
-import com.urbanmove.incidents.architecture.model.incident.Incident;
 import com.urbanmove.incidents.architecture.model.incident.IncidentPage;
-import com.urbanmove.incidents.architecture.model.incident.IncidentReport;
-import com.urbanmove.incidents.architecture.model.incident.IncidentType;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.Failed;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.Linked;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.NotApplicable;
-import com.urbanmove.incidents.architecture.model.relay.Pending.Queued;
-import com.urbanmove.incidents.architecture.model.relay.Pending.Relaunched;
-import com.urbanmove.incidents.architecture.model.relay.Pending.Sending;
-import com.urbanmove.incidents.architecture.model.relay.Pending.Waiting;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Incident;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.IncidentReport;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Open;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Rejected;
+import com.urbanmove.incidents.architecture.model.incident.type.WithOrder;
+import com.urbanmove.incidents.architecture.model.incident.type.WithoutOrder;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Failed;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Linked;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.NotApplicable;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Queued;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Relaunched;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Sending;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Waiting;
 import com.urbanmove.incidents.unit.IncidentSamples;
 import java.util.List;
 import java.util.Optional;
@@ -63,7 +64,7 @@ class IncidentResponseTest {
         String started = "\"technicianId\": \"usr-0102\", \"startedAt\": \"2026-11-15T10:31:00.000Z\"";
         String closed = "\"closedAt\": \"2026-11-15T10:32:00.000Z\"";
         String rejection = "\"status\": \"REJECTED\", \"rejectionReason\": \"Duplicate report.\", " + closed;
-        IncidentReport report = report(IncidentType.WithOrder.BREAKDOWN);
+        IncidentReport report = report(WithOrder.BREAKDOWN);
         return Stream.of(
                 arguments(open(relay), "{}"),
                 arguments(inProgress(relay), "{\"status\": \"IN_PROGRESS\", " + started + "}"),
@@ -106,7 +107,7 @@ class IncidentResponseTest {
 
     @Test
     void anAbsentLocationIsOmittedAndTheTimesAreInMilliseconds() {
-        IncidentReport sample = report(IncidentType.WithoutOrder.MISSING_VEHICLE);
+        IncidentReport sample = report(WithoutOrder.MISSING_VEHICLE);
         Incident incident = new Open(
                 new IncidentReport(
                         INCIDENT_ID, sample.vehicle(), sample.userId(), sample.type(), sample.description(),

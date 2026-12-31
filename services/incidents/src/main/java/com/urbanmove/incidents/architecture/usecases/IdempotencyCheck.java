@@ -1,9 +1,9 @@
 package com.urbanmove.incidents.architecture.usecases;
 
-import com.urbanmove.incidents.architecture.model.incident.Incident;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Incident;
 import com.urbanmove.incidents.architecture.ports.out.Lookup;
-import com.urbanmove.incidents.architecture.ports.out.persistence.IdempotencyStore.IdempotencyRecord;
 import com.urbanmove.incidents.architecture.ports.out.persistence.IdempotencyStore;
+import com.urbanmove.incidents.architecture.ports.out.persistence.IdempotencyStore.IdempotencyRecord;
 import com.urbanmove.incidents.architecture.ports.out.persistence.IncidentReader;
 
 /** Decide si una petición es nueva, una repetición o una clave reutilizada. */
@@ -38,15 +38,12 @@ public final class IdempotencyCheck {
     public sealed interface Verdict {
 
         /** Primera vez que se usa la clave. */
-        record New() implements Verdict {
-        }
+        record New() implements Verdict {}
 
         /** Misma petición ya aplicada, con la incidencia en su estado actual. */
-        record Repeated(Incident incident) implements Verdict {
-        }
+        record Repeated(Incident incident) implements Verdict {}
 
         /** La clave pertenece a otra petición. */
-        record KeyReused() implements Verdict {
-        }
+        record KeyReused() implements Verdict {}
     }
 }

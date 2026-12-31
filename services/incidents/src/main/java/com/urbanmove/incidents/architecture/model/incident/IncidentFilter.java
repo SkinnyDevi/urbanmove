@@ -1,6 +1,7 @@
 package com.urbanmove.incidents.architecture.model.incident;
 
 import com.urbanmove.incidents.architecture.model.access.UserId;
+import com.urbanmove.incidents.architecture.model.incident.type.IncidentType;
 import com.urbanmove.incidents.architecture.model.vehicle.VehicleId;
 import com.urbanmove.incidents.architecture.model.vehicle.ZoneId;
 import java.util.Optional;

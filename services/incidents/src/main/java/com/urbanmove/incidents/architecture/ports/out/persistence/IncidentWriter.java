@@ -1,7 +1,7 @@
 package com.urbanmove.incidents.architecture.ports.out.persistence;
 
-import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.Open;
-import com.urbanmove.incidents.architecture.model.incident.Incident;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Incident;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Open;
 import com.urbanmove.incidents.architecture.ports.out.persistence.IdempotencyStore.IdempotencyRecord;
 
 /** Puerto de escritura atómica de una incidencia, su relé y la clave de idempotencia. */
@@ -20,18 +20,14 @@ public interface IncidentWriter {
     }
 
     /** Todo guardado. */
-    record Saved() implements CreateResult, UpdateResult {
-    }
+    record Saved() implements CreateResult, UpdateResult {}
 
     /** La clave de idempotencia ya existía y no se ha guardado nada. */
-    record KeyAlreadyUsed() implements CreateResult, UpdateResult {
-    }
+    record KeyAlreadyUsed() implements CreateResult, UpdateResult {}
 
     /** La incidencia ya no tiene la versión esperada. */
-    record VersionConflict() implements UpdateResult {
-    }
+    record VersionConflict() implements UpdateResult {}
 
     /** Otra escritura simultánea sobre los mismos datos impidió esta; se puede repetir. */
-    record TransientConflict() implements CreateResult, UpdateResult {
-    }
+    record TransientConflict() implements CreateResult, UpdateResult {}
 }

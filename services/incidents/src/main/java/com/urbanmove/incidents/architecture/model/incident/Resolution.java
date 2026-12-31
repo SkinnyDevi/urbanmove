@@ -1,6 +1,6 @@
 package com.urbanmove.incidents.architecture.model.incident;
 
-import com.urbanmove.incidents.architecture.model.ParseResult;
+import com.urbanmove.incidents.architecture.model.parse.ParseResult;
 
 /** Resumen de la solución aplicada. */
 public record Resolution(String value) {

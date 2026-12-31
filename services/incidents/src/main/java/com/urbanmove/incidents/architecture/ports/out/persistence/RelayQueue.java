@@ -1,6 +1,6 @@
 package com.urbanmove.incidents.architecture.ports.out.persistence;
 
-import com.urbanmove.incidents.architecture.model.incident.Incident;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Incident;
 import java.time.Instant;
 import java.util.List;
 
@@ -16,15 +16,12 @@ public interface RelayQueue {
     sealed interface SaveResult {
 
         /** Cambio guardado. */
-        record Saved() implements SaveResult {
-        }
+        record Saved() implements SaveResult {}
 
         /** La incidencia ya no tiene la versión esperada. */
-        record VersionConflict() implements SaveResult {
-        }
+        record VersionConflict() implements SaveResult {}
 
         /** Otra escritura simultánea impidió esta; se puede repetir. */
-        record TransientConflict() implements SaveResult {
-        }
+        record TransientConflict() implements SaveResult {}
     }
 }

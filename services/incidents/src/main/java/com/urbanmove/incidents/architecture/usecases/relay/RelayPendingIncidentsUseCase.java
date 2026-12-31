@@ -1,9 +1,9 @@
 package com.urbanmove.incidents.architecture.usecases.relay;
 
-import com.urbanmove.incidents.architecture.model.incident.Incident.RelayClaim;
-import com.urbanmove.incidents.architecture.model.incident.Incident;
-import com.urbanmove.incidents.architecture.model.incident.IncidentReport;
-import com.urbanmove.incidents.architecture.model.relay.RetryPolicy;
+import com.urbanmove.incidents.architecture.model.incident.RelayClaim;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Incident;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.IncidentReport;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.RetryPolicy;
 import com.urbanmove.incidents.architecture.ports.in.relay.RelayOutcome;
 import com.urbanmove.incidents.architecture.ports.in.relay.RelayPendingIncidents;
 import com.urbanmove.incidents.architecture.ports.in.relay.UnexpectedRelayException;

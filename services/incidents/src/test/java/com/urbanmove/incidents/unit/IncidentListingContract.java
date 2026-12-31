@@ -13,23 +13,25 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.urbanmove.incidents.architecture.model.access.UserId;
-import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.InProgress;
-import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.Open;
-import com.urbanmove.incidents.architecture.model.incident.Handling.Assigned;
-import com.urbanmove.incidents.architecture.model.incident.Handling.Unassigned;
-import com.urbanmove.incidents.architecture.model.incident.Incident.Rejected;
-import com.urbanmove.incidents.architecture.model.incident.Incident.Resolved;
-import com.urbanmove.incidents.architecture.model.incident.Incident;
 import com.urbanmove.incidents.architecture.model.incident.IncidentDescription;
-import com.urbanmove.incidents.architecture.model.incident.IncidentFilter.State;
 import com.urbanmove.incidents.architecture.model.incident.IncidentFilter;
+import com.urbanmove.incidents.architecture.model.incident.IncidentFilter.State;
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
 import com.urbanmove.incidents.architecture.model.incident.IncidentPage;
-import com.urbanmove.incidents.architecture.model.incident.IncidentReport;
-import com.urbanmove.incidents.architecture.model.incident.IncidentType;
-import com.urbanmove.incidents.architecture.model.incident.PageRequest.Limit;
 import com.urbanmove.incidents.architecture.model.incident.PageRequest;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.Linked;
+import com.urbanmove.incidents.architecture.model.incident.PageRequest.Limit;
+import com.urbanmove.incidents.architecture.model.incident.handling.Assigned;
+import com.urbanmove.incidents.architecture.model.incident.handling.Unassigned;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.InProgress;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Incident;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.IncidentReport;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Open;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Rejected;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Resolved;
+import com.urbanmove.incidents.architecture.model.incident.type.IncidentType;
+import com.urbanmove.incidents.architecture.model.incident.type.WithOrder;
+import com.urbanmove.incidents.architecture.model.incident.type.WithoutOrder;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Linked;
 import com.urbanmove.incidents.architecture.model.vehicle.ReportedVehicle;
 import com.urbanmove.incidents.architecture.model.vehicle.VehicleId;
 import com.urbanmove.incidents.architecture.model.vehicle.VehicleType;
@@ -95,7 +97,7 @@ public abstract class IncidentListingContract {
         seed(ListedIncident.at("inc-1", T0).open());
         Incident onVehicle = seed(ListedIncident.at("inc-2", T0).on("veh-2").open());
         Incident inZone = seed(ListedIncident.at("inc-3", T0).in("vegueta").open());
-        IncidentType missing = IncidentType.WithoutOrder.MISSING_VEHICLE;
+        IncidentType missing = WithoutOrder.MISSING_VEHICLE;
         Incident ofType = seed(ListedIncident.at("inc-4", T0).of(missing).open());
         Incident byReporter = seed(ListedIncident.at("inc-5", T0).by(OTHER_USER.userId()).open());
         Incident attended = seed(ListedIncident.at("inc-6", T0).as(State.RESOLVED));
@@ -172,7 +174,7 @@ public abstract class IncidentListingContract {
 
         public static ListedIncident at(String id, Instant reportedAt) {
             return new ListedIncident(
-                    id, reportedAt, USER.userId(), IncidentType.WithOrder.BREAKDOWN, "veh-1", "tafira");
+                    id, reportedAt, USER.userId(), WithOrder.BREAKDOWN, "veh-1", "tafira");
         }
 
         public ListedIncident by(UserId newUserId) {

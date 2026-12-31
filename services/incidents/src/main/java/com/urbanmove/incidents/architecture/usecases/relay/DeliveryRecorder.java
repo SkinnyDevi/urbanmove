@@ -1,14 +1,16 @@
 package com.urbanmove.incidents.architecture.usecases.relay;
 
-import com.urbanmove.incidents.architecture.model.incident.Incident;
-import com.urbanmove.incidents.architecture.model.incident.IncidentReport;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.DeliveryResult;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.NotApplicable;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay;
-import com.urbanmove.incidents.architecture.model.relay.Pending.Sending;
-import com.urbanmove.incidents.architecture.model.relay.Pending.Waiting;
-import com.urbanmove.incidents.architecture.model.relay.Pending;
-import com.urbanmove.incidents.architecture.model.relay.RetryPolicy;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Incident;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.IncidentReport;
+import com.urbanmove.incidents.architecture.model.relay.DeliveryResult;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Failed;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Linked;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.MaintenanceRelay;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.NotApplicable;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Pending;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.RetryPolicy;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Sending;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Waiting;
 import com.urbanmove.incidents.architecture.ports.in.relay.RelayOutcome;
 import com.urbanmove.incidents.architecture.ports.out.Lookup;
 import com.urbanmove.incidents.architecture.ports.out.persistence.IncidentReader;
@@ -53,11 +55,11 @@ final class DeliveryRecorder {
     private static RelayOutcome outcomeOf(
             IncidentReport report, MaintenanceRelay settled, RelayOutcome superseded) {
         return switch (settled) {
-            case MaintenanceRelay.Linked(var orderId, var attempts) ->
+            case Linked(var orderId, var attempts) ->
                     new RelayOutcome.Linked(report.incidentId(), report.correlationId(), attempts, orderId);
             case Waiting(var attempts, var error, var retryAt) -> new RelayOutcome.WillRetry(
                     report.incidentId(), report.correlationId(), attempts, error, retryAt);
-            case MaintenanceRelay.Failed(var attempts, var error) ->
+            case Failed(var attempts, var error) ->
                     new RelayOutcome.Failed(report.incidentId(), report.correlationId(), attempts, error);
             case Pending ignored -> superseded;
             case NotApplicable ignored -> superseded;

@@ -7,7 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.urbanmove.incidents.infrastructure.http.BrokenServer.Ending;
 import com.urbanmove.incidents.infrastructure.http.StubServer.StubReply;
-import com.urbanmove.incidents.infrastructure.http.TimedHttpClient.HttpReply;
+import com.urbanmove.incidents.infrastructure.http.reply.HttpReply;
+import com.urbanmove.incidents.infrastructure.http.reply.NoReply;
+import com.urbanmove.incidents.infrastructure.http.reply.Received;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -48,7 +50,7 @@ class TimedHttpClientTest {
         String body = status == 204 ? "" : "ñandú";
         Map<String, String> elsewhere = Map.of("Location", "/elsewhere");
         try (StubServer server = new StubServer(request -> new StubReply(status, elsewhere, body))) {
-            assertEquals(new HttpReply.Received(status, body), patient.send(get(server.url())));
+            assertEquals(new Received(status, body), patient.send(get(server.url())));
             assertEquals(1, server.requests().size());
             assertEquals(List.of(), server.requests().getFirst().header("Upgrade"));
         }
@@ -59,7 +61,7 @@ class TimedHttpClientTest {
     void aReplyThatNeverEndsIsAbandonedInTimeClosingItsConnection(String partialReply) throws Exception {
         try (BrokenServer server = new BrokenServer(partialReply, Ending.SILENCE)) {
             long start = System.nanoTime();
-            assertEquals(new HttpReply.NoReply("no complete reply in 500 ms"), hasty.send(get(server.url())));
+            assertEquals(new NoReply("no complete reply in 500 ms"), hasty.send(get(server.url())));
             Duration elapsed = Duration.ofNanos(System.nanoTime() - start);
             assertTrue(elapsed.compareTo(SHORT) >= 0, elapsed::toString);
             assertTrue(elapsed.compareTo(SHORT.plusSeconds(2)) < 0, elapsed::toString);
@@ -72,8 +74,8 @@ class TimedHttpClientTest {
     @ValueSource(strings = {"", "HTTP/1.1 200 OK\r\nContent-", HALF_BODY})
     void aConnectionCutByTheServerIsNotRepeated(String partialReply) throws Exception {
         try (BrokenServer server = new BrokenServer(partialReply, Ending.CUT)) {
-            assertInstanceOf(HttpReply.NoReply.class, patient.send(get(server.url())));
-            assertInstanceOf(HttpReply.NoReply.class, patient.send(post(server.url())));
+            assertInstanceOf(NoReply.class, patient.send(get(server.url())));
+            assertInstanceOf(NoReply.class, patient.send(post(server.url())));
             assertEquals(2, server.requests());
         }
     }
@@ -83,7 +85,7 @@ class TimedHttpClientTest {
         BrokenServer server = new BrokenServer("", Ending.CUT);
         server.close();
         HttpReply reply = patient.send(get(server.url()));
-        assertTrue(assertInstanceOf(HttpReply.NoReply.class, reply).reason().contains("ConnectException"));
+        assertTrue(assertInstanceOf(NoReply.class, reply).reason().contains("ConnectException"));
     }
 
     @Test
@@ -91,9 +93,9 @@ class TimedHttpClientTest {
         try (BrokenServer server = new BrokenServer("", Ending.SILENCE)) {
             HttpRequest request = get(server.url());
             assertEquals(
-                    new HttpReply.NoReply("no complete reply in 400 ms"),
+                    new NoReply("no complete reply in 400 ms"),
                     patient.send(request, Duration.ofMillis(400)));
-            assertEquals(new HttpReply.NoReply("no complete reply in 500 ms"), hasty.send(request, Duration.ofDays(1)));
+            assertEquals(new NoReply("no complete reply in 500 ms"), hasty.send(request, Duration.ofDays(1)));
             assertEquals(2, server.requests());
         }
     }
@@ -103,7 +105,7 @@ class TimedHttpClientTest {
     void nothingIsSentWithoutTimeLeft(long nanos) throws Exception {
         try (BrokenServer server = new BrokenServer("", Ending.SILENCE)) {
             assertEquals(
-                    new HttpReply.NoReply("no time left to call"),
+                    new NoReply("no time left to call"),
                     patient.send(get(server.url()), Duration.ofNanos(nanos)));
             assertEquals(0, server.requests());
         }
@@ -115,7 +117,7 @@ class TimedHttpClientTest {
         try (BrokenServer server = new BrokenServer(HALF_BODY, Ending.SILENCE, caller::interrupt)) {
             HttpReply reply = patient.send(get(server.url()));
             assertTrue(Thread.interrupted());
-            assertEquals(new HttpReply.NoReply("interrupted"), reply);
+            assertEquals(new NoReply("interrupted"), reply);
             assertTrue(server.clientClosed(1));
         }
     }
@@ -136,7 +138,7 @@ class TimedHttpClientTest {
             List<SocketChannel> others = fillQueueOf(server);
             URI url = URI.create("http://127.0.0.1:" + server.getLocalPort() + "/");
             TimedHttpClient client = new TimedHttpClient(Duration.ofMillis(200));
-            assertInstanceOf(HttpReply.NoReply.class, client.send(HttpRequest.newBuilder(url).build()));
+            assertInstanceOf(NoReply.class, client.send(HttpRequest.newBuilder(url).build()));
             for (SocketChannel ignored : others) {
                 server.accept().close();
             }
@@ -155,10 +157,10 @@ class TimedHttpClientTest {
             assertTrue(received.await(10, TimeUnit.SECONDS));
             long start = System.nanoTime();
             patient.close();
-            assertInstanceOf(HttpReply.NoReply.class, reply.get(10, TimeUnit.SECONDS));
+            assertInstanceOf(NoReply.class, reply.get(10, TimeUnit.SECONDS));
             assertTrue(System.nanoTime() - start < Duration.ofSeconds(1).toNanos());
             assertTrue(server.clientClosed(1));
-            assertInstanceOf(HttpReply.NoReply.class, patient.send(request));
+            assertInstanceOf(NoReply.class, patient.send(request));
             assertEquals(1, server.requests());
         }
     }

@@ -18,16 +18,16 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import ch.qos.logback.classic.Level;
-import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.Open;
-import com.urbanmove.incidents.architecture.model.incident.IncidentType;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.Failed;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.Linked;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay;
-import com.urbanmove.incidents.architecture.model.relay.Pending.Queued;
-import com.urbanmove.incidents.architecture.model.relay.Pending.Relaunched;
-import com.urbanmove.incidents.architecture.model.relay.Pending.Sending;
-import com.urbanmove.incidents.architecture.model.relay.Pending.Waiting;
-import com.urbanmove.incidents.architecture.model.relay.Pending;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Open;
+import com.urbanmove.incidents.architecture.model.incident.type.WithoutOrder;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Failed;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Linked;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.MaintenanceRelay;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Pending;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Queued;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Relaunched;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Sending;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Waiting;
 import com.urbanmove.incidents.architecture.ports.out.persistence.IdempotencyStore.IdempotencyRecord;
 import com.urbanmove.incidents.architecture.ports.out.persistence.IncidentWriter;
 import com.urbanmove.incidents.architecture.ports.out.persistence.RelayQueue.SaveResult;
@@ -77,7 +77,7 @@ class TransactionsTest {
 
         @Test
         void creatingWithoutOrderWritesNoRelay() {
-            writer.create(Open.from(report(IncidentType.WithoutOrder.MISSING_VEHICLE)), KEY);
+            writer.create(Open.from(report(WithoutOrder.MISSING_VEHICLE)), KEY);
             assertOnlyTransaction(PUT_KEY, PUT_INCIDENT);
         }
 

@@ -7,8 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.urbanmove.incidents.architecture.model.ParseResult;
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
+import com.urbanmove.incidents.architecture.model.parse.Invalid;
+import com.urbanmove.incidents.architecture.model.parse.Valid;
 import com.urbanmove.incidents.infrastructure.out.persistence.SortKey.ListCursor;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -24,7 +25,7 @@ class SortKeyTest {
 
     @Test
     void anIssuedCursorIsDecodedToTheSamePosition() {
-        assertEquals(new ParseResult.Valid<>(CURSOR), ListCursor.decode(CURSOR.encode()));
+        assertEquals(new Valid<>(CURSOR), ListCursor.decode(CURSOR.encode()));
         assertTrue(CURSOR.encode().matches("[A-Za-z0-9_-]+"));
     }
 
@@ -84,7 +85,7 @@ class SortKeyTest {
     }
 
     private static void assertInvalid(String cursor) {
-        assertInstanceOf(ParseResult.Invalid.class, ListCursor.decode(cursor), cursor);
+        assertInstanceOf(Invalid.class, ListCursor.decode(cursor), cursor);
     }
 
     private static String encode(String text) {

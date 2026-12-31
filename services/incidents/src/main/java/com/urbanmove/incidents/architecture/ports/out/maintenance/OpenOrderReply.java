@@ -10,14 +10,11 @@ public sealed interface OpenOrderReply permits
         MaintenanceFailure {
 
     /** Orden creada, ahora o en un envío anterior con la misma clave. */
-    record OrderOpened(MaintenanceOrderId orderId) implements OpenOrderReply {
-    }
+    record OrderOpened(MaintenanceOrderId orderId) implements OpenOrderReply {}
 
     /** El vehículo ya tenía esta orden activa. */
-    record ActiveOrder(MaintenanceOrderId orderId) implements OpenOrderReply {
-    }
+    record ActiveOrder(MaintenanceOrderId orderId) implements OpenOrderReply {}
 
     /** El vehículo ya tenía una orden activa, pero la respuesta no dice cuál. */
-    record ActiveOrderUnidentified() implements OpenOrderReply {
-    }
+    record ActiveOrderUnidentified() implements OpenOrderReply {}
 }

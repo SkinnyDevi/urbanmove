@@ -1,6 +1,8 @@
 package com.urbanmove.incidents.architecture.model.incident;
 
-import com.urbanmove.incidents.architecture.model.ParseResult;
+import com.urbanmove.incidents.architecture.model.parse.Invalid;
+import com.urbanmove.incidents.architecture.model.parse.ParseResult;
+import com.urbanmove.incidents.architecture.model.parse.Valid;
 import java.util.regex.Pattern;
 
 /** Identificador de una incidencia (`inc-...`). */
@@ -18,8 +20,8 @@ public record IncidentId(String value) {
 
     private static ParseResult<String> validate(String raw) {
         if (raw == null || !PATTERN.matcher(raw).matches()) {
-            return new ParseResult.Invalid<>("must match " + PATTERN);
+            return new Invalid<>("must match " + PATTERN);
         }
-        return new ParseResult.Valid<>(raw);
+        return new Valid<>(raw);
     }
 }

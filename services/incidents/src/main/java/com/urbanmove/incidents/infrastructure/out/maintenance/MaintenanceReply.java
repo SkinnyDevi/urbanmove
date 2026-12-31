@@ -1,19 +1,21 @@
 package com.urbanmove.incidents.infrastructure.out.maintenance;
 
-import com.urbanmove.incidents.architecture.model.ParseResult;
+import com.urbanmove.incidents.architecture.model.parse.Invalid;
+import com.urbanmove.incidents.architecture.model.parse.ParseResult;
+import com.urbanmove.incidents.architecture.model.parse.Valid;
 import com.urbanmove.incidents.architecture.model.relay.MaintenanceOrderId;
 import com.urbanmove.incidents.architecture.ports.out.maintenance.ActiveOrderReply;
 import com.urbanmove.incidents.architecture.ports.out.maintenance.MaintenanceFailure;
 import com.urbanmove.incidents.architecture.ports.out.maintenance.OpenOrderReply;
 import com.urbanmove.incidents.infrastructure.http.JsonObject;
-import com.urbanmove.incidents.infrastructure.http.TimedHttpClient.HttpReply;
+import com.urbanmove.incidents.infrastructure.http.reply.Received;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.List;
 import java.util.Optional;
 
 /** Respuesta de `maintenance`, que significa una cosa u otra según lo que se le pidió. */
-record MaintenanceReply(HttpReply.Received reply) {
+record MaintenanceReply(Received reply) {
 
     private static final int OK = 200;
     private static final int CREATED = 201;
@@ -107,10 +109,10 @@ record MaintenanceReply(HttpReply.Received reply) {
         try {
             String reference = new URI(raw).toString();
             return reference.isEmpty()
-                    ? new ParseResult.Invalid<>("must not be empty")
-                    : new ParseResult.Valid<>(reference);
+                    ? new Invalid<>("must not be empty")
+                    : new Valid<>(reference);
         } catch (URISyntaxException invalid) {
-            return new ParseResult.Invalid<>("must be a URI reference");
+            return new Invalid<>("must be a URI reference");
         }
     }
 }

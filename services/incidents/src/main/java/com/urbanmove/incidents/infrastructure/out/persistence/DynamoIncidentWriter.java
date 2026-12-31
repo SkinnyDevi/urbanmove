@@ -1,8 +1,8 @@
 package com.urbanmove.incidents.infrastructure.out.persistence;
 
-import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.Open;
-import com.urbanmove.incidents.architecture.model.incident.Incident;
-import com.urbanmove.incidents.architecture.model.relay.Pending;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Incident;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Open;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Pending;
 import com.urbanmove.incidents.architecture.ports.out.persistence.IdempotencyStore.IdempotencyRecord;
 import com.urbanmove.incidents.architecture.ports.out.persistence.IncidentWriter;
 import com.urbanmove.incidents.infrastructure.out.persistence.TableWrites.GuardedWrite;

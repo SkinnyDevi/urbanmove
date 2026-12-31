@@ -9,18 +9,19 @@ import static com.urbanmove.incidents.unit.IncidentSamples.VEHICLE;
 import static com.urbanmove.incidents.unit.IncidentSamples.report;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-import com.urbanmove.incidents.architecture.model.access.Caller;
 import com.urbanmove.incidents.architecture.model.access.Role;
 import com.urbanmove.incidents.architecture.model.access.RoleSet;
 import com.urbanmove.incidents.architecture.model.access.ServiceId;
 import com.urbanmove.incidents.architecture.model.access.UserId;
-import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.Open;
+import com.urbanmove.incidents.architecture.model.access.caller.Caller;
+import com.urbanmove.incidents.architecture.model.access.caller.ServiceCaller;
 import com.urbanmove.incidents.architecture.model.incident.IncidentFilter;
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
 import com.urbanmove.incidents.architecture.model.incident.IncidentPage;
-import com.urbanmove.incidents.architecture.model.incident.IncidentType;
-import com.urbanmove.incidents.architecture.model.incident.PageRequest.Limit;
 import com.urbanmove.incidents.architecture.model.incident.PageRequest;
+import com.urbanmove.incidents.architecture.model.incident.PageRequest.Limit;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Open;
+import com.urbanmove.incidents.architecture.model.incident.type.WithOrder;
 import com.urbanmove.incidents.architecture.ports.in.incident.GetIncident;
 import com.urbanmove.incidents.architecture.ports.in.incident.ListIncidents;
 import com.urbanmove.incidents.architecture.usecases.incident.GetIncidentUseCase;
@@ -35,8 +36,8 @@ import org.junit.jupiter.api.Test;
 class ReadIncidentsUseCasesTest {
 
     private static final Caller SERVICE =
-            new Caller.Service(new ServiceId("svc-incidents"), RoleSet.of(Role.ADMIN));
-    private static final Open INCIDENT = Open.from(report(IncidentType.WithOrder.BREAKDOWN));
+            new ServiceCaller(new ServiceId("svc-incidents"), RoleSet.of(Role.ADMIN));
+    private static final Open INCIDENT = Open.from(report(WithOrder.BREAKDOWN));
     private static final PageRequest FIRST_PAGE = new PageRequest(new Limit(50), Optional.empty());
 
     private final InMemoryIncidentStore store = new InMemoryIncidentStore();
@@ -93,7 +94,7 @@ class ReadIncidentsUseCasesTest {
     @Test
     void narrowingToTheOwnerKeepsTheOtherFilters() {
         IncidentFilter vandalism = new IncidentFilter(
-                Set.of(IncidentFilter.State.OPEN), Optional.of(IncidentType.WithOrder.VANDALISM),
+                Set.of(IncidentFilter.State.OPEN), Optional.of(WithOrder.VANDALISM),
                 Optional.of(VEHICLE.vehicleId()), Optional.of(VEHICLE.zoneId()), Optional.empty(),
                 Optional.of(TECHNICIAN.userId()));
         assertEquals(

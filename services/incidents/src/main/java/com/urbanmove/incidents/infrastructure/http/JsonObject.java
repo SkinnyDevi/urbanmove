@@ -5,7 +5,9 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectReader;
 import com.fasterxml.jackson.databind.json.JsonMapper;
-import com.urbanmove.incidents.architecture.model.ParseResult;
+import com.urbanmove.incidents.architecture.model.parse.Invalid;
+import com.urbanmove.incidents.architecture.model.parse.ParseResult;
+import com.urbanmove.incidents.architecture.model.parse.Valid;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -35,8 +37,8 @@ public record JsonObject(JsonNode node) {
             return Optional.empty();
         }
         return switch (parser.apply(value.textValue())) {
-            case ParseResult.Valid<T>(var parsed) -> Optional.of(parsed);
-            case ParseResult.Invalid<T> ignored -> Optional.empty();
+            case Valid<T>(var parsed) -> Optional.of(parsed);
+            case Invalid<T> ignored -> Optional.empty();
         };
     }
 

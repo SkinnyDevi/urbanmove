@@ -8,12 +8,14 @@ import com.nimbusds.jose.proc.SingleKeyJWSKeySelector;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.proc.DefaultJWTClaimsVerifier;
 import com.nimbusds.jwt.proc.DefaultJWTProcessor;
-import com.urbanmove.incidents.architecture.model.ParseResult;
-import com.urbanmove.incidents.architecture.model.access.Caller;
 import com.urbanmove.incidents.architecture.model.access.Role;
 import com.urbanmove.incidents.architecture.model.access.RoleSet;
 import com.urbanmove.incidents.architecture.model.access.ServiceId;
 import com.urbanmove.incidents.architecture.model.access.UserId;
+import com.urbanmove.incidents.architecture.model.access.caller.Caller;
+import com.urbanmove.incidents.architecture.model.access.caller.HumanCaller;
+import com.urbanmove.incidents.architecture.model.access.caller.ServiceCaller;
+import com.urbanmove.incidents.architecture.model.parse.Valid;
 import com.urbanmove.incidents.infrastructure.security.JwtSecret;
 import java.text.ParseException;
 import java.time.Clock;
@@ -47,11 +49,11 @@ public final class TokenVerifier {
     }
 
     private static TokenVerification verificationOf(String subject, Set<Role> roles) {
-        if (UserId.parse(subject) instanceof ParseResult.Valid<UserId>(var userId)) {
-            return withRoles(roles, granted -> new Caller.Human(userId, granted));
+        if (UserId.parse(subject) instanceof Valid<UserId>(var userId)) {
+            return withRoles(roles, granted -> new HumanCaller(userId, granted));
         }
-        if (ServiceId.parse(subject) instanceof ParseResult.Valid<ServiceId>(var serviceId)) {
-            return withRoles(roles, granted -> new Caller.Service(serviceId, granted));
+        if (ServiceId.parse(subject) instanceof Valid<ServiceId>(var serviceId)) {
+            return withRoles(roles, granted -> new ServiceCaller(serviceId, granted));
         }
         return new TokenVerification.Rejected();
     }
@@ -78,16 +80,13 @@ public final class TokenVerifier {
     sealed interface TokenVerification {
 
         /** Token válido de alguien con al menos un rol oficial. */
-        record Authenticated(Caller caller) implements TokenVerification {
-        }
+        record Authenticated(Caller caller) implements TokenVerification {}
 
         /** Token válido, pero sin ningún rol oficial. */
-        record WithoutRole() implements TokenVerification {
-        }
+        record WithoutRole() implements TokenVerification {}
 
         /** Token que no identifica a nadie. */
-        record Rejected() implements TokenVerification {
-        }
+        record Rejected() implements TokenVerification {}
     }
 
     /** Token recibido en la cabecera `Authorization`. */

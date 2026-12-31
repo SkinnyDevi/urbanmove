@@ -212,7 +212,7 @@ Todas las operaciones `POST` exigen `Idempotency-Key` (UUID).
 | Conflictos entre transacciones | 4 intentos con 20–100 ms de pausa | `TransactionRunner` |
 | Peticiones y relé en curso al cerrar | 8 s | `RelayScheduler.SweepTiming.standard` |
 
-Con 5 intentos, la cuarta espera llega como mucho a 240 s, así que el tope de 5 min no se alcanza con la política actual. Los reintentos del relé son una decisión de negocio (cuándo se da por fallido y qué ve el usuario), por eso `RetryPolicy` está en `architecture/model/relay`; los de `availability` son técnicos y están en su adaptador.
+Con 5 intentos, la cuarta espera llega como mucho a 240 s, así que el tope de 5 min no se alcanza con la política actual. Los reintentos del relé son una decisión de negocio (cuándo se da por fallido y qué ve el usuario), por eso `RetryPolicy` está en `architecture/model/relay/lifecycle`; los de `availability` son técnicos y están en su adaptador.
 
 ---
 
@@ -244,7 +244,7 @@ Las fechas de los índices son UTC con milisegundos y longitud fija, para que el
 
 | Zona / Paquete | Contenido |
 |---|---|
-| `architecture/model/` | `incident/` (jerarquía `Incident`), `relay/` (jerarquía `MaintenanceRelay` y `RetryPolicy`), `vehicle/` y `access/` (`Caller`, `Permission`) |
+| `architecture/model/` | `incident/` (con la jerarquía `Incident` en `lifecycle/`), `relay/` (con `MaintenanceRelay` y `RetryPolicy` en `lifecycle/`), `vehicle/`, `access/` (`Permission` y, en `caller/`, `Caller`) y `parse/` |
 | `architecture/ports/in/`, `usecases/` | `incident/` (reportar, consultar y listar), `action/` (acciones del técnico) y `relay/` (enviar los pendientes) |
 | `architecture/ports/out/` | `persistence/` (`IncidentReader`, `IncidentWriter`, `RelayQueue`, `IdempotencyStore`), `availability/` (`VehicleCatalog`) y `maintenance/` (`MaintenanceOrders`) |
 | `infrastructure/in/` | `http/` (API Javalin y verificación del JWT entrante) y `scheduling/` (barrido periódico del relé) |

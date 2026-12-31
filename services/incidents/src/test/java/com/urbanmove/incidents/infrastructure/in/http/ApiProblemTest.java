@@ -1,6 +1,6 @@
 package com.urbanmove.incidents.infrastructure.in.http;
 
-import static com.urbanmove.incidents.architecture.model.incident.IncidentType.WithoutOrder.MISSING_VEHICLE;
+import static com.urbanmove.incidents.architecture.model.incident.type.WithoutOrder.MISSING_VEHICLE;
 import static com.urbanmove.incidents.unit.IncidentSamples.CORRELATION_ID;
 import static com.urbanmove.incidents.unit.IncidentSamples.ERROR;
 import static com.urbanmove.incidents.unit.IncidentSamples.INCIDENT_ID;
@@ -17,20 +17,25 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.urbanmove.incidents.architecture.model.TransitionResult;
-import com.urbanmove.incidents.architecture.model.incident.ActionRejection;
-import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.Open;
-import com.urbanmove.incidents.architecture.model.incident.Incident;
-import com.urbanmove.incidents.architecture.model.incident.IncidentAction;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.Failed;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.Linked;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.NotApplicable;
-import com.urbanmove.incidents.architecture.model.relay.Pending.Queued;
+import com.urbanmove.incidents.architecture.model.incident.action.IncidentAction;
+import com.urbanmove.incidents.architecture.model.incident.action.RejectAction;
+import com.urbanmove.incidents.architecture.model.incident.action.ResolveAction;
+import com.urbanmove.incidents.architecture.model.incident.action.RetryRelayAction;
+import com.urbanmove.incidents.architecture.model.incident.action.StartAction;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.ActionRejection;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Incident;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Open;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Failed;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Linked;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.NotApplicable;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Queued;
 import com.urbanmove.incidents.architecture.model.vehicle.VehicleId;
 import com.urbanmove.incidents.architecture.ports.in.action.PerformIncidentAction;
 import com.urbanmove.incidents.architecture.ports.in.incident.GetIncident;
 import com.urbanmove.incidents.architecture.ports.in.incident.ReportIncident;
 import com.urbanmove.incidents.infrastructure.http.RawHttp;
 import com.urbanmove.incidents.infrastructure.in.http.Call.Operations;
+import com.urbanmove.incidents.infrastructure.in.http.answer.ApiProblem;
 import com.urbanmove.incidents.infrastructure.logging.CapturedLogs;
 import com.urbanmove.incidents.unit.IncidentSamples;
 import io.javalin.http.HttpStatus;
@@ -102,21 +107,21 @@ class ApiProblemTest extends ApiScenario {
         Incident linked = open(new Linked(IncidentSamples.ORDER_ID, 1));
         String retry = "Cannot perform action 'RETRY_RELAY' on ";
         return Stream.of(
-                arguments(linked, new IncidentAction.Resolve(IncidentSamples.RESOLUTION), "OPEN", "RESOLVE",
+                arguments(linked, new ResolveAction(IncidentSamples.RESOLUTION), "OPEN", "RESOLVE",
                         "Cannot perform action 'RESOLVE' on incident inc-0089 in state OPEN."),
-                arguments(inProgress(new Queued(T0)), new IncidentAction.Start(), "IN_PROGRESS", "START",
+                arguments(inProgress(new Queued(T0)), new StartAction(), "IN_PROGRESS", "START",
                         "Cannot perform action 'START' on incident inc-0089 in state IN_PROGRESS."),
-                arguments(resolved(new Failed(5, ERROR)), new IncidentAction.Reject(IncidentSamples.REASON),
+                arguments(resolved(new Failed(5, ERROR)), new RejectAction(IncidentSamples.REASON),
                         "RESOLVED", "REJECT", "Cannot perform action 'REJECT' on incident inc-0089 in state RESOLVED."),
-                arguments(resolved(new Linked(ORDER_ID, 1)), new IncidentAction.RetryRelay(), "RESOLVED", "RETRY_RELAY",
+                arguments(resolved(new Linked(ORDER_ID, 1)), new RetryRelayAction(), "RESOLVED", "RETRY_RELAY",
                         retry + "closed incident inc-0089 in state RESOLVED."),
-                arguments(rejected(new Failed(5, ERROR)), new IncidentAction.RetryRelay(), "REJECTED", "RETRY_RELAY",
+                arguments(rejected(new Failed(5, ERROR)), new RetryRelayAction(), "REJECTED", "RETRY_RELAY",
                         retry + "closed incident inc-0089 in state REJECTED."),
-                arguments(linked, new IncidentAction.RetryRelay(), "LINKED", "RETRY_RELAY",
+                arguments(linked, new RetryRelayAction(), "LINKED", "RETRY_RELAY",
                         retry + "incident inc-0089 while maintenanceRelayStatus is LINKED."),
-                arguments(open(new Queued(T0)), new IncidentAction.RetryRelay(), "PENDING", "RETRY_RELAY",
+                arguments(open(new Queued(T0)), new RetryRelayAction(), "PENDING", "RETRY_RELAY",
                         retry + "incident inc-0089 while maintenanceRelayStatus is PENDING."),
-                arguments(new Open(report(MISSING_VEHICLE), new NotApplicable(), 1), new IncidentAction.RetryRelay(),
+                arguments(new Open(report(MISSING_VEHICLE), new NotApplicable(), 1), new RetryRelayAction(),
                         "NOT_APPLICABLE", "RETRY_RELAY",
                         retry + "incident inc-0089 while maintenanceRelayStatus is NOT_APPLICABLE."));
     }

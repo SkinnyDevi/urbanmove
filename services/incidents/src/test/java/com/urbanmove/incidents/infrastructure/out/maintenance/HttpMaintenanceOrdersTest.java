@@ -20,20 +20,21 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nimbusds.jwt.SignedJWT;
-import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.Open;
-import com.urbanmove.incidents.architecture.model.incident.Incident.RelayClaim;
-import com.urbanmove.incidents.architecture.model.incident.IncidentType;
 import com.urbanmove.incidents.architecture.model.incident.MaintenanceOrderRequest;
+import com.urbanmove.incidents.architecture.model.incident.RelayClaim;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Open;
+import com.urbanmove.incidents.architecture.model.incident.type.IncidentType;
+import com.urbanmove.incidents.architecture.model.incident.type.WithOrder;
 import com.urbanmove.incidents.architecture.model.relay.MaintenanceOrderId;
 import com.urbanmove.incidents.architecture.ports.out.maintenance.ActiveOrderReply;
 import com.urbanmove.incidents.architecture.ports.out.maintenance.MaintenanceFailure;
 import com.urbanmove.incidents.architecture.ports.out.maintenance.OpenOrderReply;
-import com.urbanmove.incidents.infrastructure.http.BrokenServer.Ending;
 import com.urbanmove.incidents.infrastructure.http.BrokenServer;
+import com.urbanmove.incidents.infrastructure.http.BrokenServer.Ending;
 import com.urbanmove.incidents.infrastructure.http.ServiceUrl;
+import com.urbanmove.incidents.infrastructure.http.StubServer;
 import com.urbanmove.incidents.infrastructure.http.StubServer.ReceivedRequest;
 import com.urbanmove.incidents.infrastructure.http.StubServer.StubReply;
-import com.urbanmove.incidents.infrastructure.http.StubServer;
 import com.urbanmove.incidents.infrastructure.http.TimedHttpClient;
 import com.urbanmove.incidents.infrastructure.security.JwtSecret;
 import com.urbanmove.incidents.infrastructure.security.ServiceTokenIssuer;
@@ -180,7 +181,7 @@ class HttpMaintenanceOrdersTest {
 
         @ParameterizedTest
         @CsvSource({"BREAKDOWN, BREAKDOWN", "LOCK_ISSUE, BREAKDOWN", "VANDALISM, VANDALISM"})
-        void anOrderIsOpenedWithTheDataOfTheIncident(IncidentType.WithOrder type, String reason) throws Exception {
+        void anOrderIsOpenedWithTheDataOfTheIncident(WithOrder type, String reason) throws Exception {
             MaintenanceOrderRequest request = MaintenanceAdapter.requestFor(type, "Freno \"roto\" \uD83D\uDEB2\n");
             adapter.orders().open(request, CORRELATION_ID);
             ReceivedRequest received = onlyRequest();
@@ -199,7 +200,7 @@ class HttpMaintenanceOrdersTest {
         @Test
         void theLongestDescriptionStillFitsInTheContract() {
             adapter.orders().open(
-                    MaintenanceAdapter.requestFor(IncidentType.WithOrder.BREAKDOWN, "ñ".repeat(1_000)), CORRELATION_ID);
+                    MaintenanceAdapter.requestFor(WithOrder.BREAKDOWN, "ñ".repeat(1_000)), CORRELATION_ID);
             MAINTENANCE.assertAccepts(onlyRequest());
         }
 
@@ -250,7 +251,7 @@ class HttpMaintenanceOrdersTest {
         }
 
         OpenOrderReply open() {
-            return orders.open(requestFor(IncidentType.WithOrder.BREAKDOWN, "Broken."), CORRELATION_ID);
+            return orders.open(requestFor(WithOrder.BREAKDOWN, "Broken."), CORRELATION_ID);
         }
 
         ActiveOrderReply findActive() {

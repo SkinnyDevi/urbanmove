@@ -4,16 +4,16 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.urbanmove.incidents.architecture.model.access.UserId;
-import com.urbanmove.incidents.architecture.model.incident.IncidentFilter.State;
 import com.urbanmove.incidents.architecture.model.incident.IncidentFilter;
+import com.urbanmove.incidents.architecture.model.incident.IncidentFilter.State;
 import com.urbanmove.incidents.architecture.model.incident.IncidentPage;
-import com.urbanmove.incidents.architecture.model.incident.IncidentType;
-import com.urbanmove.incidents.architecture.model.incident.PageRequest.Limit;
 import com.urbanmove.incidents.architecture.model.incident.PageRequest;
+import com.urbanmove.incidents.architecture.model.incident.PageRequest.Limit;
+import com.urbanmove.incidents.architecture.model.incident.type.WithoutOrder;
 import com.urbanmove.incidents.architecture.model.vehicle.VehicleId;
 import com.urbanmove.incidents.architecture.model.vehicle.ZoneId;
 import com.urbanmove.incidents.architecture.ports.in.incident.ListIncidents;
-import com.urbanmove.incidents.infrastructure.in.http.Parsed.FieldError;
+import com.urbanmove.incidents.infrastructure.in.http.parsing.Parsed.FieldError;
 import com.urbanmove.incidents.unit.IncidentListingContract.Filters;
 import java.util.ArrayList;
 import java.util.List;
@@ -45,7 +45,7 @@ class QueryParserTest extends ApiScenario {
     void everyFilterReachesTheUseCase() {
         IncidentFilter expected = new IncidentFilter(
                 Set.of(State.OPEN, State.REJECTED),
-                Optional.of(IncidentType.WithoutOrder.MISSING_VEHICLE),
+                Optional.of(WithoutOrder.MISSING_VEHICLE),
                 Optional.of(new VehicleId("veh-1")),
                 Optional.of(new ZoneId("tafira")),
                 Optional.of(new UserId("usr-1")),

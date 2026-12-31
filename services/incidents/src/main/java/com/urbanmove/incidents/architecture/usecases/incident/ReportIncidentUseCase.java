@@ -1,20 +1,20 @@
 package com.urbanmove.incidents.architecture.usecases.incident;
 
-import com.urbanmove.incidents.architecture.model.access.Caller;
 import com.urbanmove.incidents.architecture.model.access.Permission;
 import com.urbanmove.incidents.architecture.model.access.UserId;
-import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.Open;
+import com.urbanmove.incidents.architecture.model.access.caller.HumanCaller;
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
-import com.urbanmove.incidents.architecture.model.incident.IncidentReport;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.IncidentReport;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Open;
 import com.urbanmove.incidents.architecture.model.vehicle.ReportedVehicle;
 import com.urbanmove.incidents.architecture.ports.in.incident.ReportIncident;
-import com.urbanmove.incidents.architecture.ports.out.availability.VehicleCatalog.VehicleLookup;
 import com.urbanmove.incidents.architecture.ports.out.availability.VehicleCatalog;
+import com.urbanmove.incidents.architecture.ports.out.availability.VehicleCatalog.VehicleLookup;
 import com.urbanmove.incidents.architecture.ports.out.persistence.IdempotencyStore;
 import com.urbanmove.incidents.architecture.ports.out.persistence.IncidentReader;
 import com.urbanmove.incidents.architecture.ports.out.persistence.IncidentWriter;
-import com.urbanmove.incidents.architecture.usecases.IdempotencyCheck.Verdict;
 import com.urbanmove.incidents.architecture.usecases.IdempotencyCheck;
+import com.urbanmove.incidents.architecture.usecases.IdempotencyCheck.Verdict;
 import com.urbanmove.incidents.architecture.usecases.IdempotentRequest;
 import java.time.Clock;
 import java.util.Objects;
@@ -50,7 +50,7 @@ public final class ReportIncidentUseCase implements ReportIncident {
 
     @Override
     public Outcome execute(Command command) {
-        if (!(command.caller() instanceof Caller.Human human) || !human.can(Permission.REPORT)) {
+        if (!(command.caller() instanceof HumanCaller human) || !human.can(Permission.REPORT)) {
             return new Outcome.Forbidden();
         }
         IdempotentRequest request = requestOf(human.userId(), command);

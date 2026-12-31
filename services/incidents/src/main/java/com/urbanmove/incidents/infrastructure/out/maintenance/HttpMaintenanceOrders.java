@@ -10,8 +10,10 @@ import com.urbanmove.incidents.architecture.ports.out.maintenance.MaintenanceFai
 import com.urbanmove.incidents.architecture.ports.out.maintenance.MaintenanceOrders;
 import com.urbanmove.incidents.architecture.ports.out.maintenance.OpenOrderReply;
 import com.urbanmove.incidents.infrastructure.http.ServiceUrl;
-import com.urbanmove.incidents.infrastructure.http.TimedHttpClient.HttpReply;
 import com.urbanmove.incidents.infrastructure.http.TimedHttpClient;
+import com.urbanmove.incidents.infrastructure.http.reply.HttpReply;
+import com.urbanmove.incidents.infrastructure.http.reply.NoReply;
+import com.urbanmove.incidents.infrastructure.http.reply.Received;
 import com.urbanmove.incidents.infrastructure.logging.CorrelationScope;
 import com.urbanmove.incidents.infrastructure.security.ServiceTokenIssuer;
 import java.net.http.HttpRequest;
@@ -73,15 +75,15 @@ public final class HttpMaintenanceOrders implements MaintenanceOrders {
 
     private static OpenOrderReply toOpenOrderReply(HttpReply reply) {
         return switch (reply) {
-            case HttpReply.Received received -> new MaintenanceReply(received).toOpenOrderReply();
-            case HttpReply.NoReply ignored -> new MaintenanceFailure.Unreachable();
+            case Received received -> new MaintenanceReply(received).toOpenOrderReply();
+            case NoReply ignored -> new MaintenanceFailure.Unreachable();
         };
     }
 
     private static ActiveOrderReply toActiveOrderReply(HttpReply reply) {
         return switch (reply) {
-            case HttpReply.Received received -> new MaintenanceReply(received).toActiveOrderReply();
-            case HttpReply.NoReply ignored -> new MaintenanceFailure.Unreachable();
+            case Received received -> new MaintenanceReply(received).toActiveOrderReply();
+            case NoReply ignored -> new MaintenanceFailure.Unreachable();
         };
     }
 

@@ -1,10 +1,10 @@
 package com.urbanmove.incidents.architecture.usecases.relay;
 
 import com.urbanmove.incidents.architecture.model.incident.MaintenanceOrderRequest;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.DeliveryResult.OrderObtained;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.DeliveryResult.PermanentFailure;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.DeliveryResult.TransientFailure;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.DeliveryResult;
+import com.urbanmove.incidents.architecture.model.relay.DeliveryResult;
+import com.urbanmove.incidents.architecture.model.relay.DeliveryResult.OrderObtained;
+import com.urbanmove.incidents.architecture.model.relay.DeliveryResult.PermanentFailure;
+import com.urbanmove.incidents.architecture.model.relay.DeliveryResult.TransientFailure;
 import com.urbanmove.incidents.architecture.model.relay.RelayError;
 import com.urbanmove.incidents.architecture.model.vehicle.VehicleId;
 import com.urbanmove.incidents.architecture.ports.out.maintenance.ActiveOrderReply;

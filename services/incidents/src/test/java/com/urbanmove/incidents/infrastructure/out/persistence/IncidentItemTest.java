@@ -6,15 +6,17 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.Open;
-import com.urbanmove.incidents.architecture.model.incident.Handling;
-import com.urbanmove.incidents.architecture.model.incident.Incident.Rejected;
-import com.urbanmove.incidents.architecture.model.incident.Incident;
-import com.urbanmove.incidents.architecture.model.incident.IncidentReport;
-import com.urbanmove.incidents.architecture.model.incident.IncidentType;
 import com.urbanmove.incidents.architecture.model.incident.Location;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay;
-import com.urbanmove.incidents.architecture.model.relay.Pending.Sending;
+import com.urbanmove.incidents.architecture.model.incident.handling.Handling;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Incident;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.IncidentReport;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Open;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Rejected;
+import com.urbanmove.incidents.architecture.model.incident.type.IncidentType;
+import com.urbanmove.incidents.architecture.model.incident.type.WithOrder;
+import com.urbanmove.incidents.architecture.model.incident.type.WithoutOrder;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.MaintenanceRelay;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Sending;
 import com.urbanmove.incidents.architecture.model.vehicle.ReportedVehicle;
 import com.urbanmove.incidents.architecture.model.vehicle.VehicleType;
 import com.urbanmove.incidents.infrastructure.out.persistence.DynamoIdempotencyStore.IdempotencyItem;
@@ -41,7 +43,7 @@ class IncidentItemTest {
 
     private static final Set<String> IMPOSSIBLE = Set.of("Resolved with Queued", "Rejected with Queued");
     private static final Set<String> KEYS = Set.of("pk", "gsi1pk", "gsi1sk", "gsi2pk", "gsi2sk");
-    private static final Open OPEN = Open.from(StoredIncidents.report(IncidentType.WithOrder.BREAKDOWN));
+    private static final Open OPEN = Open.from(StoredIncidents.report(WithOrder.BREAKDOWN));
 
     @ParameterizedTest
     @MethodSource("com.urbanmove.incidents.infrastructure.out.persistence.StoredIncidents#all")
@@ -80,13 +82,13 @@ class IncidentItemTest {
 
     private static Stream<IncidentType> everyType() {
         return Stream.concat(
-                Stream.of(IncidentType.WithOrder.values()), Stream.of(IncidentType.WithoutOrder.values()));
+                Stream.of(WithOrder.values()), Stream.of(WithoutOrder.values()));
     }
 
     @ParameterizedTest
     @EnumSource
     void everyVehicleTypeIsKept(VehicleType vehicleType) {
-        IncidentReport sample = StoredIncidents.report(IncidentType.WithOrder.BREAKDOWN);
+        IncidentReport sample = StoredIncidents.report(WithOrder.BREAKDOWN);
         ReportedVehicle vehicle =
                 new ReportedVehicle(sample.vehicle().vehicleId(), vehicleType, sample.vehicle().zoneId());
         Incident incident = Open.from(new IncidentReport(
@@ -100,14 +102,14 @@ class IncidentItemTest {
         Stream<Optional<Location>> locations =
                 Stream.concat(StoredIncidents.LOCATIONS.stream().map(Optional::of), Stream.of(Optional.empty()));
         locations.forEach(location -> {
-            Incident incident = Open.from(StoredIncidents.report(IncidentType.WithOrder.BREAKDOWN, location));
+            Incident incident = Open.from(StoredIncidents.report(WithOrder.BREAKDOWN, location));
             assertEquals(incident, storedAndRead(incident));
         });
     }
 
     @Test
     void theIndexPositionsUseMillisecondsAndTheCurrentState() {
-        Incident incident = Open.from(StoredIncidents.report(IncidentType.WithOrder.BREAKDOWN));
+        Incident incident = Open.from(StoredIncidents.report(WithOrder.BREAKDOWN));
         var values = IncidentItem.of(incident).item().values();
         assertEquals(AttributeValue.fromS("STATUS#OPEN"), values.get("gsi1pk"));
         assertEquals(AttributeValue.fromS("2026-11-15T10:30:00.000Z#inc-0089"), values.get("gsi1sk"));

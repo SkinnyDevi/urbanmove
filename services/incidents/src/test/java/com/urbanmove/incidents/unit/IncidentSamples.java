@@ -1,26 +1,27 @@
 package com.urbanmove.incidents.unit;
 
-import com.urbanmove.incidents.architecture.model.access.Caller;
 import com.urbanmove.incidents.architecture.model.access.Role;
 import com.urbanmove.incidents.architecture.model.access.RoleSet;
 import com.urbanmove.incidents.architecture.model.access.UserId;
-import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.InProgress;
-import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.Open;
-import com.urbanmove.incidents.architecture.model.incident.Handling.Assigned;
-import com.urbanmove.incidents.architecture.model.incident.Handling.Unassigned;
-import com.urbanmove.incidents.architecture.model.incident.Incident.Rejected;
-import com.urbanmove.incidents.architecture.model.incident.Incident.Resolved;
+import com.urbanmove.incidents.architecture.model.access.caller.HumanCaller;
 import com.urbanmove.incidents.architecture.model.incident.IncidentDescription;
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
-import com.urbanmove.incidents.architecture.model.incident.IncidentReport;
-import com.urbanmove.incidents.architecture.model.incident.IncidentType;
 import com.urbanmove.incidents.architecture.model.incident.Location;
 import com.urbanmove.incidents.architecture.model.incident.RejectionReason;
 import com.urbanmove.incidents.architecture.model.incident.Resolution;
+import com.urbanmove.incidents.architecture.model.incident.handling.Assigned;
+import com.urbanmove.incidents.architecture.model.incident.handling.Unassigned;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.InProgress;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.IncidentReport;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Open;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Rejected;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Resolved;
+import com.urbanmove.incidents.architecture.model.incident.type.IncidentType;
+import com.urbanmove.incidents.architecture.model.incident.type.WithOrder;
 import com.urbanmove.incidents.architecture.model.relay.MaintenanceOrderId;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay;
 import com.urbanmove.incidents.architecture.model.relay.RelayError;
-import com.urbanmove.incidents.architecture.model.relay.RetryPolicy;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.MaintenanceRelay;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.RetryPolicy;
 import com.urbanmove.incidents.architecture.model.vehicle.ReportedVehicle;
 import com.urbanmove.incidents.architecture.model.vehicle.VehicleId;
 import com.urbanmove.incidents.architecture.model.vehicle.VehicleType;
@@ -39,18 +40,18 @@ public interface IncidentSamples {
     ReportedVehicle VEHICLE =
             new ReportedVehicle(new VehicleId("veh-0042"), VehicleType.SCOOTER, new ZoneId("tafira"));
 
-    Caller.Human USER = human("usr-0007", Role.USER);
-    Caller.Human OTHER_USER = human("usr-0008", Role.USER);
-    Caller.Human TECHNICIAN = human("usr-0102", Role.MAINTENANCE);
-    Caller.Human ADMIN = human("usr-0001", Role.ADMIN);
+    HumanCaller USER = human("usr-0007", Role.USER);
+    HumanCaller OTHER_USER = human("usr-0008", Role.USER);
+    HumanCaller TECHNICIAN = human("usr-0102", Role.MAINTENANCE);
+    HumanCaller ADMIN = human("usr-0001", Role.ADMIN);
 
     Resolution RESOLUTION = new Resolution("Replaced the rear brake cable.");
     RejectionReason REASON = new RejectionReason("Duplicate report.");
     RelayError ERROR = new RelayError("maintenance is unreachable");
     RetryPolicy POLICY = RetryPolicy.standard(longest -> longest);
 
-    static Caller.Human human(String userId, Role role) {
-        return new Caller.Human(new UserId(userId), RoleSet.of(role));
+    static HumanCaller human(String userId, Role role) {
+        return new HumanCaller(new UserId(userId), RoleSet.of(role));
     }
 
     static IncidentReport report(IncidentType type) {
@@ -75,11 +76,11 @@ public interface IncidentSamples {
 
     /** Avería abierta con el relé indicado. */
     static Open open(MaintenanceRelay relay) {
-        return new Open(report(IncidentType.WithOrder.BREAKDOWN), relay, 1);
+        return new Open(report(WithOrder.BREAKDOWN), relay, 1);
     }
 
     static Open open(IncidentId incidentId, MaintenanceRelay relay) {
-        return new Open(report(incidentId, IncidentType.WithOrder.BREAKDOWN, "Broken."), relay, 1);
+        return new Open(report(incidentId, WithOrder.BREAKDOWN, "Broken."), relay, 1);
     }
 
     static Assigned assigned() {
@@ -87,16 +88,16 @@ public interface IncidentSamples {
     }
 
     static InProgress inProgress(MaintenanceRelay relay) {
-        return new InProgress(report(IncidentType.WithOrder.BREAKDOWN), assigned(), relay, 2);
+        return new InProgress(report(WithOrder.BREAKDOWN), assigned(), relay, 2);
     }
 
     static Resolved resolved(MaintenanceRelay relay) {
-        IncidentReport report = report(IncidentType.WithOrder.BREAKDOWN);
+        IncidentReport report = report(WithOrder.BREAKDOWN);
         return new Resolved(report, assigned(), RESOLUTION, T0.plusSeconds(120), relay, 3);
     }
 
     static Rejected rejected(MaintenanceRelay relay) {
-        IncidentReport report = report(IncidentType.WithOrder.BREAKDOWN);
+        IncidentReport report = report(WithOrder.BREAKDOWN);
         return new Rejected(report, new Unassigned(), REASON, T0.plusSeconds(120), relay, 2);
     }
 }

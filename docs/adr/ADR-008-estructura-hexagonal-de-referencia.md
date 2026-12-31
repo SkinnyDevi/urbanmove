@@ -58,7 +58,7 @@ Una subcarpeta está justificada cuando:
 2. **Sus carpetas hermanas están al mismo nivel conceptual**, de forma que leer los nombres de las carpetas explique el servicio.
 3. **Se refleja en el otro lado:** `ports/in/X` ↔ `usecases/X`, y `ports/out/X` ↔ `infrastructure/out/X`, con nombres idénticos.
 
-Una carpeta con un solo fichero es válida si cumple lo anterior. No son válidas una carpeta intermedia que solo contiene otra carpeta ni las carpetas inventadas para cuadrar un número. Los tipos genéricos (`ParseResult`, `TransitionResult`) pueden quedarse en la raíz de `model`.
+Una carpeta con un solo fichero es válida si cumple lo anterior. No son válidas una carpeta intermedia que solo contiene otra carpeta ni las carpetas inventadas para cuadrar un número. Los tipos genéricos (`ParseResult`, `TransitionResult`) pueden quedarse en la raíz de `model`, salvo que sus subtipos vayan en ficheros propios (D3): entonces la familia tiene su subcarpeta (`model/parse/`).
 
 **`identity`:**
 
@@ -148,14 +148,19 @@ infrastructure/
 ```text
 architecture/
 ├── model/
-│   ├── incident/         Incident (ActiveIncident | Resolved | Rejected, RelayClaim), ActiveIncident (Open | InProgress),
-│   │                     IncidentAction, ActionRejection, Handling (Unassigned | Assigned), IncidentReport, IncidentType,
-│   │                     IncidentId, MaintenanceOrderRequest, IncidentFilter, PageRequest, IncidentPage…
-│   ├── relay/            MaintenanceRelay (NotApplicable | Pending | Linked | Failed, DeliveryResult),
-│   │                     Pending (Queued | Sending | Waiting | Relaunched, ClaimResult), RetryPolicy, RelayError…
+│   ├── incident/         IncidentId, IncidentFilter, PageRequest, MaintenanceOrderRequest, RelayClaim…
+│   │   ├── lifecycle/    Incident (ActiveIncident | Resolved | Rejected), ActiveIncident (Open | InProgress),
+│   │   │                 ActionRejection, IncidentReport
+│   │   ├── action/       IncidentAction (StartAction | ResolveAction | RejectAction | RetryRelayAction)
+│   │   ├── handling/     Handling (Assigned | Unassigned)
+│   │   └── type/         IncidentType (WithOrder | WithoutOrder)
+│   ├── relay/            DeliveryResult, ClaimResult, RelayError, MaintenanceReason, MaintenanceOrderId
+│   │   └── lifecycle/    MaintenanceRelay (NotApplicable | Pending | Linked | Failed),
+│   │                     Pending (Queued | Sending | Waiting | Relaunched), RetryPolicy
 │   ├── vehicle/          VehicleId, VehicleType, ZoneId, ReportedVehicle
-│   ├── access/           Role, RoleSet, Permission, Caller (Human | Service), UserId, ServiceId
-│   ├── ParseResult.java
+│   ├── access/           Role, RoleSet, Permission, UserId, ServiceId
+│   │   └── caller/       Caller (HumanCaller | ServiceCaller)
+│   ├── parse/            ParseResult (Valid | Invalid)
 │   └── TransitionResult.java
 ├── ports/
 │   ├── in/
@@ -172,6 +177,9 @@ architecture/
 infrastructure/
 ├── in/
 │   ├── http/             IncidentsHttpApi, IncidentsHttpServer, IncidentHandlers, ActionHandlers, AccessControl, TokenVerifier…
+│   │   ├── access/       RouteAccess (PublicRoute | PermittedRoute)
+│   │   ├── answer/       Answer (Resource | ApiProblem), ApiResponse
+│   │   └── parsing/      Parsed (ParsedValue | ParsedErrors)
 │   └── scheduling/       RelayScheduler (SweepTiming), OutcomeLogEntry
 ├── out/                  persistence/, availability/, maintenance/    # espejo 1-a-1 de ports/out
 ├── health/               HealthCheck, HealthCheckHandler, DynamoDbHealthCheck (crítico),
@@ -180,13 +188,14 @@ infrastructure/
 ├── logging/              JsonLogEncoder, CorrelationScope
 ├── security/             JwtSecret, ServiceTokenIssuer
 ├── http/                 TimedHttpClient, CorrelationFilter, CurrentRequest…
+│   └── reply/            HttpReply (Received | NoReply)
 └── config/               ServiceConfig, ServiceAssembly, IncidentsApplication
 ```
 
 `incidents` se aparta del resto en dos puntos, aprobados por el responsable del bloque A:
 
-- **Jerarquías selladas en dos niveles.** Los estados son `record` anidados en su interfaz sellada, como en D3, y cada resultado va con el tipo que lo usa (`RelayClaim`, `ClaimResult`, `DeliveryResult`). Como los estados con más comportamiento comparten reglas propias, tienen su interfaz sellada intermedia: `ActiveIncident` (`Open`, `InProgress`), que forma parte de `Incident`, y `Pending` (`Queued`, `Sending`, `Waiting`, `Relaunched`), que forma parte de `MaintenanceRelay`. Así cada fichero cuenta un ciclo de vida completo: ni un fichero por estado, que obliga a abrir varios para seguir una transición, ni uno solo con todos. La garantía es la misma: `permits` cierra la jerarquía y los `switch` son exhaustivos.
-- **`RetryPolicy` en `architecture/model/relay`**, y no en `infrastructure` como en `reservation-expiration`. Allí repite una llamada técnica. En el relé, el número de intentos y las esperas deciden cuándo se da por fallido el envío y qué ve el usuario, así que son una regla de negocio. Los reintentos técnicos de `availability` siguen en su adaptador (`LookupRetries`).
+- **Jerarquías selladas en dos niveles.** Los estados con más comportamiento comparten reglas propias y tienen una interfaz sellada intermedia: `ActiveIncident` (`Open`, `InProgress`), que forma parte de `Incident`, y `Pending` (`Queued`, `Sending`, `Waiting`, `Relaunched`), que forma parte de `MaintenanceRelay`. Como exige D3, cada estado está en su fichero y cada familia en su subcarpeta.
+- **`RetryPolicy` en `architecture/model/relay/lifecycle`**, junto a los estados que la usan, y no en `infrastructure` como en `reservation-expiration`. Allí repite una llamada técnica. En el relé, el número de intentos y las esperas deciden cuándo se da por fallido el envío y qué ve el usuario, así que son una regla de negocio. Los reintentos técnicos de `availability` siguen en su adaptador (`LookupRetries`).
 
 `infrastructure/in/scheduling/` es un adaptador de entrada más: un temporizador llama a `ports/in/relay` igual que `in/http` llama al resto de casos de uso.
 
@@ -243,6 +252,12 @@ public sealed interface UserAccount permits UserAccount.Active, UserAccount.Dele
   - `Profile.tombstone(userId, now)` devuelve un `Profile.Deleted` y cubre la baja que llega antes que `UserRegistered`.
 - **Bloqueo optimista unificado:** `long version`, empezando en **1**, en los dos servicios. Coincide con `profiles.yaml` (`version`, `minimum: 1`). Sustituye al `rowVersion` (que empezaba en 0) de `identity`.
 - **El estado en el contrato HTTP** (`"ACTIVE"` / `"DELETED"`) lo obtiene `infrastructure` con un `switch` exhaustivo sobre el tipo. El filtro `GET /users?status=` se expresa en el puerto como `enum StateFilter { ACTIVE, DELETED }`, anidado en `UserReader`.
+
+**Dónde va cada subtipo** (sustituye, en lo que difiera, a los ejemplos anidados de D3 y D7; las reglas completas están en [`convenciones.md`](../convenciones.md) §4.1):
+
+- Si ningún subtipo tiene cuerpo (`TransitionResult`, los `Result` de los puertos), van anidados en la interfaz.
+- Si alguno tiene métodos, constantes o constructor compacto, todos van en ficheros propios y la familia en su subcarpeta. Los estados de un agregado quedan así uno por fichero.
+- Se aplica a `incidents`. `identity`, `profiles`, `reservations` y `rides` conservan los subtipos anidados hasta que se refactoricen.
 
 ### D4 · Transición ilegal: se devuelve un resultado, no se lanza una excepción (provisional)
 

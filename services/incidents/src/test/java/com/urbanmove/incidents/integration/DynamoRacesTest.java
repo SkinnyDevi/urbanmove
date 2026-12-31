@@ -9,18 +9,18 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.InProgress;
-import com.urbanmove.incidents.architecture.model.incident.Incident;
-import com.urbanmove.incidents.architecture.model.incident.IncidentAction;
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
-import com.urbanmove.incidents.architecture.model.incident.IncidentType;
+import com.urbanmove.incidents.architecture.model.incident.action.StartAction;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.InProgress;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Incident;
+import com.urbanmove.incidents.architecture.model.incident.type.WithOrder;
 import com.urbanmove.incidents.architecture.model.relay.MaintenanceOrderId;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay;
-import com.urbanmove.incidents.architecture.model.relay.Pending.Queued;
-import com.urbanmove.incidents.architecture.model.relay.Pending.Sending;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Linked;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Queued;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Sending;
 import com.urbanmove.incidents.architecture.ports.in.action.PerformIncidentAction;
-import com.urbanmove.incidents.architecture.ports.in.incident.ReportIncident.Outcome;
 import com.urbanmove.incidents.architecture.ports.in.incident.ReportIncident;
+import com.urbanmove.incidents.architecture.ports.in.incident.ReportIncident.Outcome;
 import com.urbanmove.incidents.architecture.ports.in.relay.RelayOutcome;
 import com.urbanmove.incidents.architecture.ports.in.relay.UnexpectedRelayException;
 import com.urbanmove.incidents.architecture.ports.out.availability.VehicleCatalog;
@@ -53,8 +53,8 @@ class DynamoRacesTest extends DynamoScenario {
     class RelayRaces {
 
         private static final int INSTANCES = 12;
-        private static final MaintenanceRelay.Linked LINKED =
-                new MaintenanceRelay.Linked(new MaintenanceOrderId("mnt-1"), 1);
+        private static final Linked LINKED =
+                new Linked(new MaintenanceOrderId("mnt-1"), 1);
         private static final RelayOutcome RELAYED =
                 new RelayOutcome.Linked(INCIDENT_ID, CORRELATION_ID, 1, LINKED.orderId());
 
@@ -77,30 +77,30 @@ class DynamoRacesTest extends DynamoScenario {
             assertEquals(ids.size(), outcomes.stream().filter(RelayOutcome.Linked.class::isInstance).count());
             assertEquals(ids.size(), maintenance.requests().size());
             assertEquals(ids.size(), maintenance.createdOrders());
-            ids.forEach(id -> assertInstanceOf(MaintenanceRelay.Linked.class, ports.stored(id).relay()));
+            ids.forEach(id -> assertInstanceOf(Linked.class, ports.stored(id).relay()));
         }
 
         @Test
         void anActionBeforeTheRelayStoresItsResultIsNotLost() {
-            report(IncidentType.WithOrder.BREAKDOWN);
+            report(WithOrder.BREAKDOWN);
             rivals.add(() -> { });
-            rivals.add(() -> perform(new IncidentAction.Start()));
+            rivals.add(() -> perform(new StartAction()));
             assertEquals(List.of(RELAYED), sweep(interrupted));
             assertStartedAndLinked();
         }
 
         @Test
         void aRelayedOrderBeforeTheActionIsStoredIsNotLost() {
-            report(IncidentType.WithOrder.BREAKDOWN);
+            report(WithOrder.BREAKDOWN);
             rivals.add(DynamoRacesTest.this::sweep);
             assertInstanceOf(
-                    PerformIncidentAction.Outcome.Applied.class, perform(new IncidentAction.Start(), interrupted));
+                    PerformIncidentAction.Outcome.Applied.class, perform(new StartAction(), interrupted));
             assertStartedAndLinked();
         }
 
         @Test
         void aCrashAfterThePostLinksTheSameOrderWithTheSameKey() {
-            report(IncidentType.WithOrder.BREAKDOWN);
+            report(WithOrder.BREAKDOWN);
             maintenance.beforeReplying(() -> {
                 throw new IllegalStateException("process crashed");
             });
@@ -109,7 +109,7 @@ class DynamoRacesTest extends DynamoScenario {
             assertEquals(List.of(), sweep());
             clock.advance(LEASE);
             sweep();
-            assertEquals(new MaintenanceRelay.Linked(LINKED.orderId(), 2), stored().relay());
+            assertEquals(new Linked(LINKED.orderId(), 2), stored().relay());
             assertEquals(1, maintenance.createdOrders());
             assertEquals(2, maintenance.requests().size());
             assertEquals(maintenance.requests().getFirst(), maintenance.requests().getLast());
@@ -133,7 +133,7 @@ class DynamoRacesTest extends DynamoScenario {
         @Test
         void identicalRequestsCreateOneIncidentOneKeyAndOneRelay() throws Exception {
             UUID key = UUID.randomUUID();
-            List<Outcome> outcomes = executeAtOnce(reportCommand(IncidentType.WithOrder.BREAKDOWN, key));
+            List<Outcome> outcomes = executeAtOnce(reportCommand(WithOrder.BREAKDOWN, key));
             List<Outcome.Reported> reported = outcomes.stream()
                     .filter(Outcome.Reported.class::isInstance)
                     .map(Outcome.Reported.class::cast)
@@ -153,7 +153,7 @@ class DynamoRacesTest extends DynamoScenario {
             VehicleCatalog vehicles = catalogThatWaitsForEveryone();
             for (int request = 0; request < REQUESTS; request++) {
                 requests.add(() -> newInstance(vehicles)
-                        .execute(reportCommand(IncidentType.WithOrder.VANDALISM, UUID.randomUUID())));
+                        .execute(reportCommand(WithOrder.VANDALISM, UUID.randomUUID())));
             }
             assertEquals(REQUESTS, resultsOf(requests).stream().filter(Outcome.Reported.class::isInstance).count());
             assertEquals(REQUESTS * 3, table.items().size());

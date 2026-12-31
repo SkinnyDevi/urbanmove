@@ -1,14 +1,23 @@
 package com.urbanmove.incidents.infrastructure.in.http;
 
-import com.urbanmove.incidents.architecture.model.incident.ActionRejection;
-import com.urbanmove.incidents.architecture.model.incident.Incident;
-import com.urbanmove.incidents.architecture.model.incident.IncidentAction;
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
 import com.urbanmove.incidents.architecture.model.incident.RejectionReason;
 import com.urbanmove.incidents.architecture.model.incident.Resolution;
+import com.urbanmove.incidents.architecture.model.incident.action.IncidentAction;
+import com.urbanmove.incidents.architecture.model.incident.action.RejectAction;
+import com.urbanmove.incidents.architecture.model.incident.action.ResolveAction;
+import com.urbanmove.incidents.architecture.model.incident.action.RetryRelayAction;
+import com.urbanmove.incidents.architecture.model.incident.action.StartAction;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.ActionRejection;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Incident;
 import com.urbanmove.incidents.architecture.ports.in.action.PerformIncidentAction;
 import com.urbanmove.incidents.infrastructure.in.http.IncidentResponse.IncidentStatus;
 import com.urbanmove.incidents.infrastructure.in.http.IncidentResponse.RelayStatus;
+import com.urbanmove.incidents.infrastructure.in.http.answer.Answer;
+import com.urbanmove.incidents.infrastructure.in.http.answer.ApiProblem;
+import com.urbanmove.incidents.infrastructure.in.http.answer.Resource;
+import com.urbanmove.incidents.infrastructure.in.http.parsing.Parsed;
+import com.urbanmove.incidents.infrastructure.in.http.parsing.ParsedValue;
 import java.util.Objects;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -26,31 +35,31 @@ final class ActionHandlers {
     }
 
     Answer start(RequestParser request) {
-        return perform(request, new Parsed.Valid<>(new IncidentAction.Start()));
+        return perform(request, new ParsedValue<>(new StartAction()));
     }
 
     Answer resolve(RequestParser request) {
         return perform(request, request.body()
                 .then(body -> body.onlyText("resolution", Resolution::parse))
-                .then(resolution -> new Parsed.Valid<>(new IncidentAction.Resolve(resolution))));
+                .then(resolution -> new ParsedValue<>(new ResolveAction(resolution))));
     }
 
     Answer reject(RequestParser request) {
         return perform(request, request.body()
                 .then(body -> body.onlyText("reason", RejectionReason::parse))
-                .then(reason -> new Parsed.Valid<>(new IncidentAction.Reject(reason))));
+                .then(reason -> new ParsedValue<>(new RejectAction(reason))));
     }
 
     Answer retryRelay(RequestParser request) {
-        return perform(request, new Parsed.Valid<>(new IncidentAction.RetryRelay()));
+        return perform(request, new ParsedValue<>(new RetryRelayAction()));
     }
 
     private Answer perform(RequestParser request, Parsed<IncidentAction> requested) {
         Parsed<UUID> idempotencyKey = request.idempotencyKey();
         Parsed<IncidentId> incidentId = request.incidentId();
-        if (idempotencyKey instanceof Parsed.Valid<UUID>(var key)
-                && incidentId instanceof Parsed.Valid<IncidentId>(var id)
-                && requested instanceof Parsed.Valid<IncidentAction>(var action)) {
+        if (idempotencyKey instanceof ParsedValue<UUID>(var key)
+                && incidentId instanceof ParsedValue<IncidentId>(var id)
+                && requested instanceof ParsedValue<IncidentAction>(var action)) {
             return perform(new PerformIncidentAction.Command(request.caller(), id, action, key));
         }
         return ApiProblem.validation(Parsed.errorsOf(idempotencyKey, incidentId, requested));
@@ -60,7 +69,7 @@ final class ActionHandlers {
         return switch (useCase.execute(command)) {
             case PerformIncidentAction.Outcome.Applied(var incident) -> applied(incident, command.action());
             case PerformIncidentAction.Outcome.Replayed(var incident) ->
-                    Answer.Resource.ok(new IncidentResponse(incident).toJson());
+                    Resource.ok(new IncidentResponse(incident).toJson());
             case PerformIncidentAction.Outcome.Forbidden ignored -> ApiProblem.forbidden();
             case PerformIncidentAction.Outcome.NotFound(var incidentId) -> ApiProblem.incidentNotFound(incidentId);
             case PerformIncidentAction.Outcome.InvalidTransition(var current, var rejection) ->
@@ -77,7 +86,7 @@ final class ActionHandlers {
                 .addKeyValue("incidentId", incident.report().incidentId().value())
                 .addKeyValue("action", ActionName.of(action))
                 .log("Incident action applied");
-        return Answer.Resource.ok(new IncidentResponse(incident).toJson());
+        return Resource.ok(new IncidentResponse(incident).toJson());
     }
 
     /** Acción sobre una incidencia tal como la publica el contrato. */
@@ -89,10 +98,10 @@ final class ActionHandlers {
 
         static ActionName of(IncidentAction action) {
             return switch (action) {
-                case IncidentAction.Start ignored -> START;
-                case IncidentAction.Resolve ignored -> RESOLVE;
-                case IncidentAction.Reject ignored -> REJECT;
-                case IncidentAction.RetryRelay ignored -> RETRY_RELAY;
+                case StartAction ignored -> START;
+                case ResolveAction ignored -> RESOLVE;
+                case RejectAction ignored -> REJECT;
+                case RetryRelayAction ignored -> RETRY_RELAY;
             };
         }
     }

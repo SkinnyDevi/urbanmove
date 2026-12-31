@@ -7,10 +7,8 @@ public sealed interface ActiveOrderReply permits
         ActiveOrderReply.OrderFound, ActiveOrderReply.NoActiveOrder, MaintenanceFailure {
 
     /** Orden activa del vehículo. */
-    record OrderFound(MaintenanceOrderId orderId) implements ActiveOrderReply {
-    }
+    record OrderFound(MaintenanceOrderId orderId) implements ActiveOrderReply {}
 
     /** El vehículo no tiene ninguna orden activa. */
-    record NoActiveOrder() implements ActiveOrderReply {
-    }
+    record NoActiveOrder() implements ActiveOrderReply {}
 }

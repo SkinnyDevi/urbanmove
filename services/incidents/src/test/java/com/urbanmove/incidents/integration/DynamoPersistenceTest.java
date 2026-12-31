@@ -4,7 +4,7 @@ import static com.urbanmove.incidents.unit.IncidentSamples.T0;
 import static com.urbanmove.incidents.unit.IncidentSamples.USER;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-import com.urbanmove.incidents.architecture.model.incident.Incident;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Incident;
 import com.urbanmove.incidents.integration.LocalStack.TestTable;
 import com.urbanmove.incidents.unit.IncidentListingContract;
 import com.urbanmove.incidents.unit.IncidentStoreContract;

@@ -3,6 +3,7 @@ package com.urbanmove.incidents.infrastructure.in.http;
 import com.urbanmove.incidents.infrastructure.http.CorrelationFilter;
 import com.urbanmove.incidents.infrastructure.http.CorrelationHeader;
 import com.urbanmove.incidents.infrastructure.http.CurrentRequest;
+import com.urbanmove.incidents.infrastructure.in.http.answer.ApiProblem;
 import io.javalin.Javalin;
 import io.javalin.config.JavalinConfig;
 import io.javalin.http.HttpStatus;

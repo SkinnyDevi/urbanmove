@@ -1,14 +1,20 @@
 package com.urbanmove.incidents.infrastructure.in.http;
 
-import com.urbanmove.incidents.architecture.model.incident.Incident;
 import com.urbanmove.incidents.architecture.model.incident.IncidentFilter;
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
 import com.urbanmove.incidents.architecture.model.incident.PageRequest;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Incident;
 import com.urbanmove.incidents.architecture.ports.in.incident.GetIncident;
 import com.urbanmove.incidents.architecture.ports.in.incident.ListIncidents;
 import com.urbanmove.incidents.architecture.ports.in.incident.ReportIncident;
-import com.urbanmove.incidents.infrastructure.in.http.Parsed.FieldError;
 import com.urbanmove.incidents.infrastructure.in.http.RequestParser.ReportBody;
+import com.urbanmove.incidents.infrastructure.in.http.answer.Answer;
+import com.urbanmove.incidents.infrastructure.in.http.answer.ApiProblem;
+import com.urbanmove.incidents.infrastructure.in.http.answer.Resource;
+import com.urbanmove.incidents.infrastructure.in.http.parsing.Parsed;
+import com.urbanmove.incidents.infrastructure.in.http.parsing.Parsed.FieldError;
+import com.urbanmove.incidents.infrastructure.in.http.parsing.ParsedErrors;
+import com.urbanmove.incidents.infrastructure.in.http.parsing.ParsedValue;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -35,8 +41,8 @@ final class IncidentHandlers {
     Answer report(RequestParser request) {
         Parsed<UUID> idempotencyKey = request.idempotencyKey();
         Parsed<ReportBody> body = request.body().then(ReportBody::parse);
-        if (idempotencyKey instanceof Parsed.Valid<UUID>(var key)
-                && body instanceof Parsed.Valid<ReportBody>(var report)) {
+        if (idempotencyKey instanceof ParsedValue<UUID>(var key)
+                && body instanceof ParsedValue<ReportBody>(var report)) {
             return answerTo(reportIncident.execute(commandOf(request, key, report)));
         }
         return ApiProblem.validation(Parsed.errorsOf(idempotencyKey, body));
@@ -44,9 +50,9 @@ final class IncidentHandlers {
 
     Answer get(RequestParser request) {
         return switch (request.incidentId()) {
-            case Parsed.Valid<IncidentId>(var incidentId) ->
+            case ParsedValue<IncidentId>(var incidentId) ->
                     answerTo(getIncident.execute(new GetIncident.Query(request.caller(), incidentId)));
-            case Parsed.Invalid<IncidentId>(var errors) -> ApiProblem.validation(errors);
+            case ParsedErrors<IncidentId>(var errors) -> ApiProblem.validation(errors);
         };
     }
 
@@ -56,9 +62,9 @@ final class IncidentHandlers {
                 "status", "type", "vehicleId", "zoneId", "userId", "technicianId", "limit", QueryParser.CURSOR);
         Parsed<IncidentFilter> filter = query.filter();
         Parsed<PageRequest> page = query.page();
-        if (known instanceof Parsed.Valid<QueryParser>
-                && filter instanceof Parsed.Valid<IncidentFilter>(var validFilter)
-                && page instanceof Parsed.Valid<PageRequest>(var validPage)) {
+        if (known instanceof ParsedValue<QueryParser>
+                && filter instanceof ParsedValue<IncidentFilter>(var validFilter)
+                && page instanceof ParsedValue<PageRequest>(var validPage)) {
             return answerTo(listIncidents.execute(new ListIncidents.Query(request.caller(), validFilter, validPage)));
         }
         return ApiProblem.validation(Parsed.errorsOf(known, filter, page));
@@ -74,7 +80,7 @@ final class IncidentHandlers {
         return switch (outcome) {
             case ReportIncident.Outcome.Reported(var incident) -> created(incident);
             case ReportIncident.Outcome.Replayed(var incident) ->
-                    Answer.Resource.ok(new IncidentResponse(incident).toJson());
+                    Resource.ok(new IncidentResponse(incident).toJson());
             case ReportIncident.Outcome.Forbidden ignored -> ApiProblem.forbidden();
             case ReportIncident.Outcome.IdempotencyKeyReused ignored -> ApiProblem.idempotencyKeyReused(
                     "Idempotency-Key was already used for a different operation or payload.");
@@ -90,7 +96,7 @@ final class IncidentHandlers {
 
     private static Answer answerTo(GetIncident.Outcome outcome) {
         return switch (outcome) {
-            case GetIncident.Outcome.Found(var incident) -> Answer.Resource.ok(new IncidentResponse(incident).toJson());
+            case GetIncident.Outcome.Found(var incident) -> Resource.ok(new IncidentResponse(incident).toJson());
             case GetIncident.Outcome.NotFound(var incidentId) -> ApiProblem.incidentNotFound(incidentId);
             case GetIncident.Outcome.Forbidden ignored -> ApiProblem.forbidden();
         };
@@ -98,7 +104,7 @@ final class IncidentHandlers {
 
     private static Answer answerTo(ListIncidents.Outcome outcome) {
         return switch (outcome) {
-            case ListIncidents.Outcome.Listed(var page) -> Answer.Resource.ok(IncidentResponse.pageToJson(page));
+            case ListIncidents.Outcome.Listed(var page) -> Resource.ok(IncidentResponse.pageToJson(page));
             case ListIncidents.Outcome.Forbidden ignored -> ApiProblem.forbidden();
             case ListIncidents.Outcome.InvalidCursor ignored -> ApiProblem.validation(List.of(
                     new FieldError(QueryParser.CURSOR, "must be the nextCursor of a previous page")));
@@ -108,6 +114,6 @@ final class IncidentHandlers {
     private static Answer created(Incident incident) {
         String incidentId = incident.report().incidentId().value();
         log.atInfo().addKeyValue("incidentId", incidentId).log("Incident reported");
-        return Answer.Resource.created(new IncidentResponse(incident).toJson(), "/incidents/" + incidentId);
+        return Resource.created(new IncidentResponse(incident).toJson(), "/incidents/" + incidentId);
     }
 }

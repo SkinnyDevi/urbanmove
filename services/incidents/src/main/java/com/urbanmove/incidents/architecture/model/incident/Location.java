@@ -1,6 +1,8 @@
 package com.urbanmove.incidents.architecture.model.incident;
 
-import com.urbanmove.incidents.architecture.model.ParseResult;
+import com.urbanmove.incidents.architecture.model.parse.Invalid;
+import com.urbanmove.incidents.architecture.model.parse.ParseResult;
+import com.urbanmove.incidents.architecture.model.parse.Valid;
 import java.util.Optional;
 
 /** Coordenadas aproximadas de la incidencia, en grados. */
@@ -17,8 +19,8 @@ public record Location(double lat, double lon) {
 
     public static ParseResult<Location> parse(double lat, double lon) {
         return violation(lat, lon)
-                .<ParseResult<Location>>map(ParseResult.Invalid::new)
-                .orElseGet(() -> new ParseResult.Valid<>(new Location(lat, lon)));
+                .<ParseResult<Location>>map(Invalid::new)
+                .orElseGet(() -> new Valid<>(new Location(lat, lon)));
     }
 
     private static Optional<String> violation(double lat, double lon) {

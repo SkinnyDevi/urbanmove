@@ -8,11 +8,11 @@ import static com.urbanmove.incidents.unit.IncidentSamples.T0;
 import static com.urbanmove.incidents.unit.IncidentSamples.USER;
 import static com.urbanmove.incidents.unit.IncidentSamples.VEHICLE;
 
-import com.urbanmove.incidents.architecture.model.incident.ActiveIncident.Open;
-import com.urbanmove.incidents.architecture.model.incident.Incident;
-import com.urbanmove.incidents.architecture.model.incident.IncidentAction;
 import com.urbanmove.incidents.architecture.model.incident.IncidentDescription;
-import com.urbanmove.incidents.architecture.model.incident.IncidentType;
+import com.urbanmove.incidents.architecture.model.incident.action.IncidentAction;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Incident;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Open;
+import com.urbanmove.incidents.architecture.model.incident.type.IncidentType;
 import com.urbanmove.incidents.architecture.ports.in.action.PerformIncidentAction;
 import com.urbanmove.incidents.architecture.ports.in.incident.ReportIncident;
 import com.urbanmove.incidents.architecture.ports.in.relay.RelayOutcome;

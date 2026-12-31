@@ -79,16 +79,13 @@ final class TransactionRunner {
     sealed interface TransactionResult {
 
         /** Todo guardado. */
-        record Committed() implements TransactionResult {
-        }
+        record Committed() implements TransactionResult {}
 
         /** No se cumplió una condición y no se ha guardado nada. */
-        record GuardFailed(GuardedWrite.Guard guard, TransactionCanceledException cause) implements TransactionResult {
-        }
+        record GuardFailed(GuardedWrite.Guard guard, TransactionCanceledException cause) implements TransactionResult {}
 
         /** Otras transacciones simultáneas la impidieron en todos los intentos. */
-        record Contended() implements TransactionResult {
-        }
+        record Contended() implements TransactionResult {}
     }
 
     /** Cancelación de una transacción, con el motivo de cada escritura en el mismo orden. */

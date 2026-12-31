@@ -1,13 +1,14 @@
 package com.urbanmove.incidents.infrastructure.out.persistence;
 
-import com.urbanmove.incidents.architecture.model.ParseResult;
 import com.urbanmove.incidents.architecture.model.access.UserId;
-import com.urbanmove.incidents.architecture.model.incident.Incident;
 import com.urbanmove.incidents.architecture.model.incident.IncidentFilter;
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
 import com.urbanmove.incidents.architecture.model.incident.IncidentPage;
-import com.urbanmove.incidents.architecture.model.incident.IncidentType;
 import com.urbanmove.incidents.architecture.model.incident.PageRequest;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Incident;
+import com.urbanmove.incidents.architecture.model.incident.type.IncidentType;
+import com.urbanmove.incidents.architecture.model.parse.Invalid;
+import com.urbanmove.incidents.architecture.model.parse.Valid;
 import com.urbanmove.incidents.architecture.model.vehicle.VehicleId;
 import com.urbanmove.incidents.architecture.model.vehicle.ZoneId;
 import com.urbanmove.incidents.architecture.ports.out.Lookup;
@@ -53,9 +54,9 @@ public final class DynamoIncidentReader implements IncidentReader {
             return new ListResult.Listed(pageBefore(Optional.empty(), search, limit));
         }
         return switch (ListCursor.decode(page.cursor().get())) {
-            case ParseResult.Valid<ListCursor>(var cursor) ->
+            case Valid<ListCursor>(var cursor) ->
                     new ListResult.Listed(pageBefore(Optional.of(cursor.position()), search, limit));
-            case ParseResult.Invalid<ListCursor> ignored -> new ListResult.InvalidCursor();
+            case Invalid<ListCursor> ignored -> new ListResult.InvalidCursor();
         };
     }
 

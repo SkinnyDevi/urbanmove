@@ -12,18 +12,22 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.urbanmove.incidents.architecture.TransitionTable;
-import com.urbanmove.incidents.architecture.model.access.Caller;
 import com.urbanmove.incidents.architecture.model.access.Permission;
 import com.urbanmove.incidents.architecture.model.access.Role;
 import com.urbanmove.incidents.architecture.model.access.RoleSet;
 import com.urbanmove.incidents.architecture.model.access.ServiceId;
 import com.urbanmove.incidents.architecture.model.access.UserId;
+import com.urbanmove.incidents.architecture.model.access.caller.HumanCaller;
+import com.urbanmove.incidents.architecture.model.access.caller.ServiceCaller;
 import com.urbanmove.incidents.architecture.model.incident.IncidentDescription;
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
 import com.urbanmove.incidents.architecture.model.incident.Location;
 import com.urbanmove.incidents.architecture.model.incident.PageRequest.Limit;
 import com.urbanmove.incidents.architecture.model.incident.RejectionReason;
 import com.urbanmove.incidents.architecture.model.incident.Resolution;
+import com.urbanmove.incidents.architecture.model.parse.Invalid;
+import com.urbanmove.incidents.architecture.model.parse.ParseResult;
+import com.urbanmove.incidents.architecture.model.parse.Valid;
 import com.urbanmove.incidents.architecture.model.relay.MaintenanceOrderId;
 import com.urbanmove.incidents.architecture.model.relay.RelayError;
 import com.urbanmove.incidents.architecture.model.vehicle.VehicleId;
@@ -54,7 +58,7 @@ class ValueObjectsTest {
     @MethodSource("identifiers")
     void acceptsItsFormat(
             String valid, Function<String, Object> constructor, Function<String, ParseResult<?>> parser) {
-        assertEquals(new ParseResult.Valid<>(constructor.apply(valid)), parser.apply(valid));
+        assertEquals(new Valid<>(constructor.apply(valid)), parser.apply(valid));
     }
 
     @ParameterizedTest(name = "{0}")
@@ -66,7 +70,7 @@ class ValueObjectsTest {
                 null, "", valid.toUpperCase(), valid + "\n", " " + valid, valid + "_", "x" + withoutLastPart + "ñ");
         invalid.forEach(raw -> {
             assertThrows(IllegalArgumentException.class, () -> constructor.apply(raw));
-            assertInstanceOf(ParseResult.Invalid.class, parser.apply(raw));
+            assertInstanceOf(Invalid.class, parser.apply(raw));
         });
     }
 
@@ -75,8 +79,8 @@ class ValueObjectsTest {
     void requiresThePrefixAndSomethingAfterIt(
             String valid, Function<String, Object> constructor, Function<String, ParseResult<?>> parser) {
         String prefix = valid.substring(0, valid.indexOf('-') + 1);
-        assertInstanceOf(ParseResult.Invalid.class, parser.apply(prefix));
-        assertInstanceOf(ParseResult.Invalid.class, parser.apply("other-0001"));
+        assertInstanceOf(Invalid.class, parser.apply(prefix));
+        assertInstanceOf(Invalid.class, parser.apply("other-0001"));
         assertThrows(IllegalArgumentException.class, () -> constructor.apply(prefix));
     }
 
@@ -103,10 +107,10 @@ class ValueObjectsTest {
     void textsAreMeasuredInCodePoints(
             int limit, Function<String, Object> constructor, Function<String, ParseResult<?>> parser) {
         for (String valid : new String[] {" ", "x".repeat(limit), EMOJI.repeat(limit)}) {
-            assertEquals(new ParseResult.Valid<>(constructor.apply(valid)), parser.apply(valid));
+            assertEquals(new Valid<>(constructor.apply(valid)), parser.apply(valid));
         }
         for (String invalid : new String[] {null, "", "x".repeat(limit + 1), EMOJI.repeat(limit + 1)}) {
-            assertInstanceOf(ParseResult.Invalid.class, parser.apply(invalid));
+            assertInstanceOf(Invalid.class, parser.apply(invalid));
             assertThrows(IllegalArgumentException.class, () -> constructor.apply(invalid));
         }
     }
@@ -134,26 +138,26 @@ class ValueObjectsTest {
     @ParameterizedTest
     @CsvSource({"90, 180", "-90, -180", "0, 0"})
     void coordinatesIncludeTheirLimits(double lat, double lon) {
-        assertEquals(new ParseResult.Valid<>(new Location(lat, lon)), Location.parse(lat, lon));
+        assertEquals(new Valid<>(new Location(lat, lon)), Location.parse(lat, lon));
     }
 
     @ParameterizedTest
     @CsvSource({"90.0001, 0", "-90.0001, 0", "0, 180.0001", "0, -180.0001", "NaN, 0", "0, NaN", "Infinity, 0"})
     void coordinatesOutsideTheirLimitsAreInvalid(double lat, double lon) {
-        assertInstanceOf(ParseResult.Invalid.class, Location.parse(lat, lon));
+        assertInstanceOf(Invalid.class, Location.parse(lat, lon));
         assertThrows(IllegalArgumentException.class, () -> new Location(lat, lon));
     }
 
     @Test
     void pagesHaveBetweenOneAndTwoHundredItems() {
-        assertEquals(new ParseResult.Valid<>(new Limit(1)), Limit.parse(1));
-        assertEquals(new ParseResult.Valid<>(new Limit(200)), Limit.parse(200));
+        assertEquals(new Valid<>(new Limit(1)), Limit.parse(1));
+        assertEquals(new Valid<>(new Limit(200)), Limit.parse(200));
     }
 
     @ParameterizedTest
     @ValueSource(ints = {-1, 0, 201})
     void otherPageSizesAreInvalid(int limit) {
-        assertInstanceOf(ParseResult.Invalid.class, Limit.parse(limit));
+        assertInstanceOf(Invalid.class, Limit.parse(limit));
         assertThrows(IllegalArgumentException.class, () -> new Limit(limit));
     }
 
@@ -182,12 +186,12 @@ class ValueObjectsTest {
     @EnumSource
     void aServiceTokenHasNoPermissionEvenWithEveryRole(Permission permission) {
         RoleSet everyRole = RoleSet.of(Role.ADMIN, Role.MAINTENANCE, Role.USER);
-        assertFalse(new Caller.Service(new ServiceId("svc-incidents"), everyRole).can(permission));
+        assertFalse(new ServiceCaller(new ServiceId("svc-incidents"), everyRole).can(permission));
     }
 
     @Test
     void severalRolesAddTheirPermissions() {
-        Caller.Human userAndAdmin = new Caller.Human(USER.userId(), RoleSet.of(Role.USER, Role.ADMIN));
+        HumanCaller userAndAdmin = new HumanCaller(USER.userId(), RoleSet.of(Role.USER, Role.ADMIN));
         assertTrue(userAndAdmin.can(Permission.REPORT));
         assertTrue(userAndAdmin.can(Permission.RETRY_RELAY));
     }

@@ -5,9 +5,9 @@ import static com.urbanmove.incidents.unit.IncidentSamples.INCIDENT_ID;
 import static com.urbanmove.incidents.unit.IncidentSamples.POLICY;
 import static com.urbanmove.incidents.unit.IncidentSamples.T0;
 
-import com.urbanmove.incidents.architecture.model.incident.Incident;
-import com.urbanmove.incidents.architecture.model.incident.IncidentAction;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay;
+import com.urbanmove.incidents.architecture.model.incident.action.IncidentAction;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Incident;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.MaintenanceRelay;
 import com.urbanmove.incidents.architecture.ports.in.action.PerformIncidentAction;
 import com.urbanmove.incidents.architecture.ports.in.relay.RelayOutcome;
 import com.urbanmove.incidents.architecture.usecases.action.PerformIncidentActionUseCase;

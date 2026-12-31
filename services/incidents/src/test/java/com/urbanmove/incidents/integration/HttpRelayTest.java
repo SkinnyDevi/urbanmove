@@ -10,17 +10,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.spi.ILoggingEvent;
-import com.urbanmove.incidents.architecture.model.incident.Incident;
 import com.urbanmove.incidents.architecture.model.incident.IncidentId;
-import com.urbanmove.incidents.architecture.model.incident.IncidentType;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Incident;
+import com.urbanmove.incidents.architecture.model.incident.type.WithOrder;
+import com.urbanmove.incidents.architecture.model.relay.DeliveryResult;
 import com.urbanmove.incidents.architecture.model.relay.MaintenanceOrderId;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.DeliveryResult;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay.Linked;
-import com.urbanmove.incidents.architecture.model.relay.MaintenanceRelay;
-import com.urbanmove.incidents.architecture.model.relay.Pending.Queued;
-import com.urbanmove.incidents.architecture.model.relay.Pending.Sending;
-import com.urbanmove.incidents.architecture.model.relay.Pending.Waiting;
 import com.urbanmove.incidents.architecture.model.relay.RelayError;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Failed;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Linked;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Queued;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Sending;
+import com.urbanmove.incidents.architecture.model.relay.lifecycle.Waiting;
 import com.urbanmove.incidents.architecture.ports.in.relay.RelayOutcome;
 import com.urbanmove.incidents.architecture.ports.in.relay.UnexpectedRelayException;
 import com.urbanmove.incidents.architecture.ports.out.persistence.RelayQueue;
@@ -28,8 +28,8 @@ import com.urbanmove.incidents.contract.MaintenanceReplies;
 import com.urbanmove.incidents.infrastructure.http.StubServer.StubReply;
 import com.urbanmove.incidents.infrastructure.http.TimedHttpClient;
 import com.urbanmove.incidents.infrastructure.in.scheduling.ObservedThread;
-import com.urbanmove.incidents.infrastructure.in.scheduling.RelayScheduler.SweepTiming;
 import com.urbanmove.incidents.infrastructure.in.scheduling.RelayScheduler;
+import com.urbanmove.incidents.infrastructure.in.scheduling.RelayScheduler.SweepTiming;
 import com.urbanmove.incidents.infrastructure.logging.CapturedLogs;
 import com.urbanmove.incidents.unit.Rivals;
 import java.time.Duration;
@@ -58,7 +58,7 @@ class HttpRelayTest extends HttpRelayScenario {
 
         @BeforeEach
         void reportABreakdown() {
-            report(IncidentType.WithOrder.BREAKDOWN);
+            report(WithOrder.BREAKDOWN);
         }
 
         @Test
@@ -100,7 +100,7 @@ class HttpRelayTest extends HttpRelayScenario {
                         Map.of("incidentId", INCIDENT_ID.value(), "attempts", 1, "error", error),
                         CapturedLogs.fieldsOf(event));
                 assertEquals(CORRELATION_ID.toString(), event.getMDCPropertyMap().get("correlationId"));
-                assertEquals(new MaintenanceRelay.Failed(1, new RelayError(error)), stored().relay());
+                assertEquals(new Failed(1, new RelayError(error)), stored().relay());
             }
             assertEquals(1, http.requests().size());
         }
@@ -118,7 +118,7 @@ class HttpRelayTest extends HttpRelayScenario {
             }
             RelayError error = new RelayError("maintenance failed internally");
             assertEquals(List.of(new RelayOutcome.Failed(INCIDENT_ID, CORRELATION_ID, 5, error)), sweep());
-            assertEquals(new MaintenanceRelay.Failed(5, error), stored().relay());
+            assertEquals(new Failed(5, error), stored().relay());
             clock.advance(Duration.ofDays(1));
             assertEquals(List.of(), sweep());
             assertEquals(5, http.requests().size());
@@ -134,7 +134,7 @@ class HttpRelayTest extends HttpRelayScenario {
 
         @BeforeEach
         void reportABreakdown() {
-            report(IncidentType.WithOrder.BREAKDOWN);
+            report(WithOrder.BREAKDOWN);
         }
 
         @Test
@@ -178,7 +178,7 @@ class HttpRelayTest extends HttpRelayScenario {
         }
 
         private void assertLinkedInTheSecondAttempt() {
-            assertEquals(new MaintenanceRelay.Linked(ORDER, 2), stored().relay());
+            assertEquals(new Linked(ORDER, 2), stored().relay());
             assertEquals(1, http.createdOrders());
             assertEquals(2, http.usedKeys().size());
             assertEquals(1, Set.copyOf(http.usedKeys()).size());

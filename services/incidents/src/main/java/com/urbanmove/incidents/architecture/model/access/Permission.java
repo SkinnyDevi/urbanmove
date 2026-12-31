@@ -16,7 +16,7 @@ public enum Permission {
         this.roles = Set.of(roles);
     }
 
-    boolean isGrantedTo(RoleSet callerRoles) {
+    public boolean isGrantedTo(RoleSet callerRoles) {
         return roles.stream().anyMatch(callerRoles::contains);
     }
 }

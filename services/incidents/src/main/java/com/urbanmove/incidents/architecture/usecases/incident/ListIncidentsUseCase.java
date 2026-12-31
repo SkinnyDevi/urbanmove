@@ -1,12 +1,12 @@
 package com.urbanmove.incidents.architecture.usecases.incident;
 
-import com.urbanmove.incidents.architecture.model.access.Caller;
 import com.urbanmove.incidents.architecture.model.access.Permission;
 import com.urbanmove.incidents.architecture.model.access.UserId;
+import com.urbanmove.incidents.architecture.model.access.caller.HumanCaller;
 import com.urbanmove.incidents.architecture.model.incident.IncidentFilter;
 import com.urbanmove.incidents.architecture.ports.in.incident.ListIncidents;
-import com.urbanmove.incidents.architecture.ports.out.persistence.IncidentReader.ListResult;
 import com.urbanmove.incidents.architecture.ports.out.persistence.IncidentReader;
+import com.urbanmove.incidents.architecture.ports.out.persistence.IncidentReader.ListResult;
 import java.util.Objects;
 
 /** Caso de uso: listar incidencias, limitadas a las propias para quien no las atiende. */
@@ -20,7 +20,7 @@ public final class ListIncidentsUseCase implements ListIncidents {
 
     @Override
     public Outcome execute(Query query) {
-        if (!(query.caller() instanceof Caller.Human human)) {
+        if (!(query.caller() instanceof HumanCaller human)) {
             return new Outcome.Forbidden();
         }
         if (human.can(Permission.VIEW_ALL)) {

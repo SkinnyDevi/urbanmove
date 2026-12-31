@@ -1,10 +1,10 @@
 package com.urbanmove.incidents.architecture.ports.in.incident;
 
-import com.urbanmove.incidents.architecture.model.access.Caller;
-import com.urbanmove.incidents.architecture.model.incident.Incident;
+import com.urbanmove.incidents.architecture.model.access.caller.Caller;
 import com.urbanmove.incidents.architecture.model.incident.IncidentDescription;
-import com.urbanmove.incidents.architecture.model.incident.IncidentType;
 import com.urbanmove.incidents.architecture.model.incident.Location;
+import com.urbanmove.incidents.architecture.model.incident.lifecycle.Incident;
+import com.urbanmove.incidents.architecture.model.incident.type.IncidentType;
 import com.urbanmove.incidents.architecture.model.vehicle.VehicleId;
 import java.util.Optional;
 import java.util.UUID;
@@ -22,38 +22,30 @@ public interface ReportIncident {
             IncidentDescription description,
             Optional<Location> location,
             UUID idempotencyKey,
-            UUID correlationId) {
-    }
+            UUID correlationId) {}
 
     /** Resultado de reportar. */
     sealed interface Outcome {
 
         /** Incidencia creada. */
-        record Reported(Incident incident) implements Outcome {
-        }
+        record Reported(Incident incident) implements Outcome {}
 
         /** Petición repetida: la incidencia que creó la primera, en su estado actual. */
-        record Replayed(Incident incident) implements Outcome {
-        }
+        record Replayed(Incident incident) implements Outcome {}
 
         /** Quien llama no puede reportar. */
-        record Forbidden() implements Outcome {
-        }
+        record Forbidden() implements Outcome {}
 
         /** La clave se usó con otra operación, contenido o usuario. */
-        record IdempotencyKeyReused() implements Outcome {
-        }
+        record IdempotencyKeyReused() implements Outcome {}
 
         /** El vehículo no existe. */
-        record VehicleNotFound(VehicleId vehicleId) implements Outcome {
-        }
+        record VehicleNotFound(VehicleId vehicleId) implements Outcome {}
 
         /** No se pudo comprobar el vehículo. */
-        record AvailabilityUnavailable() implements Outcome {
-        }
+        record AvailabilityUnavailable() implements Outcome {}
 
         /** Otras escrituras simultáneas impidieron guardarla. */
-        record ConcurrentConflict() implements Outcome {
-        }
+        record ConcurrentConflict() implements Outcome {}
     }
 }
