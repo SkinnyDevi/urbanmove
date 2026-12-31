@@ -309,7 +309,7 @@ Marca `[x]` con la fecha y el *merge* en `develop` cuando la tarea cumpla la def
 - [ ] A-12 · `incidents` completo, con el relé a `maintenance`
 
 **Jueves 10 · interfaz e integración**
-- [ ] A-13 · `user-app` completa
+- [ ] A-13 · `user-app` completa (implementada el 31 dic; se marca al hacer el *merge* en `develop`; despliegue Terraform cubierto en A-17)
 - [ ] A-14 · Login real en `maintenance-app` (con B)
 - [ ] A-15 · Flujo de usuario de principio a fin en `system-smoke.yml`
 
