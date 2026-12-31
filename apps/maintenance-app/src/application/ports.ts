@@ -46,3 +46,14 @@ export interface FleetAvailability {
 export interface ZoneCatalog {
   all(): Promise<Zone[]>;
 }
+
+export interface TokenStore {
+  load(): string | null;
+  save(token: string): void;
+  clear(): void;
+}
+
+export interface Timer {
+  /** Devuelve la función que cancela la tarea. */
+  schedule(task: () => void, ms: number): () => void;
+}
