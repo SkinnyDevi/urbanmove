@@ -291,6 +291,26 @@ describe('coming back to the tab', () => {
     expect(document.activeElement).toBe(labelled(REASON));
   });
 
+  it.each([
+    ['Empezar viaje', 'startRide', 11_000, 'El servicio está tardando en responder. Estamos comprobando si el viaje ha empezado…'],
+    ['Cancelar reserva', 'cancelReservation', 0, ''],
+  ] as const)('during «%s», how the reservation is waits for that to end', async (name, operation, ms, meanwhile) => {
+    const { named, sent, status, time } = await openReservation({ [operation]: hangingReply });
+    visibility('hidden');
+    await time.advance(30_000);
+    await press(named(name));
+    await time.advance(ms);
+    const asked = sent('getReservation').length;
+
+    visibility('visible');
+    await settle();
+
+    expect(sent('getReservation')).toHaveLength(asked + 1);
+    expect(status()).toBe(meanwhile);
+    await time.advance(40_000);
+    expect(status()).toBe('La reserva sigue activa.');
+  });
+
   it('replaces the previous watch, so that the service is asked once, and offers nothing', async () => {
     const { named, sent, time } = await openReservation();
     visibility('hidden');

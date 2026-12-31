@@ -26,6 +26,10 @@ export class ReservationWatch {
   readonly status = h('p', { class: 'trip-status', role: 'status' });
   readonly retry: HTMLButtonElement;
   private following = new AbortController();
+  /** Lo último que se sabe de la reserva. */
+  private latest = '';
+  /** Con una acción en marcha, lo que se sepa entretanto espera: lo que importa es en qué queda lo que se ha pedido. */
+  private isHeld = false;
 
   constructor(
     private readonly options: WatchOptions,
@@ -42,14 +46,45 @@ export class ReservationWatch {
   /** Deja la anterior y vigila esta. */
   start(watched: Watched): void {
     this.watched = watched;
-    watched.signal.addEventListener('abort', () => (this.retry.hidden = true), { once: true });
+    const onClosed = () => {
+      this.retry.hidden = true;
+      this.isHeld = false;
+    };
+    watched.signal.addEventListener('abort', onClosed, { once: true });
     void this.follow();
     this.checkOnReturn();
   }
 
-  /** Con null no se toca: reescribir lo mismo cada segundo haría que se volviera a anunciar. */
+  /** Con null se deja lo que haya. */
   say(text: string | null): void {
-    if (text !== null) {
+    if (text === null) {
+      return;
+    }
+    this.latest = text;
+    if (!this.isHeld) {
+      this.show(this.latest);
+    }
+  }
+
+  /** Lo que se dice de la acción en marcha se retira cuando termina. */
+  async during<T>(task: (sayMeanwhile: (text: string) => void) => Promise<T>): Promise<T> {
+    const { signal } = this.watched;
+    // Si la reserva ya se ha cerrado, lo que importa es cómo, y la zona es suya o de la que la ha sustituido.
+    const unlessClosed = (change: () => void) => (signal.aborted ? undefined : change());
+    this.isHeld = true;
+    try {
+      return await task((text) => unlessClosed(() => this.show(text)));
+    } finally {
+      unlessClosed(() => {
+        this.isHeld = false;
+        this.show(this.latest);
+      });
+    }
+  }
+
+  /** Reescribir lo mismo haría que se volviera a anunciar. */
+  private show(text: string): void {
+    if (this.status.textContent !== text) {
       this.status.textContent = text;
     }
   }

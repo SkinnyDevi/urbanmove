@@ -107,25 +107,13 @@ class ReservationPanel {
     const { notifier, rides } = screens;
     const { closed } = this;
     const { vehicleId, reservationId } = this.reservation;
-    let isDoubtShown = false;
-    const onDoubt = () => {
-      // Si la reserva ya se ha cerrado, lo que importa es cómo, y nadie retiraría este aviso.
-      if (!closed.signal.aborted) {
-        isDoubtShown = true;
-        this.watch.say(DOUBT);
-      }
-    };
-    const refusal = await submit({ form: this.content, fields: {}, notifier }, async () => {
-      const result = await rides.start(context.session.userId, { vehicleId, reservationId }, { signal: context.signal, onDoubt });
+    const send = async (sayMeanwhile: (text: string) => void) => {
+      const options = { signal: context.signal, onDoubt: () => sayMeanwhile(DOUBT) };
+      const result = await rides.start(context.session.userId, { vehicleId, reservationId }, options);
       return followClaim(result, { vehicleId, notifier, go: (link) => this.leaveFor(link) });
-    });
-    if (!refusal || closed.signal.aborted) {
-      return;
-    }
-    if (isDoubtShown) {
-      this.watch.say('');
-    }
-    if (refusal.problem.kind === 'invalid-state-transition') {
+    };
+    const refusal = await submit({ form: this.content, fields: {}, notifier }, () => this.watch.during(send));
+    if (!closed.signal.aborted && refusal?.problem.kind === 'invalid-state-transition') {
       void this.watch.recheck();
     }
   }
@@ -138,7 +126,7 @@ class ReservationPanel {
     }
     const { closed, reservation } = this;
     const closure = await submit({ form: this.content, fields: { reason: written }, notifier: screens.notifier }, () =>
-      screens.reservations.cancel(reservation, reason, { signal: context.signal }),
+      this.watch.during(() => screens.reservations.cancel(reservation, reason, { signal: context.signal })),
     );
     // Entretanto se ha podido salir de la pantalla, o la vigilancia ha visto antes cómo ha acabado.
     if (closed.signal.aborted) {
