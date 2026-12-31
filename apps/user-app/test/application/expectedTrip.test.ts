@@ -104,7 +104,15 @@ describe('reloading the page while a ride starts', () => {
     rides.list.mockImplementation(async () => page(time.now() >= inSeconds(9) ? [activeRide()] : []));
 
     expect(await after(time, 12_000, expected.whereabouts(USER_ID))).toEqual({ kind: 'riding', ride: activeRide() });
-    expect(pending.load()).toBeNull();
+    expect(pending.load(USER_ID)).toBeNull();
+  });
+
+  it('what another person asks for meanwhile does not make the app forget it', async () => {
+    const { expected } = reloadedAt(inSeconds(1));
+
+    await expected.track('usr-0008', 'reserved', () => Promise.resolve());
+
+    expect(expected.isExpectedBy(USER_ID)).toBe(true);
   });
 
   it('what another person finds out does not make the app forget it', async () => {
@@ -121,7 +129,7 @@ describe('reloading the page while a ride starts', () => {
 
     expect(await after(time, 500, expected.whereabouts(USER_ID))).toEqual({ kind: 'none' });
     expect(rides.list).toHaveBeenCalledTimes(2);
-    expect(pending.load()).toBeNull();
+    expect(pending.load(USER_ID)).toBeNull();
   });
 
   it.each([
@@ -135,6 +143,6 @@ describe('reloading the page while a ride starts', () => {
 
     await rideWorkflow.start(USER_ID, RIDE);
 
-    expect(pending.load()).toBeNull();
+    expect(pending.load(USER_ID)).toBeNull();
   });
 });

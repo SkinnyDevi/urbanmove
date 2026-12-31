@@ -44,11 +44,11 @@ export async function leaveDuring<T>(work: (signal: AbortSignal) => Promise<T>):
 
 /** Como el del navegador: guarda texto, así que un plazo infinito se perdería. */
 function pendingTripStore(): PendingTripStore {
-  let saved = 'null';
+  const saved = new Map<string, string>();
   return {
-    load: () => JSON.parse(saved) as PendingTrip | null,
-    save: (pending) => void (saved = JSON.stringify(pending)),
-    clear: () => void (saved = 'null'),
+    load: (userId) => JSON.parse(saved.get(userId) ?? 'null') as PendingTrip | null,
+    save: (pending) => void saved.set(pending.userId, JSON.stringify(pending)),
+    clear: (userId) => void saved.delete(userId),
   };
 }
 

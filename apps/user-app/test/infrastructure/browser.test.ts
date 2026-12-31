@@ -99,23 +99,25 @@ describe('storage', () => {
 
   it('keeps in the tab the trip that has been asked for, until it is cleared', () => {
     const store = () => new StoredPendingTrip(new TolerantStorage(() => sessionStorage));
-    expect(store().load()).toBeNull();
+    expect(store().load('usr-1')).toBeNull();
 
     store().save({ userId: 'usr-1', goal: 'riding', until: 1000 });
-    expect(store().load()).toEqual({ userId: 'usr-1', goal: 'riding', until: 1000 });
+    expect([store().load('usr-1'), store().load('usr-2')]).toEqual([{ userId: 'usr-1', goal: 'riding', until: 1000 }, null]);
 
-    store().clear();
-    expect(store().load()).toBeNull();
+    store().clear('usr-2');
+    expect(store().load('usr-1')).not.toBeNull();
+    store().clear('usr-1');
+    expect(store().load('usr-1')).toBeNull();
     expect(sessionStorage).toHaveLength(0);
   });
 
-  const savedUntil = (until: string) => `{"userId":"usr-1","goal":"riding","until":${until}}`;
-  it.each(['not json', 'null', '[]', '{}', '{"userId":"usr-1","goal":"flying","until":1}', savedUntil('null'), savedUntil('1e999')])(
+  const savedUntil = (until: string) => `{"goal":"riding","until":${until}}`;
+  it.each(['not json', 'null', '[]', '{}', '{"goal":"flying","until":1}', savedUntil('null'), savedUntil('1e999')])(
     'a pending trip that cannot be understood is like none: %s',
     (saved) => {
-      sessionStorage.setItem('urbanmove.user.pendingTrip', saved);
+      sessionStorage.setItem('urbanmove.user.pendingTrip.usr-1', saved);
 
-      expect(new StoredPendingTrip(new TolerantStorage(() => sessionStorage)).load()).toBeNull();
+      expect(new StoredPendingTrip(new TolerantStorage(() => sessionStorage)).load('usr-1')).toBeNull();
     },
   );
 

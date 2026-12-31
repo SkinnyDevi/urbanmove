@@ -115,8 +115,8 @@ describe('trip feature', () => {
     await time.advance(12_000);
     expect(address.read()).toBe('#/viaje');
 
-    const saved = JSON.stringify({ userId: 'usr-0008', goal: 'riding', until: createdAt });
-    sessionStorage.setItem('urbanmove.user.pendingTrip', saved);
+    const saved = JSON.stringify({ goal: 'riding', until: createdAt });
+    sessionStorage.setItem('urbanmove.user.pendingTrip.usr-0008', saved);
     expect((await openApp({ reloadedAt })).address.read()).toBe('#/vehiculos');
   });
 

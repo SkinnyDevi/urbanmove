@@ -2,7 +2,7 @@
 import type { ClosureMarks, PendingTrip, PendingTripStore, TokenStore } from '../application/ports/devicePorts';
 
 const TOKEN_KEY = 'urbanmove.user.token';
-const PENDING_TRIP_KEY = 'urbanmove.user.pendingTrip';
+const PENDING_TRIP_PREFIX = 'urbanmove.user.pendingTrip.';
 const CLOSURE_PREFIX = 'urbanmove.user.closure.';
 
 /** Si el navegador bloquea el almacenamiento, lo que no se puede escribir se guarda en memoria y se pierde al recargar. */
@@ -58,26 +58,26 @@ export class StoredToken implements TokenStore {
 export class StoredPendingTrip implements PendingTripStore {
   constructor(private readonly storage: TolerantStorage) {}
 
-  load(): PendingTrip | null {
-    return parsePendingTrip(this.storage.get(PENDING_TRIP_KEY));
+  load(userId: string): PendingTrip | null {
+    return parsePendingTrip(userId, this.storage.get(PENDING_TRIP_PREFIX + userId));
   }
 
   save({ userId, goal, until }: PendingTrip): void {
-    this.storage.set(PENDING_TRIP_KEY, JSON.stringify({ userId, goal, until }));
+    this.storage.set(PENDING_TRIP_PREFIX + userId, JSON.stringify({ goal, until }));
   }
 
-  clear(): void {
-    this.storage.remove(PENDING_TRIP_KEY);
+  clear(userId: string): void {
+    this.storage.remove(PENDING_TRIP_PREFIX + userId);
   }
 }
 
 /** Lo puede haber escrito otra versión de la app: si no se entiende, es como si no hubiera nada. */
-function parsePendingTrip(saved: string | null): PendingTrip | null {
+function parsePendingTrip(userId: string, saved: string | null): PendingTrip | null {
   try {
-    const { userId, goal, until } = JSON.parse(saved ?? '{}') as Record<string, unknown>;
+    const { goal, until } = JSON.parse(saved ?? '{}') as Record<string, unknown>;
     const isKnownGoal = goal === 'riding' || goal === 'reserved';
     const isDeadline = typeof until === 'number' && Number.isFinite(until);
-    return typeof userId === 'string' && isKnownGoal && isDeadline ? { userId, goal, until } : null;
+    return isKnownGoal && isDeadline ? { userId, goal, until } : null;
   } catch {
     return null;
   }

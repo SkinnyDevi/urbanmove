@@ -44,11 +44,11 @@ export interface PendingTrip {
   until: number;
 }
 
-/** Recuerda lo pedido aunque se recargue la página: hay como mucho uno por pestaña. */
+/** Recuerda lo pedido aunque se recargue la página, por persona: en la misma pestaña puede entrar otra y volver la primera. */
 export interface PendingTripStore {
-  load(): PendingTrip | null;
+  load(userId: string): PendingTrip | null;
   save(pending: PendingTrip): void;
-  clear(): void;
+  clear(userId: string): void;
 }
 
 export interface DeviceLocator {

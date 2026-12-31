@@ -32,12 +32,12 @@ export class ExpectedTrip {
     expectFor(REQUEST_MS + LATE_CREATION_MS);
     try {
       const result = await send();
-      pending.clear();
+      pending.clear(userId);
       return result;
     } catch (error) {
       const wait = lateBy(error);
       if (wait === null) {
-        pending.clear();
+        pending.clear(userId);
       } else {
         expectFor(wait);
       }
@@ -60,7 +60,7 @@ export class ExpectedTrip {
     for (let pause = FIRST_PAUSE_MS; ; pause = Math.min(pause * 2, MAX_PAUSE_MS)) {
       const trip = await this.deps.trips.current(userId, { signal });
       if (goal === null || meets(trip, goal)) {
-        this.settle(userId);
+        this.deps.pending.clear(userId);
         return trip;
       }
       await sleep(this.deps.scheduler, pause, signal);
@@ -71,18 +71,8 @@ export class ExpectedTrip {
 
   /** Recién abierta la app solo se tiene la hora del dispositivo: con ella no se da el plazo por vencido sin buscar antes. */
   private pendingGoal(userId: string, isTimeKnown: boolean): TripInProgress['kind'] | null {
-    const expected = this.deps.pending.load();
-    if (expected?.userId !== userId) {
-      return null;
-    }
-    return !isTimeKnown || this.now() < expected.until ? expected.goal : null;
-  }
-
-  /** Solo lo de esta persona: en la misma pestaña puede haber entrado otra, y la primera puede volver. */
-  private settle(userId: string): void {
-    if (this.deps.pending.load()?.userId === userId) {
-      this.deps.pending.clear();
-    }
+    const expected = this.deps.pending.load(userId);
+    return expected && (!isTimeKnown || this.now() < expected.until) ? expected.goal : null;
   }
 
   private now(): number {
