@@ -191,6 +191,10 @@ paths:
         Roles: user (solo sus propias incidencias, filtradas por el `sub` del JWT; si indica un
         parámetro `userId` distinto de su `sub`, devuelve 403), maintenance, admin (pueden
         consultar todas las incidencias aplicando cualquiera de los filtros).
+        Cualquier parámetro de consulta distinto de los definidos (`status`, `type`, `vehicleId`,
+        `zoneId`, `userId`, `technicianId`, `limit`, `cursor`) se rechaza con `400`
+        (`/problems/validation`), para evitar que un nombre mal escrito deje el listado sin filtrar
+        en silencio.
         Solo tokens de usuario; los tokens de servicio (`sub` con
         prefijo `svc-`) reciben 403.
       parameters:
