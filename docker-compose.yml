@@ -443,6 +443,34 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # App de usuario (bloque A): http://localhost:8096
+  # nginx sirve la app y reenvía /api/<servicio>/ a cada servicio, así el navegador no necesita CORS.
+  user-app:
+    build:
+      context: ./apps/user-app
+    ports:
+      - "8096:80"
+    depends_on:
+      # Sin estos no se puede entrar, reservar ni viajar
+      identity:
+        condition: service_healthy
+      zones:
+        condition: service_healthy
+      availability:
+        condition: service_healthy
+      reservations:
+        condition: service_healthy
+      rides:
+        condition: service_healthy
+      # profiles, history e incidents no son críticos para arrancar la app (AGENTS.md 6.4)
+      profiles:
+        condition: service_started
+      history:
+        condition: service_started
+      incidents:
+        condition: service_started
+    restart: unless-stopped
+
 networks:
   default:
     name: urbanmove-net
