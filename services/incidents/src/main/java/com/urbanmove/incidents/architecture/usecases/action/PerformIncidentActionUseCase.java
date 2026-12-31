@@ -17,6 +17,7 @@ import com.urbanmove.incidents.architecture.ports.out.persistence.IncidentWriter
 import com.urbanmove.incidents.architecture.usecases.IdempotencyCheck;
 import com.urbanmove.incidents.architecture.usecases.IdempotencyCheck.Verdict;
 import com.urbanmove.incidents.architecture.usecases.IdempotentRequest;
+import com.urbanmove.incidents.architecture.usecases.OptimisticWrites;
 import java.time.Clock;
 import java.util.Objects;
 import java.util.Optional;
@@ -24,8 +25,6 @@ import java.util.UUID;
 
 /** Caso de uso: aplicar una acción, releyendo la incidencia si otra escritura se adelanta. */
 public final class PerformIncidentActionUseCase implements PerformIncidentAction {
-
-    private static final int MAX_WRITES = 5;
 
     private final IdempotencyCheck idempotency;
     private final IncidentReader reader;
@@ -52,21 +51,19 @@ public final class PerformIncidentActionUseCase implements PerformIncidentAction
     }
 
     private Outcome perform(UserId userId, Command command, IdempotentRequest request) {
-        for (int write = 1; write <= MAX_WRITES; write++) {
-            if (!(reader.findById(command.incidentId()) instanceof Lookup.Found<Incident>(var current))) {
-                return new Outcome.NotFound(command.incidentId());
-            }
-            Optional<Outcome> outcome = attempt(current, userId, command, request);
-            if (outcome.isPresent()) {
-                return outcome.get();
-            }
-        }
-        return new Outcome.ConcurrentConflict();
+        return OptimisticWrites.retry(
+                () -> attempt(userId, command, request), Outcome.ConcurrentConflict::new);
     }
 
     /** Vacío si otra escritura se adelantó y hay que releer. */
-    private Optional<Outcome> attempt(
-            Incident current, UserId userId, Command command, IdempotentRequest request) {
+    private Optional<Outcome> attempt(UserId userId, Command command, IdempotentRequest request) {
+        return switch (reader.findById(command.incidentId())) {
+            case Lookup.Found<Incident>(var current) -> apply(current, userId, command, request);
+            case Lookup.NotFound<Incident> ignored -> Optional.of(new Outcome.NotFound(command.incidentId()));
+        };
+    }
+
+    private Optional<Outcome> apply(Incident current, UserId userId, Command command, IdempotentRequest request) {
         return switch (current.perform(command.action(), userId, clock.instant())) {
             case TransitionResult.Transitioned<Incident, ActionRejection>(var next) ->
                     store(next, current.version(), request);

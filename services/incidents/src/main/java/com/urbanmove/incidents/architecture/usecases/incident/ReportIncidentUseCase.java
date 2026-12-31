@@ -16,6 +16,7 @@ import com.urbanmove.incidents.architecture.ports.out.persistence.IncidentWriter
 import com.urbanmove.incidents.architecture.usecases.IdempotencyCheck;
 import com.urbanmove.incidents.architecture.usecases.IdempotencyCheck.Verdict;
 import com.urbanmove.incidents.architecture.usecases.IdempotentRequest;
+import com.urbanmove.incidents.architecture.usecases.OptimisticWrites;
 import java.time.Clock;
 import java.util.Objects;
 import java.util.Optional;
@@ -23,8 +24,6 @@ import java.util.function.Supplier;
 
 /** Caso de uso: comprobar el vehículo en `availability` y guardar la incidencia con su relé pendiente. */
 public final class ReportIncidentUseCase implements ReportIncident {
-
-    private static final int MAX_WRITES = 5;
 
     private final IdempotencyCheck idempotency;
     private final IncidentWriter writer;
@@ -79,17 +78,16 @@ public final class ReportIncidentUseCase implements ReportIncident {
     }
 
     private Outcome store(Open incident, IdempotentRequest request) {
-        for (int write = 1; write <= MAX_WRITES; write++) {
-            if (writer.create(incident, request.recordFor(incident.report().incidentId()))
-                    instanceof IncidentWriter.Saved) {
-                return new Outcome.Reported(incident);
-            }
-            Optional<Outcome> replay = replayOf(request);
-            if (replay.isPresent()) {
-                return replay.get();
-            }
+        return OptimisticWrites.retry(() -> create(incident, request), Outcome.ConcurrentConflict::new);
+    }
+
+    /** Vacío si no se guardó y la petición tampoco está aplicada: se reintenta. */
+    private Optional<Outcome> create(Open incident, IdempotentRequest request) {
+        if (writer.create(incident, request.recordFor(incident.report().incidentId()))
+                instanceof IncidentWriter.Saved) {
+            return Optional.of(new Outcome.Reported(incident));
         }
-        return new Outcome.ConcurrentConflict();
+        return replayOf(request);
     }
 
     private Optional<Outcome> replayOf(IdempotentRequest request) {

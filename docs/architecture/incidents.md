@@ -245,7 +245,7 @@ Las fechas de los índices son UTC con milisegundos y longitud fija, para que el
 | Zona / Paquete | Contenido |
 |---|---|
 | `architecture/model/` | `incident/` (con la jerarquía `Incident` en `lifecycle/`), `relay/` (con `MaintenanceRelay` y `RetryPolicy` en `lifecycle/`), `vehicle/`, `access/` (`Permission` y, en `caller/`, `Caller`) y `parse/` |
-| `architecture/ports/in/`, `usecases/` | `incident/` (reportar, consultar y listar), `action/` (acciones del técnico) y `relay/` (enviar los pendientes) |
+| `architecture/ports/in/`, `usecases/` | `incident/` (reportar, consultar y listar), `action/` (acciones del técnico) y `relay/` (enviar los pendientes). En la raíz de `usecases/`, lo que comparten: `IdempotencyCheck`, `IdempotentRequest` y `OptimisticWrites` (hasta 5 escrituras ante conflictos) |
 | `architecture/ports/out/` | `persistence/` (`IncidentReader`, `IncidentWriter`, `RelayQueue`, `IdempotencyStore`), `availability/` (`VehicleCatalog`) y `maintenance/` (`MaintenanceOrders`) |
 | `infrastructure/in/` | `http/` (API Javalin y verificación del JWT entrante) y `scheduling/` (barrido periódico del relé) |
 | `infrastructure/out/` | `persistence/`, `availability/` y `maintenance/`, espejo de `ports/out` |
