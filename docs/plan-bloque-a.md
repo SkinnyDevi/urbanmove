@@ -302,7 +302,7 @@ Marca `[x]` con la fecha y el *merge* en `develop` cuando la tarea cumpla la def
 - [x] A-10 · Lambda `reservation-expiration` con EventBridge y DLQ (local) y su documento (10 dic, merge `e4d08c9` en `develop`; despliegue Terraform cubierto en A-17)
 
 **Miércoles 9 · viajes e incidencias**
-- [ ] A-11 · `rides` completo (implementado el 8 dic y endurecido el 29 dic; se marca al hacer el *merge* en `develop`; despliegue Terraform cubierto en A-17)
+- [x] A-11 · `rides` completo (31 dic, merge `c06344f` en `develop`; despliegue Terraform cubierto en A-17)
 - [ ] A-12 · `incidents` completo, con el relé a `maintenance`
 
 **Jueves 10 · interfaz e integración**
