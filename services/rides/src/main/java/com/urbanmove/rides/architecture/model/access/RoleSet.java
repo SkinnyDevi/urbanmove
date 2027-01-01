@@ -3,7 +3,6 @@ package com.urbanmove.rides.architecture.model.access;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
@@ -23,10 +22,6 @@ public record RoleSet(Set<Role> values) {
 
     public boolean contains(Role role) {
         return values.contains(role);
-    }
-
-    public List<String> toValues() {
-        return values.stream().map(Role::value).toList();
     }
 
     private static Set<Role> normalized(Set<Role> raw) {
