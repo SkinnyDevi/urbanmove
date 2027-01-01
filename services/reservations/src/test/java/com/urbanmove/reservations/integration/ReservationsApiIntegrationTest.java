@@ -39,9 +39,15 @@ import com.urbanmove.reservations.infrastructure.config.ServiceConfig;
 import com.urbanmove.reservations.infrastructure.health.HealthCheckHandler;
 import com.urbanmove.reservations.infrastructure.http.client.HttpClientSettings;
 import com.urbanmove.reservations.infrastructure.http.context.RequestContextHolder;
-import com.urbanmove.reservations.infrastructure.in.http.ReservationHandlers;
+import com.urbanmove.reservations.infrastructure.in.http.ReservationRoutes;
 import com.urbanmove.reservations.infrastructure.in.http.ReservationsHttpApi;
 import com.urbanmove.reservations.infrastructure.in.http.access.TokenVerifier;
+import com.urbanmove.reservations.infrastructure.in.http.endpoint.CancelReservationHandler;
+import com.urbanmove.reservations.infrastructure.in.http.endpoint.CreateReservationHandler;
+import com.urbanmove.reservations.infrastructure.in.http.endpoint.ExpireReservationsHandler;
+import com.urbanmove.reservations.infrastructure.in.http.endpoint.GetReservationHandler;
+import com.urbanmove.reservations.infrastructure.in.http.endpoint.GetVehicleHoldHandler;
+import com.urbanmove.reservations.infrastructure.in.http.endpoint.ListReservationsHandler;
 import com.urbanmove.reservations.infrastructure.in.http.parsing.RequestParser;
 import com.urbanmove.reservations.infrastructure.out.availability.HttpAvailabilityCatalog;
 import com.urbanmove.reservations.infrastructure.out.events.EventEnvelopes;
@@ -1099,28 +1105,28 @@ final class ReservationsApiIntegrationTest extends ReservationsApiTestSupport {
                                 SweepBudget.standard());
 
                 // 1. TX-CREATE confirmada en DynamoDB con respuesta perdida -> reintento SDK devuelve 201 con Location
-                ReservationHandlers handlers = new ReservationHandlers(
-                        new RequestParser(mapper),
-                        createUseCase,
-                        cmd -> {
+                RequestParser parser = new RequestParser(mapper);
+                ReservationRoutes routes = new ReservationRoutes(
+                        new CreateReservationHandler(parser, createUseCase),
+                        new ListReservationsHandler(cmd -> {
                             throw new UnsupportedOperationException();
-                        },
-                        cmd -> {
+                        }),
+                        new GetReservationHandler(parser, cmd -> {
                             throw new UnsupportedOperationException();
-                        },
-                        cmd -> {
+                        }),
+                        new CancelReservationHandler(parser, cmd -> {
                             throw new UnsupportedOperationException();
-                        },
-                        cmd -> {
+                        }),
+                        new GetVehicleHoldHandler(parser, cmd -> {
                             throw new UnsupportedOperationException();
-                        },
-                        expireUseCase);
+                        }),
+                        new ExpireReservationsHandler(parser, expireUseCase));
                 Javalin api = ReservationsHttpApi.create(
                         mapper,
                         new TokenVerifier(TEST_JWT_SECRET),
                         new HealthCheckHandler("reservations-service", List.of()),
                         contextHolder,
-                        handlers);
+                        routes);
                 api.start(0);
                 String createdId;
                 try {

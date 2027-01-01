@@ -145,10 +145,12 @@ architecture/
 
 infrastructure/
 ├── in/
-│   ├── http/             ReservationsHttpApi, ReservationHandlers
-│   │   ├── access/       HttpRole, TokenVerifier
+│   ├── http/             ReservationsHttpApi, ReservationRoutes
+│   │   ├── access/       HttpRole, TokenVerifier, RequestAttributes
 │   │   ├── answer/       ApiProblem, ReservationResponse, ReservationPageResponse, VehicleHoldResponse,
 │   │   │                 ExpirationBatchResponse
+│   │   ├── endpoint/     CreateReservationHandler, CancelReservationHandler, ExpireReservationsHandler,
+│   │   │                 ListReservationsHandler, GetReservationHandler, GetVehicleHoldHandler
 │   │   └── parsing/      RequestParser, QueryParser, JsonBody, FieldErrors
 │   └── events/           SqsEventConsumer, EventTranslator, EventFields, RideEventDispatcher,
 │                         MalformedEventException
@@ -172,6 +174,8 @@ infrastructure/
 ```
 
 Hay un puerto de escritura por motivo de cambio: crear y cancelar (`ReservationWriter`), caducar (`ExpirationWriter`) y aplicar eventos de viaje (`RideEventWriter`). Cada uno tiene su adaptador en `out/persistence`.
+
+En HTTP hay un handler por puerto de entrada, en lugar de un único `ReservationHandlers` con los seis casos de uso. `ReservationRoutes` solo asocia cada URL con su handler y sus roles; la autenticación y los errores siguen en `ReservationsHttpApi`, y `RequestAttributes` guarda y lee quién llama y el `correlationId`. Es una alternativa a agrupar en `*ActionHandlers` / `*QueryHandlers` para cuando un grupo sigue siendo grande; `rides` mantiene `RideHandlers`.
 
 La huella de `Idempotency-Key` es el texto `campo:campo:…` que se guarda en DynamoDB, sin SHA-256 y con `:` en lugar del `|` de `rides`, para que las claves ya guardadas se sigan reconociendo.
 

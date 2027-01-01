@@ -31,9 +31,15 @@ import com.urbanmove.reservations.infrastructure.http.context.RequestContextHold
 import com.urbanmove.reservations.infrastructure.in.events.EventTranslator;
 import com.urbanmove.reservations.infrastructure.in.events.RideEventDispatcher;
 import com.urbanmove.reservations.infrastructure.in.events.SqsEventConsumer;
-import com.urbanmove.reservations.infrastructure.in.http.ReservationHandlers;
+import com.urbanmove.reservations.infrastructure.in.http.ReservationRoutes;
 import com.urbanmove.reservations.infrastructure.in.http.ReservationsHttpApi;
 import com.urbanmove.reservations.infrastructure.in.http.access.TokenVerifier;
+import com.urbanmove.reservations.infrastructure.in.http.endpoint.CancelReservationHandler;
+import com.urbanmove.reservations.infrastructure.in.http.endpoint.CreateReservationHandler;
+import com.urbanmove.reservations.infrastructure.in.http.endpoint.ExpireReservationsHandler;
+import com.urbanmove.reservations.infrastructure.in.http.endpoint.GetReservationHandler;
+import com.urbanmove.reservations.infrastructure.in.http.endpoint.GetVehicleHoldHandler;
+import com.urbanmove.reservations.infrastructure.in.http.endpoint.ListReservationsHandler;
 import com.urbanmove.reservations.infrastructure.in.http.parsing.RequestParser;
 import com.urbanmove.reservations.infrastructure.out.availability.HttpAvailabilityCatalog;
 import com.urbanmove.reservations.infrastructure.out.events.SnsOutboxPublisher;
@@ -103,7 +109,7 @@ public final class ReservationsApplication {
                 new TokenVerifier(config.jwtSecret()),
                 createHealthHandler(config, aws, availabilityHttp),
                 requestContext,
-                createHandlers(config, persistence, availability, json, clock));
+                createRoutes(config, persistence, availability, json, clock));
         resources.register(http::stop);
         http.start(config.port());
         startOutboxRelay(persistence.outbox(), resources);
@@ -119,29 +125,29 @@ public final class ReservationsApplication {
         }
     }
 
-    private static ReservationHandlers createHandlers(
+    private static ReservationRoutes createRoutes(
             ServiceConfig config,
             Persistence persistence,
             AvailabilityCatalog availability,
             ObjectMapper json,
             Clock clock) {
         ReservationReader reader = persistence.reader();
-        return new ReservationHandlers(
-                new RequestParser(json),
-                new CreateReservationUseCase(
+        RequestParser parser = new RequestParser(json);
+        return new ReservationRoutes(
+                new CreateReservationHandler(parser, new CreateReservationUseCase(
                         reader, persistence.writer(), persistence.expirations(), persistence.idempotency(),
                         availability, persistence.outbox(),
                         () -> new ReservationId("res-" + UUID.randomUUID()), UUID::randomUUID,
-                        clock, Duration.ofMinutes(config.reservationTtlMinutes())),
-                new GetReservationUseCase(reader, clock),
-                new ListReservationsUseCase(reader, clock),
-                new CancelReservationUseCase(
+                        clock, Duration.ofMinutes(config.reservationTtlMinutes()))),
+                new ListReservationsHandler(new ListReservationsUseCase(reader, clock)),
+                new GetReservationHandler(parser, new GetReservationUseCase(reader, clock)),
+                new CancelReservationHandler(parser, new CancelReservationUseCase(
                         reader, persistence.writer(), persistence.expirations(), persistence.idempotency(),
-                        persistence.outbox(), UUID::randomUUID, clock),
-                new GetVehicleHoldUseCase(reader, clock),
-                new ExpireReservationsUseCase(
+                        persistence.outbox(), UUID::randomUUID, clock)),
+                new GetVehicleHoldHandler(parser, new GetVehicleHoldUseCase(reader, clock)),
+                new ExpireReservationsHandler(parser, new ExpireReservationsUseCase(
                         persistence.candidates(), persistence.expirations(), persistence.outbox(),
-                        UUID::randomUUID, clock, SweepBudget.standard()));
+                        UUID::randomUUID, clock, SweepBudget.standard())));
     }
 
     private static HealthCheckHandler createHealthHandler(
