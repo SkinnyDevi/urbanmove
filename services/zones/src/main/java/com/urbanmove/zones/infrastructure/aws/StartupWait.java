@@ -23,6 +23,11 @@ public final class StartupWait {
         untilAnswers(() -> dynamo.listTables(r -> r.limit(1)), MAX_WAIT, StartupWait::sleep);
     }
 
+    /** {@code step} debe poder repetirse: un fallo a medias lo vuelve a ejecutar entero. */
+    public static void untilDynamoDbAccepts(Runnable step) {
+        untilAnswers(step, MAX_WAIT, StartupWait::sleep);
+    }
+
     static void untilAnswers(Runnable probe, Duration maxWait, LongConsumer sleeper) {
         long waited = 0;
         long delay = FIRST_DELAY_MS;
