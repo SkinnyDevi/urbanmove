@@ -1,4 +1,4 @@
-package com.urbanmove.reservations.architecture.model.reservation;
+package com.urbanmove.reservations.architecture.model.reservation.lifecycle;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -8,6 +8,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.urbanmove.reservations.architecture.model.TransitionResult;
+import com.urbanmove.reservations.architecture.model.reservation.CancellationReason;
+import com.urbanmove.reservations.architecture.model.reservation.ReservationId;
+import com.urbanmove.reservations.architecture.model.reservation.RideId;
+import com.urbanmove.reservations.architecture.model.reservation.UserId;
+import com.urbanmove.reservations.architecture.model.reservation.ZoneId;
 import com.urbanmove.reservations.architecture.model.vehicle.VehicleId;
 import com.urbanmove.reservations.architecture.model.vehicle.VehicleType;
 import java.time.Duration;
@@ -36,31 +41,36 @@ final class ReservationStateMachineTest {
     private static final Instant ACTION_AT = Instant.parse("2026-11-15T09:05:00.000Z");
     private static final CancellationReason USER_REASON = new CancellationReason("Changed plans");
 
-    private static Reservation.Active active() {
-        return new Reservation.Active(
-                RES_ID, VEH_ID, VehicleType.SCOOTER, USER_ID, ZONE_ID,
-                RESERVED_AT, EXPIRES_AT, ORIGIN_CORRELATION, 1L);
+    private static ActiveReservation active() {
+        return new ActiveReservation(
+                new ReservationDetails(
+                        RES_ID, VEH_ID, VehicleType.SCOOTER, USER_ID, ZONE_ID,
+                        new ReservationWindow(RESERVED_AT, EXPIRES_AT), ORIGIN_CORRELATION),
+                1L);
     }
 
-    private static Reservation.Cancelled cancelled() {
-        return new Reservation.Cancelled(
-                RES_ID, VEH_ID, VehicleType.SCOOTER, USER_ID, ZONE_ID,
-                RESERVED_AT, EXPIRES_AT, ORIGIN_CORRELATION, 2L,
-                ACTION_AT, Optional.of(USER_REASON));
+    private static CancelledReservation cancelled() {
+        return new CancelledReservation(
+                new ReservationDetails(
+                        RES_ID, VEH_ID, VehicleType.SCOOTER, USER_ID, ZONE_ID,
+                        new ReservationWindow(RESERVED_AT, EXPIRES_AT), ORIGIN_CORRELATION),
+                2L, ACTION_AT, Optional.of(USER_REASON));
     }
 
-    private static Reservation.Expired expired() {
-        return new Reservation.Expired(
-                RES_ID, VEH_ID, VehicleType.SCOOTER, USER_ID, ZONE_ID,
-                RESERVED_AT, EXPIRES_AT, ORIGIN_CORRELATION, 2L,
-                EXPIRES_AT);
+    private static ExpiredReservation expired() {
+        return new ExpiredReservation(
+                new ReservationDetails(
+                        RES_ID, VEH_ID, VehicleType.SCOOTER, USER_ID, ZONE_ID,
+                        new ReservationWindow(RESERVED_AT, EXPIRES_AT), ORIGIN_CORRELATION),
+                2L, EXPIRES_AT);
     }
 
-    private static Reservation.Converted converted() {
-        return new Reservation.Converted(
-                RES_ID, VEH_ID, VehicleType.SCOOTER, USER_ID, ZONE_ID,
-                RESERVED_AT, EXPIRES_AT, ORIGIN_CORRELATION, 2L,
-                ACTION_AT, RIDE_ID);
+    private static ConvertedReservation converted() {
+        return new ConvertedReservation(
+                new ReservationDetails(
+                        RES_ID, VEH_ID, VehicleType.SCOOTER, USER_ID, ZONE_ID,
+                        new ReservationWindow(RESERVED_AT, EXPIRES_AT), ORIGIN_CORRELATION),
+                2L, ACTION_AT, RIDE_ID);
     }
 
     static Stream<Arguments> fullTransitionMatrix() {
@@ -94,18 +104,18 @@ final class ReservationStateMachineTest {
             boolean allowed) {
         switch (action) {
             case CANCEL -> {
-                TransitionResult<Reservation.Transitioned<Reservation.Cancelled>, Reservation.Action> result =
+                TransitionResult<ReservationChange<CancelledReservation>, Reservation.Action> result =
                         reservation.cancel(Optional.of(USER_REASON), ACTION_AT);
                 if (allowed) {
                     if (result instanceof TransitionResult.Transitioned<
-                            Reservation.Transitioned<Reservation.Cancelled>, Reservation.Action>(var payload)) {
+                            ReservationChange<CancelledReservation>, Reservation.Action>(var payload)) {
                         assertEquals(reservation.version() + 1L, payload.reservation().version());
                         assertEquals(ACTION_AT, payload.reservation().cancelledAt());
                         assertEquals(Optional.of(USER_REASON), payload.reservation().cancellationReason());
                         assertEquals(1, payload.events().size());
                         DomainEvent.ReservationCancelled event = assertInstanceOf(
                                 DomainEvent.ReservationCancelled.class, payload.events().get(0));
-                        assertEquals(RES_ID, event.reservationId());
+                        assertEquals(RES_ID, event.details().reservationId());
                         assertEquals(Optional.of(USER_REASON), event.reason());
                         assertEquals(ACTION_AT, event.occurredAt());
                     } else {
@@ -117,18 +127,18 @@ final class ReservationStateMachineTest {
                 }
             }
             case EXPIRE -> {
-                TransitionResult<Reservation.Transitioned<Reservation.Expired>, Reservation.Action> result =
+                TransitionResult<ReservationChange<ExpiredReservation>, Reservation.Action> result =
                         reservation.expire(EXPIRES_AT);
                 if (allowed) {
                     if (result instanceof TransitionResult.Transitioned<
-                            Reservation.Transitioned<Reservation.Expired>, Reservation.Action>(var payload)) {
+                            ReservationChange<ExpiredReservation>, Reservation.Action>(var payload)) {
                         assertEquals(reservation.version() + 1L, payload.reservation().version());
                         assertEquals(EXPIRES_AT, payload.reservation().expiredAt());
                         assertEquals(1, payload.events().size());
                         DomainEvent.ReservationExpired event = assertInstanceOf(
                                 DomainEvent.ReservationExpired.class, payload.events().get(0));
-                        assertEquals(RES_ID, event.reservationId());
-                        assertEquals(RESERVED_AT, event.reservedAt());
+                        assertEquals(RES_ID, event.details().reservationId());
+                        assertEquals(RESERVED_AT, event.details().window().reservedAt());
                         assertEquals(EXPIRES_AT, event.expiredAt());
                         assertEquals(EXPIRES_AT, event.occurredAt());
                     } else {
@@ -140,11 +150,11 @@ final class ReservationStateMachineTest {
                 }
             }
             case CONVERT -> {
-                TransitionResult<Reservation.Converted, Reservation.Action> result =
+                TransitionResult<ConvertedReservation, Reservation.Action> result =
                         reservation.convert(RIDE_ID, ACTION_AT);
                 if (allowed) {
                     if (result instanceof TransitionResult.Transitioned<
-                            Reservation.Converted, Reservation.Action>(var next)) {
+                            ConvertedReservation, Reservation.Action>(var next)) {
                         assertEquals(reservation.version() + 1L, next.version());
                         assertEquals(ACTION_AT, next.convertedAt());
                         assertEquals(RIDE_ID, next.rideId());
@@ -165,9 +175,9 @@ final class ReservationStateMachineTest {
 
         @Test
         void createBuildsActiveReservationVersionOneWithVehicleReservedEvent() {
-            Reservation.Created created = Reservation.create(
-                    RES_ID, VEH_ID, VehicleType.BIKE, USER_ID, ZONE_ID,
-                    RESERVED_AT, Duration.ofMinutes(15), ORIGIN_CORRELATION);
+            ReservationChange<ActiveReservation> created = ActiveReservation.create(new ReservationDetails(
+                            RES_ID, VEH_ID, VehicleType.BIKE, USER_ID, ZONE_ID,
+                            ReservationWindow.startingAt(RESERVED_AT, Duration.ofMinutes(15)), ORIGIN_CORRELATION));
 
             assertEquals(1L, created.reservation().version());
             assertEquals(EXPIRES_AT, created.reservation().expiresAt());
@@ -175,28 +185,28 @@ final class ReservationStateMachineTest {
             assertEquals(1, created.events().size());
             DomainEvent.VehicleReserved event = assertInstanceOf(
                     DomainEvent.VehicleReserved.class, created.events().get(0));
-            assertEquals(RES_ID, event.reservationId());
-            assertEquals(VEH_ID, event.vehicleId());
-            assertEquals(VehicleType.BIKE, event.vehicleType());
-            assertEquals(USER_ID, event.userId());
-            assertEquals(ZONE_ID, event.zoneId());
-            assertEquals(EXPIRES_AT, event.expiresAt());
+            assertEquals(RES_ID, event.details().reservationId());
+            assertEquals(VEH_ID, event.details().vehicleId());
+            assertEquals(VehicleType.BIKE, event.details().vehicleType());
+            assertEquals(USER_ID, event.details().userId());
+            assertEquals(ZONE_ID, event.details().zoneId());
+            assertEquals(EXPIRES_AT, event.details().window().expiresAt());
             assertEquals(RESERVED_AT, event.occurredAt());
         }
 
         @Test
         void createRejectsZeroOrNegativeTtl() {
-            assertThrows(IllegalArgumentException.class, () -> Reservation.create(
-                    RES_ID, VEH_ID, VehicleType.BIKE, USER_ID, ZONE_ID,
-                    RESERVED_AT, Duration.ZERO, ORIGIN_CORRELATION));
-            assertThrows(IllegalArgumentException.class, () -> Reservation.create(
-                    RES_ID, VEH_ID, VehicleType.BIKE, USER_ID, ZONE_ID,
-                    RESERVED_AT, Duration.ofSeconds(-1), ORIGIN_CORRELATION));
+            assertThrows(IllegalArgumentException.class, () -> ActiveReservation.create(new ReservationDetails(
+                            RES_ID, VEH_ID, VehicleType.BIKE, USER_ID, ZONE_ID,
+                            ReservationWindow.startingAt(RESERVED_AT, Duration.ZERO), ORIGIN_CORRELATION)));
+            assertThrows(IllegalArgumentException.class, () -> ActiveReservation.create(new ReservationDetails(
+                            RES_ID, VEH_ID, VehicleType.BIKE, USER_ID, ZONE_ID,
+                            ReservationWindow.startingAt(RESERVED_AT, Duration.ofSeconds(-1)), ORIGIN_CORRELATION)));
         }
 
         @Test
         void activeIsNotExpiredOneMillisecondBeforeExpiresAt() {
-            Reservation.Active current = active();
+            ActiveReservation current = active();
             Instant before = EXPIRES_AT.minusMillis(1);
             assertFalse(current.isExpiredAt(before));
             assertSame(current, current.projectIfExpired(before));
@@ -204,11 +214,11 @@ final class ReservationStateMachineTest {
 
         @Test
         void activeProjectsAsExpiredExactlyAtExpiresAtKeepingSameVersion() {
-            Reservation.Active current = active();
+            ActiveReservation current = active();
             assertTrue(current.isExpiredAt(EXPIRES_AT));
 
             Reservation projected = current.projectIfExpired(EXPIRES_AT);
-            Reservation.Expired exp = assertInstanceOf(Reservation.Expired.class, projected);
+            ExpiredReservation exp = assertInstanceOf(ExpiredReservation.class, projected);
             assertEquals(EXPIRES_AT, exp.expiredAt());
             assertEquals(current.version(), exp.version());
             assertEquals(current.originCorrelationId(), exp.originCorrelationId());
@@ -216,19 +226,19 @@ final class ReservationStateMachineTest {
 
         @Test
         void activeProjectsAsExpiredAfterExpiresAtWithDeterministicExpiredAt() {
-            Reservation.Active current = active();
+            ActiveReservation current = active();
             Instant later = EXPIRES_AT.plusSeconds(300);
 
-            Reservation.Expired exp = assertInstanceOf(Reservation.Expired.class, current.projectIfExpired(later));
+            ExpiredReservation exp = assertInstanceOf(ExpiredReservation.class, current.projectIfExpired(later));
             assertEquals(EXPIRES_AT, exp.expiredAt());
             assertEquals(current.version(), exp.version());
         }
 
         @Test
         void terminalStatesReturnThemselvesOnProjectIfExpired() {
-            Reservation.Cancelled c = cancelled();
-            Reservation.Expired e = expired();
-            Reservation.Converted v = converted();
+            CancelledReservation c = cancelled();
+            ExpiredReservation e = expired();
+            ConvertedReservation v = converted();
             Instant later = EXPIRES_AT.plusSeconds(60);
 
             assertSame(c, c.projectIfExpired(later));
@@ -243,40 +253,56 @@ final class ReservationStateMachineTest {
 
         @Test
         void rejectsVersionLessThanOne() {
-            assertThrows(IllegalArgumentException.class, () -> new Reservation.Active(
-                    RES_ID, VEH_ID, VehicleType.BIKE, USER_ID, ZONE_ID,
-                    RESERVED_AT, EXPIRES_AT, ORIGIN_CORRELATION, 0L));
-            assertThrows(IllegalArgumentException.class, () -> new Reservation.Cancelled(
-                    RES_ID, VEH_ID, VehicleType.BIKE, USER_ID, ZONE_ID,
-                    RESERVED_AT, EXPIRES_AT, ORIGIN_CORRELATION, 0L, ACTION_AT, Optional.empty()));
-            assertThrows(IllegalArgumentException.class, () -> new Reservation.Expired(
-                    RES_ID, VEH_ID, VehicleType.BIKE, USER_ID, ZONE_ID,
-                    RESERVED_AT, EXPIRES_AT, ORIGIN_CORRELATION, 0L, EXPIRES_AT));
-            assertThrows(IllegalArgumentException.class, () -> new Reservation.Converted(
-                    RES_ID, VEH_ID, VehicleType.BIKE, USER_ID, ZONE_ID,
-                    RESERVED_AT, EXPIRES_AT, ORIGIN_CORRELATION, 0L, ACTION_AT, RIDE_ID));
+            assertThrows(IllegalArgumentException.class, () -> new ActiveReservation(
+                    new ReservationDetails(
+                            RES_ID, VEH_ID, VehicleType.BIKE, USER_ID, ZONE_ID,
+                            new ReservationWindow(RESERVED_AT, EXPIRES_AT), ORIGIN_CORRELATION),
+                    0L));
+            assertThrows(IllegalArgumentException.class, () -> new CancelledReservation(
+                    new ReservationDetails(
+                            RES_ID, VEH_ID, VehicleType.BIKE, USER_ID, ZONE_ID,
+                            new ReservationWindow(RESERVED_AT, EXPIRES_AT), ORIGIN_CORRELATION),
+                    0L, ACTION_AT, Optional.empty()));
+            assertThrows(IllegalArgumentException.class, () -> new ExpiredReservation(
+                    new ReservationDetails(
+                            RES_ID, VEH_ID, VehicleType.BIKE, USER_ID, ZONE_ID,
+                            new ReservationWindow(RESERVED_AT, EXPIRES_AT), ORIGIN_CORRELATION),
+                    0L, EXPIRES_AT));
+            assertThrows(IllegalArgumentException.class, () -> new ConvertedReservation(
+                    new ReservationDetails(
+                            RES_ID, VEH_ID, VehicleType.BIKE, USER_ID, ZONE_ID,
+                            new ReservationWindow(RESERVED_AT, EXPIRES_AT), ORIGIN_CORRELATION),
+                    0L, ACTION_AT, RIDE_ID));
         }
 
         @Test
         void rejectsTimestampsBeforeReservedAt() {
             Instant before = RESERVED_AT.minusSeconds(1);
-            assertThrows(IllegalArgumentException.class, () -> new Reservation.Active(
-                    RES_ID, VEH_ID, VehicleType.BIKE, USER_ID, ZONE_ID,
-                    RESERVED_AT, before, ORIGIN_CORRELATION, 1L));
-            assertThrows(IllegalArgumentException.class, () -> new Reservation.Cancelled(
-                    RES_ID, VEH_ID, VehicleType.BIKE, USER_ID, ZONE_ID,
-                    RESERVED_AT, EXPIRES_AT, ORIGIN_CORRELATION, 2L, before, Optional.empty()));
-            assertThrows(IllegalArgumentException.class, () -> new Reservation.Expired(
-                    RES_ID, VEH_ID, VehicleType.BIKE, USER_ID, ZONE_ID,
-                    RESERVED_AT, EXPIRES_AT, ORIGIN_CORRELATION, 2L, before));
-            assertThrows(IllegalArgumentException.class, () -> new Reservation.Converted(
-                    RES_ID, VEH_ID, VehicleType.BIKE, USER_ID, ZONE_ID,
-                    RESERVED_AT, EXPIRES_AT, ORIGIN_CORRELATION, 2L, before, RIDE_ID));
+            assertThrows(IllegalArgumentException.class, () -> new ActiveReservation(
+                    new ReservationDetails(
+                            RES_ID, VEH_ID, VehicleType.BIKE, USER_ID, ZONE_ID,
+                            new ReservationWindow(RESERVED_AT, before), ORIGIN_CORRELATION),
+                    1L));
+            assertThrows(IllegalArgumentException.class, () -> new CancelledReservation(
+                    new ReservationDetails(
+                            RES_ID, VEH_ID, VehicleType.BIKE, USER_ID, ZONE_ID,
+                            new ReservationWindow(RESERVED_AT, EXPIRES_AT), ORIGIN_CORRELATION),
+                    2L, before, Optional.empty()));
+            assertThrows(IllegalArgumentException.class, () -> new ExpiredReservation(
+                    new ReservationDetails(
+                            RES_ID, VEH_ID, VehicleType.BIKE, USER_ID, ZONE_ID,
+                            new ReservationWindow(RESERVED_AT, EXPIRES_AT), ORIGIN_CORRELATION),
+                    2L, before));
+            assertThrows(IllegalArgumentException.class, () -> new ConvertedReservation(
+                    new ReservationDetails(
+                            RES_ID, VEH_ID, VehicleType.BIKE, USER_ID, ZONE_ID,
+                            new ReservationWindow(RESERVED_AT, EXPIRES_AT), ORIGIN_CORRELATION),
+                    2L, before, RIDE_ID));
         }
 
         @Test
         void enforcesTemporalGuardsOnExpireCancelCompensateAndPreservesConvertM1c() {
-            Reservation.Active active = active();
+            ActiveReservation active = active();
 
             // expire(asOf) rechaza antes de expiresAt y acepta en/después de expiresAt
             var earlyExpire = assertInstanceOf(
@@ -297,8 +323,8 @@ final class ReservationStateMachineTest {
             var compensated = assertInstanceOf(
                     TransitionResult.Transitioned.class,
                     active.compensate(sysReason, EXPIRES_AT.plusSeconds(30), EXPIRES_AT.minusSeconds(1)));
-            Reservation.Transitioned<?> payload = (Reservation.Transitioned<?>) compensated.value();
-            assertInstanceOf(Reservation.Cancelled.class, payload.reservation());
+            ReservationChange<?> payload = (ReservationChange<?>) compensated.value();
+            assertInstanceOf(CancelledReservation.class, payload.reservation());
 
             // compensate rechaza si no hay solape (expiresAt <= overlapAt) o si el motivo no es SYSTEM_COMPENSATION
             assertInstanceOf(

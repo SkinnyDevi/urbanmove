@@ -12,8 +12,7 @@ public interface GetVehicleHold {
     Result execute(Command command);
 
     /** Orden de consulta del apartado activo de un vehículo. */
-    record Command(Caller caller, VehicleId vehicleId) {
-    }
+    record Command(Caller caller, VehicleId vehicleId) {}
 
     /** Proyección visible del apartado del vehículo según el rol y pertenencia del invocador. */
     record HoldView(
@@ -21,16 +20,13 @@ public interface GetVehicleHold {
             boolean held,
             boolean heldByRequester,
             Optional<ReservationId> reservationId,
-            Optional<Instant> expiresAt) {
-    }
+            Optional<Instant> expiresAt) {}
 
     /** Resultado sellado de la consulta del apartado de un vehículo. */
-    sealed interface Result permits Result.Found, Result.Forbidden {
+    sealed interface Result {
 
-        record Found(HoldView view) implements Result {
-        }
+        record Found(HoldView view) implements Result {}
 
-        record Forbidden() implements Result {
-        }
+        record Forbidden() implements Result {}
     }
 }

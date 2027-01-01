@@ -3,19 +3,20 @@ package com.urbanmove.reservations.infrastructure.config;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.urbanmove.reservations.architecture.model.reservation.ReservationId;
-import com.urbanmove.reservations.architecture.usecases.events.ActiveRideMarkerRule;
 import com.urbanmove.reservations.architecture.usecases.events.ApplyRideFinishedUseCase;
-import com.urbanmove.reservations.architecture.usecases.events.ApplyRideStartedUseCase;
-import com.urbanmove.reservations.architecture.usecases.events.ClosedReservationAuditRule;
-import com.urbanmove.reservations.architecture.usecases.events.OtherUserVehicleHoldCompensationRule;
-import com.urbanmove.reservations.architecture.usecases.events.OtherVehicleUserHoldCompensationRule;
-import com.urbanmove.reservations.architecture.usecases.events.OwnVehicleHoldConversionRule;
+import com.urbanmove.reservations.architecture.usecases.events.started.ApplyRideStartedUseCase;
+import com.urbanmove.reservations.architecture.usecases.events.started.rule.ActiveRideMarkerRule;
+import com.urbanmove.reservations.architecture.usecases.events.started.rule.ClosedReservationAuditRule;
+import com.urbanmove.reservations.architecture.usecases.events.started.rule.OtherUserVehicleHoldCompensationRule;
+import com.urbanmove.reservations.architecture.usecases.events.started.rule.OtherVehicleUserHoldCompensationRule;
+import com.urbanmove.reservations.architecture.usecases.events.started.rule.OwnVehicleHoldConversionRule;
 import com.urbanmove.reservations.architecture.usecases.expiration.ExpireReservationsUseCase;
-import com.urbanmove.reservations.architecture.usecases.reservation.CancelReservationUseCase;
-import com.urbanmove.reservations.architecture.usecases.reservation.CreateReservationUseCase;
+import com.urbanmove.reservations.architecture.usecases.expiration.SweepBudget;
 import com.urbanmove.reservations.architecture.usecases.reservation.GetReservationUseCase;
 import com.urbanmove.reservations.architecture.usecases.reservation.GetVehicleHoldUseCase;
 import com.urbanmove.reservations.architecture.usecases.reservation.ListReservationsUseCase;
+import com.urbanmove.reservations.architecture.usecases.reservation.cancel.CancelReservationUseCase;
+import com.urbanmove.reservations.architecture.usecases.reservation.create.CreateReservationUseCase;
 import com.urbanmove.reservations.infrastructure.aws.AwsClients;
 import com.urbanmove.reservations.infrastructure.aws.StartupWait;
 import com.urbanmove.reservations.infrastructure.health.AvailabilityHealthCheck;
@@ -167,6 +168,7 @@ public final class ReservationsApplication implements AutoCloseable {
             CreateReservationUseCase createReservation = new CreateReservationUseCase(
                     reader,
                     writer,
+                    writer,
                     idempotencyStore,
                     availabilityCatalog,
                     outboxPublisher,
@@ -177,10 +179,10 @@ public final class ReservationsApplication implements AutoCloseable {
             GetReservationUseCase getReservation = new GetReservationUseCase(reader, clock);
             ListReservationsUseCase listReservations = new ListReservationsUseCase(reader, clock);
             CancelReservationUseCase cancelReservation = new CancelReservationUseCase(
-                    reader, writer, idempotencyStore, outboxPublisher, UUID::randomUUID, clock);
+                    reader, writer, writer, idempotencyStore, outboxPublisher, UUID::randomUUID, clock);
             GetVehicleHoldUseCase getVehicleHold = new GetVehicleHoldUseCase(reader, clock);
             ExpireReservationsUseCase expireReservations = new ExpireReservationsUseCase(
-                    reader, writer, outboxPublisher, UUID::randomUUID, clock);
+                    reader, writer, outboxPublisher, UUID::randomUUID, clock, SweepBudget.standard());
 
             ApplyRideStartedUseCase applyRideStarted = new ApplyRideStartedUseCase(
                     reader,
@@ -318,7 +320,7 @@ public final class ReservationsApplication implements AutoCloseable {
         if (server != null) {
             try {
                 server.stop();
-            } catch (RuntimeException ignored) {
+            } catch (RuntimeException _) {
                 // Cierre seguro durante apagado o fallo de arranque.
             }
         }
@@ -328,7 +330,7 @@ public final class ReservationsApplication implements AutoCloseable {
         if (closeable != null) {
             try {
                 closeable.close();
-            } catch (Exception ignored) {
+            } catch (Exception _) {
                 // Cierre seguro durante apagado o fallo de arranque.
             }
         }

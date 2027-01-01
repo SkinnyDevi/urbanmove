@@ -75,7 +75,7 @@ final class ReservationCursor {
             }
             return parseSortKey(raw)
                     .map(parts -> new SortKey(raw, parts.instant().atZone(ZoneOffset.UTC).toLocalDate()));
-        } catch (IllegalArgumentException | DateTimeParseException ignored) {
+        } catch (IllegalArgumentException | DateTimeParseException _) {
             return Optional.empty();
         }
     }
@@ -96,7 +96,7 @@ final class ReservationCursor {
                 return Optional.empty();
             }
             return Optional.of(new ParsedSortKey(instant, reservationId));
-        } catch (DateTimeParseException ignored) {
+        } catch (DateTimeParseException _) {
             return Optional.empty();
         }
     }

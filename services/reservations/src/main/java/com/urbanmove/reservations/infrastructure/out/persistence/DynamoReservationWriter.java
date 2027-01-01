@@ -10,12 +10,19 @@ import static com.urbanmove.reservations.infrastructure.out.persistence.Reservat
 import static com.urbanmove.reservations.infrastructure.out.persistence.ReservationsTable.OUTBOX_PARTITION;
 import static com.urbanmove.reservations.infrastructure.out.persistence.ReservationsTable.PK;
 
-import com.urbanmove.reservations.architecture.model.reservation.Reservation;
 import com.urbanmove.reservations.architecture.model.reservation.RideId;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ActiveReservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.CancelledReservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ExpiredReservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.Reservation;
 import com.urbanmove.reservations.architecture.model.vehicle.VehicleId;
 import com.urbanmove.reservations.architecture.ports.out.events.EventDispatcher;
 import com.urbanmove.reservations.architecture.ports.out.persistence.IdempotencyStore;
 import com.urbanmove.reservations.architecture.ports.out.persistence.ReservationWriter;
+import com.urbanmove.reservations.architecture.ports.out.persistence.expiration.ExpirationWriter;
+import com.urbanmove.reservations.architecture.ports.out.persistence.ride.RideEventWriter;
+import com.urbanmove.reservations.architecture.ports.out.persistence.ride.RideStartedEffect;
+import com.urbanmove.reservations.architecture.ports.out.persistence.ride.RideStartedPlan;
 import com.urbanmove.reservations.infrastructure.aws.AwsClients;
 import com.urbanmove.reservations.infrastructure.out.events.EventEnvelopes;
 import java.time.Duration;
@@ -44,7 +51,7 @@ import software.amazon.awssdk.services.dynamodb.model.TransactionInProgressExcep
 import software.amazon.awssdk.services.dynamodb.model.UpdateItemRequest;
 
 /** Adaptador DynamoDB transaccional de `reservations` (`TX-CREATE`, `TX-CANCEL`, `TX-EXP`, `TX-RIDE-*`). */
-public final class DynamoReservationWriter implements ReservationWriter {
+public final class DynamoReservationWriter implements ReservationWriter, ExpirationWriter, RideEventWriter {
 
     private static final Logger log = LoggerFactory.getLogger(DynamoReservationWriter.class);
     private static final Duration IDEMPOTENCY_TTL = Duration.ofHours(24);
@@ -87,7 +94,7 @@ public final class DynamoReservationWriter implements ReservationWriter {
 
     @Override
     public CreateOutcome create(
-            Reservation.Active reservation,
+            ActiveReservation reservation,
             UUID idempotencyKey,
             IdempotencyStore.IdempotencyRecord idempotencyRecord,
             List<EventDispatcher.OutgoingEvent> events,
@@ -145,7 +152,7 @@ public final class DynamoReservationWriter implements ReservationWriter {
 
     @Override
     public CancelOutcome cancel(
-            Reservation.Cancelled cancelled,
+            CancelledReservation cancelled,
             long expectedVersion,
             Instant now,
             UUID idempotencyKey,
@@ -203,7 +210,7 @@ public final class DynamoReservationWriter implements ReservationWriter {
 
     @Override
     public ExpireOutcome expire(
-            Reservation.Expired expired,
+            ExpiredReservation expired,
             long expectedVersion,
             List<EventDispatcher.OutgoingEvent> events) {
         return expireInternal(expired, expectedVersion, events, maxTxConflictRetries, null);
@@ -211,14 +218,14 @@ public final class DynamoReservationWriter implements ReservationWriter {
 
     @Override
     public ExpireOutcome expireForSweep(
-            Reservation.Expired expired,
+            ExpiredReservation expired,
             long expectedVersion,
             List<EventDispatcher.OutgoingEvent> events) {
         return expireInternal(expired, expectedVersion, events, 0, AwsClients.SWEEP_TX_TIMEOUT);
     }
 
     @Override
-    public void quarantineBrokenHold(Reservation.Active reservation) {
+    public void quarantineBrokenHold(ActiveReservation reservation) {
         UpdateItemRequest request = UpdateItemRequest.builder()
                 .tableName(table)
                 .key(Map.of(PK, s(ReservationsTable.reservationKey(reservation.reservationId().value()))))
@@ -240,7 +247,7 @@ public final class DynamoReservationWriter implements ReservationWriter {
                     .addKeyValue("userId", reservation.userId().value())
                     .addKeyValue("quarantinePartition", BROKEN_HOLDS_PARTITION)
                     .log("Moved reservation with broken hold invariant to quarantine partition");
-        } catch (ConditionalCheckFailedException ignored) {
+        } catch (ConditionalCheckFailedException _) {
             log.atInfo()
                     .addKeyValue("reservationId", reservation.reservationId().value())
                     .log("Reservation changed state before broken-hold quarantine update");
@@ -256,7 +263,7 @@ public final class DynamoReservationWriter implements ReservationWriter {
     }
 
     private ExpireOutcome expireInternal(
-            Reservation.Expired expired,
+            ExpiredReservation expired,
             long expectedVersion,
             List<EventDispatcher.OutgoingEvent> events,
             int conflictRetries,
@@ -326,7 +333,7 @@ public final class DynamoReservationWriter implements ReservationWriter {
     }
 
     @Override
-    public RideStartedWriteOutcome applyRideStarted(RideStartedPlan plan) {
+    public RideEventWriter.RideStartedOutcome applyRideStarted(RideStartedPlan plan) {
         List<TransactWriteItem> items = new ArrayList<>(11);
         int rideMarkerIndex = -1;
         int rideEndedCheckIndex = -1;
@@ -341,7 +348,7 @@ public final class DynamoReservationWriter implements ReservationWriter {
 
         // R2: marcador VEHICLE#<vehId>#RIDE + ConditionCheck sin RIDE_ENDED#<rideId>
         if (plan.activeRideWrite().isPresent()) {
-            ActiveRideWrite write = plan.activeRideWrite().get();
+            RideStartedPlan.ActiveRideWrite write = plan.activeRideWrite().get();
             rideMarkerIndex = items.size();
             items.add(put(
                     ReservationItems.activeRideItem(write),
@@ -412,19 +419,19 @@ public final class DynamoReservationWriter implements ReservationWriter {
 
         try {
             executeTransaction(items);
-            return new RideStartedWriteOutcome.Applied();
+            return new RideEventWriter.RideStartedOutcome.Applied();
         } catch (TransactionCanceledException e) {
             List<CancellationReason> reasons = e.cancellationReasons();
             if (failed(reasons, 0)) {
-                return new RideStartedWriteOutcome.Duplicate();
+                return new RideEventWriter.RideStartedOutcome.Duplicate();
             }
             if ((rideMarkerIndex >= 0 && failed(reasons, rideMarkerIndex))
                     || (rideEndedCheckIndex >= 0 && failed(reasons, rideEndedCheckIndex))) {
-                return new RideStartedWriteOutcome.ActiveRideMarkerConflict();
+                return new RideEventWriter.RideStartedOutcome.ActiveRideMarkerConflict();
             }
             for (int index : holdStateIndices) {
                 if (failed(reasons, index)) {
-                    return new RideStartedWriteOutcome.HoldStateConflict();
+                    return new RideEventWriter.RideStartedOutcome.HoldStateConflict();
                 }
             }
             if (hasTransactionConflict(reasons)) {
@@ -436,7 +443,7 @@ public final class DynamoReservationWriter implements ReservationWriter {
     }
 
     @Override
-    public RideFinishedWriteOutcome applyRideFinished(
+    public RideEventWriter.RideFinishedOutcome applyRideFinished(
             UUID eventId,
             RideId rideId,
             VehicleId vehicleId,
@@ -463,11 +470,11 @@ public final class DynamoReservationWriter implements ReservationWriter {
         // TX-RIDE-FINISHED-FULL (3 ítems)
         try {
             executeTransaction(List.of(putProcessed, putRideEnded, deleteRideMarker));
-            return new RideFinishedWriteOutcome.MarkerReleasedOrAbsent();
+            return new RideEventWriter.RideFinishedOutcome.MarkerReleasedOrAbsent();
         } catch (TransactionCanceledException e) {
             List<CancellationReason> reasons = e.cancellationReasons();
             if (failed(reasons, 0)) {
-                return new RideFinishedWriteOutcome.Duplicate();
+                return new RideEventWriter.RideFinishedOutcome.Duplicate();
             }
             if (!failed(reasons, 2)) {
                 throw e;
@@ -477,11 +484,11 @@ public final class DynamoReservationWriter implements ReservationWriter {
         // Respaldo TX-RIDE-FINISHED-TOMBSTONE (el marcador pertenece a otro viaje posterior)
         try {
             executeTransaction(List.of(putProcessed, putRideEnded));
-            return new RideFinishedWriteOutcome.MarkerOwnedByOtherRide();
+            return new RideEventWriter.RideFinishedOutcome.MarkerOwnedByOtherRide();
         } catch (TransactionCanceledException e) {
             List<CancellationReason> reasons = e.cancellationReasons();
             if (failed(reasons, 0)) {
-                return new RideFinishedWriteOutcome.Duplicate();
+                return new RideEventWriter.RideFinishedOutcome.Duplicate();
             }
             throw e;
         }

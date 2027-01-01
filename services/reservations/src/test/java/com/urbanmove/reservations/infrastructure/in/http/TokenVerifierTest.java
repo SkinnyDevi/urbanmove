@@ -18,6 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Date;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 /** Tests unitarios de TokenVerifier: firma HS256, caducidad, formato de sub y roles oficiales (ADR-008 D7). */
@@ -34,7 +35,7 @@ final class TokenVerifierTest {
         Caller humanCaller = verifier.verify("Bearer " + humanJwt);
         Caller.Human human = assertInstanceOf(Caller.Human.class, humanCaller);
         assertEquals(new UserId("usr-0007"), human.userId());
-        assertEquals(List.of("user"), human.roles().toValues());
+        assertEquals(Set.of(Role.USER), human.roles().values());
 
         String serviceJwt = sign("svc-reservations", List.of("admin"), Instant.now().plusSeconds(300), SECRET);
         Caller serviceCaller = verifier.verify("Bearer " + serviceJwt);

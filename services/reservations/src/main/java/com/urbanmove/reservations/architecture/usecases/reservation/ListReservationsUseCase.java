@@ -2,73 +2,42 @@ package com.urbanmove.reservations.architecture.usecases.reservation;
 
 import com.urbanmove.reservations.architecture.model.access.Caller;
 import com.urbanmove.reservations.architecture.model.access.Role;
+import com.urbanmove.reservations.architecture.model.reservation.ReservationFilter;
 import com.urbanmove.reservations.architecture.model.reservation.UserId;
 import com.urbanmove.reservations.architecture.ports.in.reservation.ListReservations;
 import com.urbanmove.reservations.architecture.ports.out.persistence.ReservationReader;
 import java.time.Clock;
-import java.util.EnumSet;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 
-/** Caso de uso: listar reservas con control de pertenencia, filtros, cursor opaco y proyección perezosa. */
+/** Caso de uso: listar reservas con filtros y cursor opaco; quien no es `admin` solo ve las suyas. */
 public final class ListReservationsUseCase implements ListReservations {
 
-    private final ReservationReader reservationReader;
+    private final ReservationReader reader;
     private final Clock clock;
 
-    public ListReservationsUseCase(ReservationReader reservationReader, Clock clock) {
-        this.reservationReader = Objects.requireNonNull(reservationReader, "reservationReader");
+    public ListReservationsUseCase(ReservationReader reader, Clock clock) {
+        this.reader = Objects.requireNonNull(reader, "reader");
         this.clock = Objects.requireNonNull(clock, "clock");
     }
 
     @Override
     public Result execute(Command command) {
-        if (!(command.caller() instanceof Caller.Human human)) {
+        if (!(command.caller() instanceof Caller.Human human) || !mayList(human, command.filter().userId())) {
             return new Result.Forbidden();
         }
-        Optional<UserId> effectiveUserId;
-        if (human.hasRole(Role.ADMIN)) {
-            effectiveUserId = command.userId();
-        } else if (human.hasRole(Role.USER)) {
-            if (command.userId().filter(requested -> !requested.equals(human.userId())).isPresent()) {
-                return new Result.Forbidden();
-            }
-            effectiveUserId = Optional.of(human.userId());
-        } else {
-            return new Result.Forbidden();
-        }
-
-        Set<ReservationReader.StateFilter> readerStatuses = mapStatuses(command.statuses());
-        ReservationReader.SearchQuery query = new ReservationReader.SearchQuery(
-                readerStatuses,
-                effectiveUserId,
-                command.vehicleId(),
-                command.zoneId(),
-                command.limit(),
-                command.cursor(),
-                clock.instant());
-
-        return switch (reservationReader.list(query)) {
-            case ReservationReader.ListOutcome.Listed(var page) ->
-                    new Result.Listed(new Page(page.items(), page.nextCursor()));
-            case ReservationReader.ListOutcome.InvalidCursor ignored -> new Result.InvalidCursor();
+        return switch (reader.list(visibleTo(human, command.filter()), command.page(), clock.instant())) {
+            case ReservationReader.ListOutcome.Listed(var page) -> new Result.Listed(page);
+            case ReservationReader.ListOutcome.InvalidCursor _ -> new Result.InvalidCursor();
         };
     }
 
-    private static Set<ReservationReader.StateFilter> mapStatuses(Set<StateFilter> statuses) {
-        if (statuses.isEmpty()) {
-            return Set.of();
-        }
-        EnumSet<ReservationReader.StateFilter> mapped = EnumSet.noneOf(ReservationReader.StateFilter.class);
-        for (StateFilter status : statuses) {
-            mapped.add(switch (status) {
-                case ACTIVE -> ReservationReader.StateFilter.ACTIVE;
-                case CANCELLED -> ReservationReader.StateFilter.CANCELLED;
-                case EXPIRED -> ReservationReader.StateFilter.EXPIRED;
-                case CONVERTED -> ReservationReader.StateFilter.CONVERTED;
-            });
-        }
-        return mapped;
+    private static boolean mayList(Caller.Human human, Optional<UserId> requested) {
+        return human.hasRole(Role.ADMIN)
+                || human.hasRole(Role.USER) && requested.filter(userId -> !userId.equals(human.userId())).isEmpty();
+    }
+
+    private static ReservationFilter visibleTo(Caller.Human human, ReservationFilter requested) {
+        return human.hasRole(Role.ADMIN) ? requested : requested.withUser(human.userId());
     }
 }

@@ -13,16 +13,22 @@ import static com.urbanmove.reservations.infrastructure.out.persistence.Reservat
 import static com.urbanmove.reservations.infrastructure.out.persistence.ReservationsTable.timestamp;
 
 import com.urbanmove.reservations.architecture.model.reservation.CancellationReason;
-import com.urbanmove.reservations.architecture.model.reservation.Reservation;
 import com.urbanmove.reservations.architecture.model.reservation.ReservationId;
 import com.urbanmove.reservations.architecture.model.reservation.RideId;
 import com.urbanmove.reservations.architecture.model.reservation.UserId;
 import com.urbanmove.reservations.architecture.model.reservation.ZoneId;
-import com.urbanmove.reservations.architecture.model.vehicle.VehicleHold;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ActiveReservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.CancelledReservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ConvertedReservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ExpiredReservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.Reservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ReservationDetails;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ReservationWindow;
 import com.urbanmove.reservations.architecture.model.vehicle.VehicleId;
 import com.urbanmove.reservations.architecture.model.vehicle.VehicleType;
+import com.urbanmove.reservations.architecture.model.vehicle.hold.ActiveHold;
 import com.urbanmove.reservations.architecture.ports.out.persistence.ReservationReader;
-import com.urbanmove.reservations.architecture.ports.out.persistence.ReservationWriter;
+import com.urbanmove.reservations.architecture.ports.out.persistence.ride.RideStartedPlan;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -69,7 +75,7 @@ public final class ReservationItems {
                         reservation.reservedAt(), reservation.reservationId().value())));
 
         switch (reservation) {
-            case Reservation.Active active -> {
+            case ActiveReservation active -> {
                 item.put("status", s("ACTIVE"));
                 item.put(GSI1_PK, s(ACTIVE_EXPIRATIONS_PARTITION));
                 item.put(
@@ -77,16 +83,16 @@ public final class ReservationItems {
                         s(ReservationsTable.activeExpirationSortKey(
                                 active.expiresAt(), active.reservationId().value())));
             }
-            case Reservation.Cancelled cancelled -> {
+            case CancelledReservation cancelled -> {
                 item.put("status", s("CANCELLED"));
                 item.put("cancelledAt", s(timestamp(cancelled.cancelledAt())));
                 cancelled.cancellationReason().ifPresent(r -> item.put("cancellationReason", s(r.value())));
             }
-            case Reservation.Expired expired -> {
+            case ExpiredReservation expired -> {
                 item.put("status", s("EXPIRED"));
                 item.put("expiredAt", s(timestamp(expired.expiredAt())));
             }
-            case Reservation.Converted converted -> {
+            case ConvertedReservation converted -> {
                 item.put("status", s("CONVERTED"));
                 item.put("convertedAt", s(timestamp(converted.convertedAt())));
                 item.put("rideId", s(converted.rideId().value()));
@@ -108,61 +114,36 @@ public final class ReservationItems {
         String status = requiredString(item, "status");
 
         return switch (status) {
-            case "ACTIVE" -> new Reservation.Active(
-                    reservationId,
-                    vehicleId,
-                    vehicleType,
-                    userId,
-                    zoneId,
-                    reservedAt,
-                    holdExpiresAt,
-                    originCorrelationId,
+            case "ACTIVE" -> new ActiveReservation(
+                    new ReservationDetails(
+                            reservationId, vehicleId, vehicleType, userId, zoneId,
+                            new ReservationWindow(reservedAt, holdExpiresAt), originCorrelationId),
                     version);
             case "CANCELLED" -> {
                 Instant cancelledAt = Instant.parse(requiredString(item, "cancelledAt"));
                 Optional<CancellationReason> reason = optionalString(item, "cancellationReason")
                         .map(CancellationReason::new);
-                yield new Reservation.Cancelled(
-                        reservationId,
-                        vehicleId,
-                        vehicleType,
-                        userId,
-                        zoneId,
-                        reservedAt,
-                        holdExpiresAt,
-                        originCorrelationId,
-                        version,
-                        cancelledAt,
-                        reason);
+                yield new CancelledReservation(
+                        new ReservationDetails(
+                                reservationId, vehicleId, vehicleType, userId, zoneId,
+                                new ReservationWindow(reservedAt, holdExpiresAt), originCorrelationId),
+                        version, cancelledAt, reason);
             }
-            case "EXPIRED" -> new Reservation.Expired(
-                    reservationId,
-                    vehicleId,
-                    vehicleType,
-                    userId,
-                    zoneId,
-                    reservedAt,
-                    holdExpiresAt,
-                    originCorrelationId,
-                    version,
-                    Instant.parse(requiredString(item, "expiredAt")));
-            case "CONVERTED" -> new Reservation.Converted(
-                    reservationId,
-                    vehicleId,
-                    vehicleType,
-                    userId,
-                    zoneId,
-                    reservedAt,
-                    holdExpiresAt,
-                    originCorrelationId,
-                    version,
-                    Instant.parse(requiredString(item, "convertedAt")),
-                    new RideId(requiredString(item, "rideId")));
+            case "EXPIRED" -> new ExpiredReservation(
+                    new ReservationDetails(
+                            reservationId, vehicleId, vehicleType, userId, zoneId,
+                            new ReservationWindow(reservedAt, holdExpiresAt), originCorrelationId),
+                    version, Instant.parse(requiredString(item, "expiredAt")));
+            case "CONVERTED" -> new ConvertedReservation(
+                    new ReservationDetails(
+                            reservationId, vehicleId, vehicleType, userId, zoneId,
+                            new ReservationWindow(reservedAt, holdExpiresAt), originCorrelationId),
+                    version, Instant.parse(requiredString(item, "convertedAt")), new RideId(requiredString(item, "rideId")));
             default -> throw new IllegalStateException("Unknown reservation status in DynamoDB: " + status);
         };
     }
 
-    public static Map<String, AttributeValue> vehicleHoldItem(Reservation.Active reservation) {
+    public static Map<String, AttributeValue> vehicleHoldItem(ActiveReservation reservation) {
         return Map.of(
                 PK, s(ReservationsTable.vehicleHoldKey(reservation.vehicleId().value())),
                 "reservationId", s(reservation.reservationId().value()),
@@ -170,15 +151,15 @@ public final class ReservationItems {
                 HOLD_EXPIRES_AT, s(timestamp(reservation.expiresAt())));
     }
 
-    public static VehicleHold.Active vehicleHoldFromItem(VehicleId vehicleId, Map<String, AttributeValue> item) {
-        return new VehicleHold.Active(
+    public static ActiveHold vehicleHoldFromItem(VehicleId vehicleId, Map<String, AttributeValue> item) {
+        return new ActiveHold(
                 vehicleId,
                 new ReservationId(requiredString(item, "reservationId")),
                 new UserId(requiredString(item, "userId")),
                 Instant.parse(requiredString(item, HOLD_EXPIRES_AT)));
     }
 
-    public static Map<String, AttributeValue> userHoldItem(Reservation.Active reservation) {
+    public static Map<String, AttributeValue> userHoldItem(ActiveReservation reservation) {
         return Map.of(
                 PK, s(ReservationsTable.userHoldKey(reservation.userId().value())),
                 "reservationId", s(reservation.reservationId().value()),
@@ -194,7 +175,7 @@ public final class ReservationItems {
                 Instant.parse(requiredString(item, HOLD_EXPIRES_AT)));
     }
 
-    public static Map<String, AttributeValue> activeRideItem(ReservationWriter.ActiveRideWrite write) {
+    public static Map<String, AttributeValue> activeRideItem(RideStartedPlan.ActiveRideWrite write) {
         return Map.of(
                 PK, s(ReservationsTable.vehicleRideKey(write.vehicleId().value())),
                 "rideId", s(write.rideId().value()),

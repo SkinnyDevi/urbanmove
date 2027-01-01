@@ -8,11 +8,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.urbanmove.reservations.architecture.model.ParseResult;
 import com.urbanmove.reservations.architecture.model.reservation.CancellationReason;
+import com.urbanmove.reservations.architecture.model.reservation.ReservationFilter;
 import com.urbanmove.reservations.architecture.model.reservation.ReservationId;
 import com.urbanmove.reservations.architecture.model.reservation.UserId;
 import com.urbanmove.reservations.architecture.model.reservation.ZoneId;
 import com.urbanmove.reservations.architecture.model.vehicle.VehicleId;
-import com.urbanmove.reservations.architecture.ports.in.reservation.ListReservations;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -149,7 +149,7 @@ public final class RequestParser {
         try {
             BigDecimal decimal = node.decimalValue();
             return Optional.of(decimal.longValueExact());
-        } catch (ArithmeticException ignored) {
+        } catch (ArithmeticException _) {
             return Optional.empty();
         }
     }
@@ -179,7 +179,7 @@ public final class RequestParser {
             String cursorParam) {
         List<ApiProblem.FieldError> errors = new ArrayList<>();
 
-        Set<ListReservations.StateFilter> statuses = EnumSet.noneOf(ListReservations.StateFilter.class);
+        Set<ReservationFilter.State> statuses = EnumSet.noneOf(ReservationFilter.State.class);
         if (statusParam != null) {
             if (statusParam.isBlank()) {
                 errors.add(new ApiProblem.FieldError(
@@ -189,10 +189,10 @@ public final class RequestParser {
                 for (String rawPart : parts) {
                     String token = rawPart.trim();
                     switch (token) {
-                        case "ACTIVE" -> statuses.add(ListReservations.StateFilter.ACTIVE);
-                        case "CANCELLED" -> statuses.add(ListReservations.StateFilter.CANCELLED);
-                        case "EXPIRED" -> statuses.add(ListReservations.StateFilter.EXPIRED);
-                        case "CONVERTED" -> statuses.add(ListReservations.StateFilter.CONVERTED);
+                        case "ACTIVE" -> statuses.add(ReservationFilter.State.ACTIVE);
+                        case "CANCELLED" -> statuses.add(ReservationFilter.State.CANCELLED);
+                        case "EXPIRED" -> statuses.add(ReservationFilter.State.EXPIRED);
+                        case "CONVERTED" -> statuses.add(ReservationFilter.State.CONVERTED);
                         default -> errors.add(new ApiProblem.FieldError(
                                 "status",
                                 "invalid status '" + token + "'; allowed: ACTIVE, CANCELLED, EXPIRED, CONVERTED"));
@@ -334,7 +334,7 @@ public final class RequestParser {
 
     /** Parámetros validados de `GET /reservations`. */
     public record ParsedListQuery(
-            Set<ListReservations.StateFilter> statuses,
+            Set<ReservationFilter.State> statuses,
             Optional<UserId> userId,
             Optional<VehicleId> vehicleId,
             Optional<ZoneId> zoneId,

@@ -78,7 +78,7 @@ public final class EventTranslator {
                 return Optional.empty();
             }
             return Optional.of(UUID.fromString(trimmed).toString());
-        } catch (IOException | IllegalArgumentException ignored) {
+        } catch (IOException | IllegalArgumentException _) {
             return Optional.empty();
         }
     }

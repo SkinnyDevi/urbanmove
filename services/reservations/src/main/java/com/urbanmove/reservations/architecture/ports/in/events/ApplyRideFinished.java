@@ -16,22 +16,15 @@ public interface ApplyRideFinished {
             RideId rideId,
             VehicleId vehicleId,
             Instant finishedAt,
-            UUID correlationId) {
-    }
+            UUID correlationId) {}
 
     /** Resultado sellado del procesamiento de `RideFinished`. */
-    sealed interface Result
-            permits Result.MarkerReleasedOrAbsent,
-                    Result.MarkerOwnedByOtherRide,
-                    Result.Duplicate {
+    sealed interface Result {
 
-        record MarkerReleasedOrAbsent() implements Result {
-        }
+        record MarkerReleasedOrAbsent() implements Result {}
 
-        record MarkerOwnedByOtherRide() implements Result {
-        }
+        record MarkerOwnedByOtherRide() implements Result {}
 
-        record Duplicate() implements Result {
-        }
+        record Duplicate() implements Result {}
     }
 }

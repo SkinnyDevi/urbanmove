@@ -5,14 +5,19 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.urbanmove.reservations.architecture.model.reservation.CancellationReason;
-import com.urbanmove.reservations.architecture.model.reservation.Reservation;
 import com.urbanmove.reservations.architecture.model.reservation.ReservationId;
 import com.urbanmove.reservations.architecture.model.reservation.RideId;
 import com.urbanmove.reservations.architecture.model.reservation.UserId;
 import com.urbanmove.reservations.architecture.model.reservation.ZoneId;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ActiveReservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.CancelledReservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ConvertedReservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ExpiredReservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ReservationDetails;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ReservationWindow;
 import com.urbanmove.reservations.architecture.model.vehicle.VehicleId;
 import com.urbanmove.reservations.architecture.model.vehicle.VehicleType;
-import com.urbanmove.reservations.architecture.ports.out.persistence.ReservationWriter;
+import com.urbanmove.reservations.architecture.ports.out.persistence.ride.RideStartedPlan;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
@@ -29,15 +34,10 @@ final class ReservationItemsTest {
 
     @Test
     void reservationAndHoldItemsNeverContainDynamoTtlExpiresAtAndFormatFixedMillis() {
-        Reservation.Active active = new Reservation.Active(
-                new ReservationId("res-0123"),
-                new VehicleId("veh-0042"),
-                VehicleType.SCOOTER,
-                new UserId("usr-0007"),
-                new ZoneId("tafira"),
-                T0,
-                EXP,
-                CORR,
+        ActiveReservation active = new ActiveReservation(
+                new ReservationDetails(
+                        new ReservationId("res-0123"), new VehicleId("veh-0042"), VehicleType.SCOOTER, new UserId("usr-0007"), new ZoneId("tafira"),
+                        new ReservationWindow(T0, EXP), CORR),
                 1L);
 
         Map<String, AttributeValue> resItem = ReservationItems.toItem(active);
@@ -63,18 +63,11 @@ final class ReservationItemsTest {
 
     @Test
     void closedStatesOmitGsi1KeysAndRoundTripCleanly() {
-        Reservation.Cancelled cancelled = new Reservation.Cancelled(
-                new ReservationId("res-1"),
-                new VehicleId("veh-1"),
-                VehicleType.BIKE,
-                new UserId("usr-1"),
-                new ZoneId("triana"),
-                T0,
-                EXP,
-                CORR,
-                2L,
-                T0.plusSeconds(120),
-                Optional.of(new CancellationReason("Changed plans")));
+        CancelledReservation cancelled = new CancelledReservation(
+                new ReservationDetails(
+                        new ReservationId("res-1"), new VehicleId("veh-1"), VehicleType.BIKE, new UserId("usr-1"), new ZoneId("triana"),
+                        new ReservationWindow(T0, EXP), CORR),
+                2L, T0.plusSeconds(120), Optional.of(new CancellationReason("Changed plans")));
         Map<String, AttributeValue> cancelledItem = ReservationItems.toItem(cancelled);
         assertFalse(cancelledItem.containsKey("gsi1pk"));
         assertFalse(cancelledItem.containsKey("gsi1sk"));
@@ -84,35 +77,22 @@ final class ReservationItemsTest {
         assertEquals("2026-11-15T09:00:00.000Z#res-1", cancelledItem.get("gsi3sk").s());
         assertEquals(cancelled, ReservationItems.fromItem(cancelledItem));
 
-        Reservation.Expired expired = new Reservation.Expired(
-                new ReservationId("res-2"),
-                new VehicleId("veh-2"),
-                VehicleType.SCOOTER,
-                new UserId("usr-2"),
-                new ZoneId("tafira"),
-                T0,
-                EXP,
-                CORR,
-                2L,
-                EXP);
+        ExpiredReservation expired = new ExpiredReservation(
+                new ReservationDetails(
+                        new ReservationId("res-2"), new VehicleId("veh-2"), VehicleType.SCOOTER, new UserId("usr-2"), new ZoneId("tafira"),
+                        new ReservationWindow(T0, EXP), CORR),
+                2L, EXP);
         Map<String, AttributeValue> expiredItem = ReservationItems.toItem(expired);
         assertFalse(expiredItem.containsKey("gsi1pk"));
         assertFalse(expiredItem.containsKey("expiresAt"));
         assertEquals("RESERVATIONS#2026-11-15", expiredItem.get("gsi3pk").s());
         assertEquals(expired, ReservationItems.fromItem(expiredItem));
 
-        Reservation.Converted converted = new Reservation.Converted(
-                new ReservationId("res-3"),
-                new VehicleId("veh-3"),
-                VehicleType.SCOOTER,
-                new UserId("usr-3"),
-                new ZoneId("tafira"),
-                T0,
-                EXP,
-                CORR,
-                2L,
-                T0.plusSeconds(300),
-                new RideId("ride-0456"));
+        ConvertedReservation converted = new ConvertedReservation(
+                new ReservationDetails(
+                        new ReservationId("res-3"), new VehicleId("veh-3"), VehicleType.SCOOTER, new UserId("usr-3"), new ZoneId("tafira"),
+                        new ReservationWindow(T0, EXP), CORR),
+                2L, T0.plusSeconds(300), new RideId("ride-0456"));
         Map<String, AttributeValue> convertedItem = ReservationItems.toItem(converted);
         assertFalse(convertedItem.containsKey("gsi1pk"));
         assertFalse(convertedItem.containsKey("expiresAt"));
@@ -124,7 +104,7 @@ final class ReservationItemsTest {
     void activeRideAndRideEndedCarryNumericTtlExpiresAt() {
         Instant markerExp = T0.plusSeconds(86_400);
         Map<String, AttributeValue> rideItem = ReservationItems.activeRideItem(
-                new ReservationWriter.ActiveRideWrite(
+                new RideStartedPlan.ActiveRideWrite(
                         new VehicleId("veh-1"), new RideId("ride-1"), new UserId("usr-1"), T0, markerExp));
         assertEquals(Long.toString(markerExp.getEpochSecond()), rideItem.get("expiresAt").n());
 

@@ -1,7 +1,11 @@
 package com.urbanmove.reservations.infrastructure.in.http;
 
 import com.urbanmove.reservations.architecture.model.reservation.CancellationReason;
-import com.urbanmove.reservations.architecture.model.reservation.Reservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ActiveReservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.CancelledReservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ConvertedReservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ExpiredReservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.Reservation;
 import com.urbanmove.reservations.architecture.ports.in.reservation.ListReservations;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -33,10 +37,10 @@ public record ReservationResponse(
 
     public static String statusOf(Reservation reservation) {
         return switch (reservation) {
-            case Reservation.Active ignored -> "ACTIVE";
-            case Reservation.Cancelled ignored -> "CANCELLED";
-            case Reservation.Expired ignored -> "EXPIRED";
-            case Reservation.Converted ignored -> "CONVERTED";
+            case ActiveReservation _ -> "ACTIVE";
+            case CancelledReservation _ -> "CANCELLED";
+            case ExpiredReservation _ -> "EXPIRED";
+            case ConvertedReservation _ -> "CONVERTED";
         };
     }
 
@@ -47,17 +51,17 @@ public record ReservationResponse(
         String convertedAt = null;
         String rideId = null;
         switch (reservation) {
-            case Reservation.Active ignored -> {
+            case ActiveReservation _ -> {
                 // Campos de cierre nulos mientras la reserva está ACTIVE.
             }
-            case Reservation.Cancelled cancelled -> {
+            case CancelledReservation cancelled -> {
                 cancelledAt = formatInstant(cancelled.cancelledAt());
                 cancellationReason = cancelled.cancellationReason()
                         .map(CancellationReason::value)
                         .orElse(null);
             }
-            case Reservation.Expired expired -> expiredAt = formatInstant(expired.expiredAt());
-            case Reservation.Converted converted -> {
+            case ExpiredReservation expired -> expiredAt = formatInstant(expired.expiredAt());
+            case ConvertedReservation converted -> {
                 convertedAt = formatInstant(converted.convertedAt());
                 rideId = converted.rideId().value();
             }
@@ -78,7 +82,7 @@ public record ReservationResponse(
                 rideId);
     }
 
-    /** DTO JSON de salida paginada alineado con `ReservationPage` de `reservations.yaml`. */
+    /** DTO JSON de salida paginada alineado con `ListReservations.Page` de `reservations.yaml`. */
     public record PageResponse(String nextCursor, List<ReservationResponse> items) {
 
         public static PageResponse from(ListReservations.Page page) {

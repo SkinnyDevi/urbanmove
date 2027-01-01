@@ -177,7 +177,7 @@ final class HttpAvailabilityCatalogTest {
             calls.incrementAndGet();
             try {
                 Thread.sleep(220);
-            } catch (InterruptedException ignored) {
+            } catch (InterruptedException _) {
                 Thread.currentThread().interrupt();
             }
             exchange.sendResponseHeaders(503, -1);
@@ -276,9 +276,9 @@ final class HttpAvailabilityCatalogTest {
                 out.write("{\"vehicleId\":\"veh-0042\"".getBytes(StandardCharsets.UTF_8));
                 out.flush();
                 releaseHandlers.await(5, TimeUnit.SECONDS);
-            } catch (InterruptedException ignored) {
+            } catch (InterruptedException _) {
                 Thread.currentThread().interrupt();
-            } catch (Exception ignored) {
+            } catch (Exception _) {
                 // La conexión puede haberse cancelado al vencer el plazo en el cliente.
             } finally {
                 exchange.close();

@@ -12,17 +12,26 @@ import com.urbanmove.reservations.architecture.model.access.Caller;
 import com.urbanmove.reservations.architecture.model.access.Role;
 import com.urbanmove.reservations.architecture.model.access.RoleSet;
 import com.urbanmove.reservations.architecture.model.access.ServiceId;
-import com.urbanmove.reservations.architecture.model.reservation.Reservation;
+import com.urbanmove.reservations.architecture.model.reservation.PageRequest;
+import com.urbanmove.reservations.architecture.model.reservation.ReservationFilter;
 import com.urbanmove.reservations.architecture.model.reservation.ReservationId;
 import com.urbanmove.reservations.architecture.model.reservation.UserId;
 import com.urbanmove.reservations.architecture.model.reservation.ZoneId;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ActiveReservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.CancelledReservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ExpiredReservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.Reservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ReservationDetails;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ReservationWindow;
 import com.urbanmove.reservations.architecture.model.vehicle.VehicleId;
 import com.urbanmove.reservations.architecture.model.vehicle.VehicleType;
 import com.urbanmove.reservations.architecture.ports.in.expiration.ExpireReservations;
+import com.urbanmove.reservations.architecture.ports.in.reservation.ListReservations;
 import com.urbanmove.reservations.architecture.ports.out.events.EventDispatcher;
 import com.urbanmove.reservations.architecture.ports.out.persistence.ReservationReader;
 import com.urbanmove.reservations.architecture.usecases.expiration.ExpireReservationsUseCase;
-import com.urbanmove.reservations.architecture.usecases.reservation.CreateReservationUseCase;
+import com.urbanmove.reservations.architecture.usecases.expiration.SweepBudget;
+import com.urbanmove.reservations.architecture.usecases.reservation.create.CreateReservationUseCase;
 import com.urbanmove.reservations.infrastructure.aws.AwsClients;
 import com.urbanmove.reservations.infrastructure.config.ReservationsApplication;
 import com.urbanmove.reservations.infrastructure.config.ServiceConfig;
@@ -807,25 +816,15 @@ final class ReservationsApiIntegrationTest extends ReservationsApiTestSupport {
 
                 // Dos ítems en el MISMO milisegundo en el día actual (res-tie-b > res-tie-a en orden descendente)
                 Instant tieInstant = Instant.parse("2026-11-15T13:55:00.000Z");
-                Reservation.Active tieB = new Reservation.Active(
-                        new ReservationId("res-tie-b"),
-                        new VehicleId("veh-tie-b"),
-                        VehicleType.SCOOTER,
-                        new UserId("usr-tie-b"),
-                        new ZoneId("tafira"),
-                        tieInstant,
-                        tieInstant.plus(Duration.ofMinutes(15)),
-                        corr,
+                ActiveReservation tieB = new ActiveReservation(
+                        new ReservationDetails(
+                                new ReservationId("res-tie-b"), new VehicleId("veh-tie-b"), VehicleType.SCOOTER, new UserId("usr-tie-b"), new ZoneId("tafira"),
+                                new ReservationWindow(tieInstant, tieInstant.plus(Duration.ofMinutes(15))), corr),
                         1L);
-                Reservation.Active tieA = new Reservation.Active(
-                        new ReservationId("res-tie-a"),
-                        new VehicleId("veh-tie-a"),
-                        VehicleType.BIKE,
-                        new UserId("usr-tie-a"),
-                        new ZoneId("tafira"),
-                        tieInstant,
-                        tieInstant.plus(Duration.ofMinutes(15)),
-                        corr,
+                ActiveReservation tieA = new ActiveReservation(
+                        new ReservationDetails(
+                                new ReservationId("res-tie-a"), new VehicleId("veh-tie-a"), VehicleType.BIKE, new UserId("usr-tie-a"), new ZoneId("tafira"),
+                                new ReservationWindow(tieInstant, tieInstant.plus(Duration.ofMinutes(15))), corr),
                         1L);
                 DYNAMO.putItem(r -> r.tableName(table).item(ReservationItems.toItem(tieA)));
                 DYNAMO.putItem(r -> r.tableName(table).item(ReservationItems.toItem(tieB)));
@@ -839,31 +838,19 @@ final class ReservationsApiIntegrationTest extends ReservationsApiTestSupport {
                     Instant reservedAt = Instant.parse("2026-11-15T13:50:00.000Z").minusSeconds((29 - i) * 10L);
                     String id = String.format("res-d0-%02d", i);
                     Reservation res = (i % 2 == 0)
-                            ? new Reservation.Active(
-                                    new ReservationId(id),
-                                    new VehicleId("veh-d0-" + i),
-                                    VehicleType.SCOOTER,
-                                    new UserId("usr-d0-" + i),
-                                    new ZoneId("tafira"),
-                                    reservedAt,
-                                    reservedAt.plus(Duration.ofMinutes(15)),
-                                    corr,
+                            ? new ActiveReservation(
+                                    new ReservationDetails(
+                                            new ReservationId(id), new VehicleId("veh-d0-" + i), VehicleType.SCOOTER, new UserId("usr-d0-" + i), new ZoneId("tafira"),
+                                            new ReservationWindow(reservedAt, reservedAt.plus(Duration.ofMinutes(15))), corr),
                                     1L)
-                            : new Reservation.Cancelled(
-                                    new ReservationId(id),
-                                    new VehicleId("veh-d0-" + i),
-                                    VehicleType.BIKE,
-                                    new UserId("usr-d0-" + i),
-                                    new ZoneId("triana"),
-                                    reservedAt,
-                                    reservedAt.plus(Duration.ofMinutes(15)),
-                                    corr,
-                                    2L,
-                                    reservedAt.plusSeconds(30),
-                                    Optional.empty());
+                            : new CancelledReservation(
+                                    new ReservationDetails(
+                                            new ReservationId(id), new VehicleId("veh-d0-" + i), VehicleType.BIKE, new UserId("usr-d0-" + i), new ZoneId("triana"),
+                                            new ReservationWindow(reservedAt, reservedAt.plus(Duration.ofMinutes(15))), corr),
+                                    2L, reservedAt.plusSeconds(30), Optional.empty());
                     DYNAMO.putItem(r -> r.tableName(table).item(ReservationItems.toItem(res)));
                     expectedAdminOrder.add(id);
-                    if (res instanceof Reservation.Active && res.expiresAt().isAfter(now)) {
+                    if (res instanceof ActiveReservation && res.expiresAt().isAfter(now)) {
                         expectedActiveOrder.add(id);
                     }
                 }
@@ -872,15 +859,10 @@ final class ReservationsApiIntegrationTest extends ReservationsApiTestSupport {
                 for (int i = 9; i >= 0; i--) {
                     Instant reservedAt = Instant.parse("2026-11-15T10:00:00.000Z").minusSeconds((9 - i) * 10L);
                     String id = String.format("res-exp-%02d", i);
-                    Reservation.Active expiredActive = new Reservation.Active(
-                            new ReservationId(id),
-                            new VehicleId("veh-exp-" + i),
-                            VehicleType.BIKE,
-                            new UserId("usr-exp-" + i),
-                            new ZoneId("tafira"),
-                            reservedAt,
-                            reservedAt.plus(Duration.ofMinutes(15)),
-                            corr,
+                    ActiveReservation expiredActive = new ActiveReservation(
+                            new ReservationDetails(
+                                    new ReservationId(id), new VehicleId("veh-exp-" + i), VehicleType.BIKE, new UserId("usr-exp-" + i), new ZoneId("tafira"),
+                                    new ReservationWindow(reservedAt, reservedAt.plus(Duration.ofMinutes(15))), corr),
                             1L);
                     DYNAMO.putItem(r -> r.tableName(table).item(ReservationItems.toItem(expiredActive)));
                     expectedAdminOrder.add(id);
@@ -890,34 +872,22 @@ final class ReservationsApiIntegrationTest extends ReservationsApiTestSupport {
                 for (int i = 7; i >= 0; i--) {
                     Instant reservedAt = Instant.parse("2026-11-11T12:00:00.000Z").minusSeconds((7 - i) * 10L);
                     String id = String.format("res-d4-%02d", i);
-                    Reservation.Expired older = new Reservation.Expired(
-                            new ReservationId(id),
-                            new VehicleId("veh-d4-" + i),
-                            VehicleType.SCOOTER,
-                            new UserId("usr-d4-" + i),
-                            new ZoneId("triana"),
-                            reservedAt,
-                            reservedAt.plus(Duration.ofMinutes(15)),
-                            corr,
-                            2L,
-                            reservedAt.plus(Duration.ofMinutes(15)));
+                    ExpiredReservation older = new ExpiredReservation(
+                            new ReservationDetails(
+                                    new ReservationId(id), new VehicleId("veh-d4-" + i), VehicleType.SCOOTER, new UserId("usr-d4-" + i), new ZoneId("triana"),
+                                    new ReservationWindow(reservedAt, reservedAt.plus(Duration.ofMinutes(15))), corr),
+                            2L, reservedAt.plus(Duration.ofMinutes(15)));
                     DYNAMO.putItem(r -> r.tableName(table).item(ReservationItems.toItem(older)));
                     expectedAdminOrder.add(id);
                 }
 
                 // 1 reserva fuera de la ventana listHistoryDays=6 (2026-11-01): no debe aparecer
                 Instant outOfWindow = Instant.parse("2026-11-01T10:00:00.000Z");
-                DYNAMO.putItem(r -> r.tableName(table).item(ReservationItems.toItem(new Reservation.Expired(
-                        new ReservationId("res-too-old"),
-                        new VehicleId("veh-old"),
-                        VehicleType.BIKE,
-                        new UserId("usr-old"),
-                        new ZoneId("tafira"),
-                        outOfWindow,
-                        outOfWindow.plus(Duration.ofMinutes(15)),
-                        corr,
-                        2L,
-                        outOfWindow.plus(Duration.ofMinutes(15))))));
+                DYNAMO.putItem(r -> r.tableName(table).item(ReservationItems.toItem(new ExpiredReservation(
+                        new ReservationDetails(
+                                new ReservationId("res-too-old"), new VehicleId("veh-old"), VehicleType.BIKE, new UserId("usr-old"), new ZoneId("tafira"),
+                                new ReservationWindow(outOfWindow, outOfWindow.plus(Duration.ofMinutes(15))), corr),
+                        2L, outOfWindow.plus(Duration.ofMinutes(15))))));
 
                 AtomicInteger itemsReadInPage = new AtomicInteger();
                 AtomicInteger scanCalls = new AtomicInteger();
@@ -947,10 +917,11 @@ final class ReservationsApiIntegrationTest extends ReservationsApiTestSupport {
                 boolean sawPartialOrEmptyDayBoundaryPage = false;
                 do {
                     itemsReadInPage.set(0);
-                    ReservationReader.ListOutcome outcome = reader.list(new ReservationReader.SearchQuery(
-                            Set.of(), Optional.empty(), Optional.empty(), Optional.empty(), 5, cursor, now));
+                    ReservationReader.ListOutcome outcome = reader.list(new ReservationFilter(Set.of(), Optional.empty(), Optional.empty(), Optional.empty()),
+                            new PageRequest(5, cursor),
+                            now);
                     assertTrue(outcome instanceof ReservationReader.ListOutcome.Listed, "Unexpected outcome: " + outcome);
-                    ReservationReader.ReservationPage page = ((ReservationReader.ListOutcome.Listed) outcome).page();
+                    ListReservations.Page page = ((ReservationReader.ListOutcome.Listed) outcome).page();
                     assertTrue(
                             itemsReadInPage.get() <= maxItemsExamined,
                             "Expected bounded DynamoDB reads per page <= " + maxItemsExamined + ", got " + itemsReadInPage.get());
@@ -969,15 +940,17 @@ final class ReservationsApiIntegrationTest extends ReservationsApiTestSupport {
                 assertEquals(collectedAdmin.size(), new HashSet<>(collectedAdmin).size(), "No duplicate reservations");
 
                 // 2. Paginación con limit=1 sobre los dos ítems en el mismo milisegundo (ni saltos ni duplicados)
-                ReservationReader.ListOutcome tiePage1Out = reader.list(new ReservationReader.SearchQuery(
-                        Set.of(), Optional.empty(), Optional.empty(), Optional.empty(), 1, Optional.empty(), now));
-                ReservationReader.ReservationPage tiePage1 = ((ReservationReader.ListOutcome.Listed) tiePage1Out).page();
+                ReservationReader.ListOutcome tiePage1Out = reader.list(new ReservationFilter(Set.of(), Optional.empty(), Optional.empty(), Optional.empty()),
+                        new PageRequest(1, Optional.empty()),
+                        now);
+                ListReservations.Page tiePage1 = ((ReservationReader.ListOutcome.Listed) tiePage1Out).page();
                 assertEquals(List.of("res-tie-b"), tiePage1.items().stream().map(r -> r.reservationId().value()).toList());
                 assertTrue(tiePage1.nextCursor().isPresent());
 
-                ReservationReader.ListOutcome tiePage2Out = reader.list(new ReservationReader.SearchQuery(
-                        Set.of(), Optional.empty(), Optional.empty(), Optional.empty(), 1, tiePage1.nextCursor(), now));
-                ReservationReader.ReservationPage tiePage2 = ((ReservationReader.ListOutcome.Listed) tiePage2Out).page();
+                ReservationReader.ListOutcome tiePage2Out = reader.list(new ReservationFilter(Set.of(), Optional.empty(), Optional.empty(), Optional.empty()),
+                        new PageRequest(1, tiePage1.nextCursor()),
+                        now);
+                ListReservations.Page tiePage2 = ((ReservationReader.ListOutcome.Listed) tiePage2Out).page();
                 assertEquals(List.of("res-tie-a"), tiePage2.items().stream().map(r -> r.reservationId().value()).toList());
 
                 // 3. Listado ACTIVE global sobre gsi1 (gsi1sk > "<now>#~"): lecturas acotadas y excluye vencidas
@@ -987,16 +960,11 @@ final class ReservationsApiIntegrationTest extends ReservationsApiTestSupport {
                 int activePages = 0;
                 do {
                     itemsReadInPage.set(0);
-                    ReservationReader.ListOutcome outcome = reader.list(new ReservationReader.SearchQuery(
-                            Set.of(ReservationReader.StateFilter.ACTIVE),
-                            Optional.empty(),
-                            Optional.empty(),
-                            Optional.empty(),
-                            3,
-                            activeCursor,
-                            now));
+                    ReservationReader.ListOutcome outcome = reader.list(new ReservationFilter(Set.of(ReservationFilter.State.ACTIVE), Optional.empty(), Optional.empty(), Optional.empty()),
+                            new PageRequest(3, activeCursor),
+                            now);
                     assertTrue(outcome instanceof ReservationReader.ListOutcome.Listed);
-                    ReservationReader.ReservationPage page = ((ReservationReader.ListOutcome.Listed) outcome).page();
+                    ListReservations.Page page = ((ReservationReader.ListOutcome.Listed) outcome).page();
                     assertTrue(
                             itemsReadInPage.get() <= maxItemsExamined,
                             "Expected bounded gsi1 reads per page <= " + maxItemsExamined + ", got " + itemsReadInPage.get());
@@ -1014,8 +982,9 @@ final class ReservationsApiIntegrationTest extends ReservationsApiTestSupport {
 
                 // 4. Cursor de modo incorrecto (cursor gsi1 usado en gsi3) debe rechazarse como InvalidCursor
                 assertTrue(firstActiveCursor.isPresent());
-                ReservationReader.ListOutcome crossMode = reader.list(new ReservationReader.SearchQuery(
-                        Set.of(), Optional.empty(), Optional.empty(), Optional.empty(), 5, firstActiveCursor, now));
+                ReservationReader.ListOutcome crossMode = reader.list(new ReservationFilter(Set.of(), Optional.empty(), Optional.empty(), Optional.empty()),
+                        new PageRequest(5, firstActiveCursor),
+                        now);
                 assertTrue(crossMode instanceof ReservationReader.ListOutcome.InvalidCursor);
             } finally {
                 DYNAMO.deleteTable(r -> r.tableName(table));
@@ -1054,7 +1023,7 @@ final class ReservationsApiIntegrationTest extends ReservationsApiTestSupport {
                                 response.responseBody().ifPresent(body -> {
                                     try {
                                         body.close();
-                                    } catch (IOException ignored) {
+                                    } catch (IOException _) {
                                         // Ignorado al simular pérdida de respuesta.
                                     }
                                 });
@@ -1105,6 +1074,7 @@ final class ReservationsApiIntegrationTest extends ReservationsApiTestSupport {
                 CreateReservationUseCase createUseCase = new CreateReservationUseCase(
                         reader,
                         writer,
+                        writer,
                         idemStore,
                         catalog,
                         noopDispatcher,
@@ -1113,7 +1083,8 @@ final class ReservationsApiIntegrationTest extends ReservationsApiTestSupport {
                         clock,
                         Duration.ofMinutes(15));
                 ExpireReservationsUseCase expireUseCase =
-                        new ExpireReservationsUseCase(reader, writer, noopDispatcher, UUID::randomUUID, clock);
+                        new ExpireReservationsUseCase(
+                                reader, writer, noopDispatcher, UUID::randomUUID, clock, SweepBudget.standard());
 
                 // 1. TX-CREATE confirmada en DynamoDB con respuesta perdida -> reintento SDK devuelve 201 con Location
                 ReservationHandlers handlers = new ReservationHandlers(

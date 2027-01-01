@@ -1,6 +1,8 @@
 package com.urbanmove.reservations.infrastructure.in.http;
 
 import com.urbanmove.reservations.architecture.model.access.Caller;
+import com.urbanmove.reservations.architecture.model.reservation.PageRequest;
+import com.urbanmove.reservations.architecture.model.reservation.ReservationFilter;
 import com.urbanmove.reservations.architecture.model.reservation.ReservationId;
 import com.urbanmove.reservations.architecture.model.vehicle.VehicleId;
 import com.urbanmove.reservations.architecture.ports.in.expiration.ExpireReservations;
@@ -70,19 +72,19 @@ public final class ReservationHandlers {
                         .log("Idempotent createReservation replayed");
                 ctx.status(HttpStatus.OK).json(ReservationResponse.from(reservation));
             }
-            case CreateReservation.Result.Forbidden ignored -> throw ApiProblem.forbidden();
+            case CreateReservation.Result.Forbidden _ -> throw ApiProblem.forbidden();
             case CreateReservation.Result.VehicleNotFound(var vehicleId) ->
                     throw ApiProblem.notFound("Vehicle " + vehicleId.value() + " was not found.");
             case CreateReservation.Result.VehicleNotAvailable(var vehicleId, var currentState) ->
                     throw ApiProblem.vehicleNotAvailable(vehicleId, currentState);
             case CreateReservation.Result.ActiveReservationExists(var userId, var existingId) ->
                     throw ApiProblem.activeReservationExists(userId, existingId);
-            case CreateReservation.Result.IdempotencyKeyReused ignored ->
+            case CreateReservation.Result.IdempotencyKeyReused _ ->
                     throw ApiProblem.idempotencyKeyReused();
-            case CreateReservation.Result.ConcurrentConflict ignored ->
+            case CreateReservation.Result.ConcurrentConflict _ ->
                     throw ApiProblem.concurrentUpdate(
                             "A concurrent operation modified the resource; retry the request.");
-            case CreateReservation.Result.DependencyUnavailable ignored ->
+            case CreateReservation.Result.DependencyUnavailable _ ->
                     throw ApiProblem.dependencyUnavailable(
                             "Availability service did not respond after retries; retry with the same Idempotency-Key.");
         }
@@ -100,16 +102,12 @@ public final class ReservationHandlers {
 
         switch (listReservations.execute(new ListReservations.Command(
                 caller,
-                parsed.statuses(),
-                parsed.userId(),
-                parsed.vehicleId(),
-                parsed.zoneId(),
-                parsed.limit(),
-                parsed.cursor()))) {
+                new ReservationFilter(parsed.statuses(), parsed.userId(), parsed.vehicleId(), parsed.zoneId()),
+                new PageRequest(parsed.limit(), parsed.cursor())))) {
             case ListReservations.Result.Listed(var page) ->
                     ctx.status(HttpStatus.OK).json(ReservationResponse.PageResponse.from(page));
-            case ListReservations.Result.Forbidden ignored -> throw ApiProblem.forbidden();
-            case ListReservations.Result.InvalidCursor ignored ->
+            case ListReservations.Result.Forbidden _ -> throw ApiProblem.forbidden();
+            case ListReservations.Result.InvalidCursor _ ->
                     throw ApiProblem.validation("cursor", "invalid pagination cursor");
         }
     }
@@ -121,9 +119,9 @@ public final class ReservationHandlers {
         switch (getReservation.execute(new GetReservation.Command(caller, reservationId))) {
             case GetReservation.Result.Found(var reservation) ->
                     ctx.status(HttpStatus.OK).json(ReservationResponse.from(reservation));
-            case GetReservation.Result.NotFound ignored ->
+            case GetReservation.Result.NotFound _ ->
                     throw ApiProblem.notFound("Reservation " + reservationId.value() + " was not found.");
-            case GetReservation.Result.Forbidden ignored -> throw ApiProblem.forbidden();
+            case GetReservation.Result.Forbidden _ -> throw ApiProblem.forbidden();
         }
     }
 
@@ -152,15 +150,15 @@ public final class ReservationHandlers {
                         .log("Idempotent cancelReservation replayed");
                 ctx.status(HttpStatus.OK).json(ReservationResponse.from(reservation));
             }
-            case CancelReservation.Result.NotFound ignored ->
+            case CancelReservation.Result.NotFound _ ->
                     throw ApiProblem.notFound("Reservation " + parsed.reservationId().value() + " was not found.");
-            case CancelReservation.Result.Forbidden ignored -> throw ApiProblem.forbidden();
+            case CancelReservation.Result.Forbidden _ -> throw ApiProblem.forbidden();
             case CancelReservation.Result.InvalidState(var current, var action, var reason) ->
                     throw ApiProblem.invalidStateTransition(
                             ReservationResponse.statusOf(current), action.name(), reason);
-            case CancelReservation.Result.IdempotencyKeyReused ignored ->
+            case CancelReservation.Result.IdempotencyKeyReused _ ->
                     throw ApiProblem.idempotencyKeyReused();
-            case CancelReservation.Result.ConcurrentConflict ignored ->
+            case CancelReservation.Result.ConcurrentConflict _ ->
                     throw ApiProblem.concurrentUpdate(
                             "Reservation was modified concurrently; re-read and retry.");
         }
@@ -173,7 +171,7 @@ public final class ReservationHandlers {
         switch (getVehicleHold.execute(new GetVehicleHold.Command(caller, vehicleId))) {
             case GetVehicleHold.Result.Found(var view) ->
                     ctx.status(HttpStatus.OK).json(VehicleHoldResponse.from(view));
-            case GetVehicleHold.Result.Forbidden ignored -> throw ApiProblem.forbidden();
+            case GetVehicleHold.Result.Forbidden _ -> throw ApiProblem.forbidden();
         }
     }
 
@@ -189,7 +187,7 @@ public final class ReservationHandlers {
                         .log("Expiration batch completed");
                 ctx.status(HttpStatus.OK).json(ExpirationBatchResponse.from(summary));
             }
-            case ExpireReservations.Result.Forbidden ignored -> throw ApiProblem.forbidden();
+            case ExpireReservations.Result.Forbidden _ -> throw ApiProblem.forbidden();
         }
     }
 }

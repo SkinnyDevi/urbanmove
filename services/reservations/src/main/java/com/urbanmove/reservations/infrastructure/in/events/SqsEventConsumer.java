@@ -136,7 +136,7 @@ public final class SqsEventConsumer implements Runnable {
                         .addKeyValue("expiredCount", summary.expiredReservationIds().size())
                         .log("RideStarted applied");
             }
-            case ApplyRideStarted.Result.Duplicate ignored -> log.atInfo()
+            case ApplyRideStarted.Result.Duplicate _ -> log.atInfo()
                     .addKeyValue("eventId", cmd.eventId().toString())
                     .log("Duplicate event ignored");
             case ApplyRideStarted.Result.StaleIgnored(var reason) -> log.atWarn()
@@ -148,19 +148,19 @@ public final class SqsEventConsumer implements Runnable {
 
     private void handleRideFinished(ApplyRideFinished.Command cmd) {
         switch (applyRideFinished.execute(cmd)) {
-            case ApplyRideFinished.Result.MarkerReleasedOrAbsent ignored -> log.atInfo()
+            case ApplyRideFinished.Result.MarkerReleasedOrAbsent _ -> log.atInfo()
                     .addKeyValue("eventId", cmd.eventId().toString())
                     .addKeyValue("rideId", cmd.rideId().value())
                     .addKeyValue("vehicleId", cmd.vehicleId().value())
                     .addKeyValue("activeRideMarker", "released_or_absent")
                     .log("RideFinished applied");
-            case ApplyRideFinished.Result.MarkerOwnedByOtherRide ignored -> log.atInfo()
+            case ApplyRideFinished.Result.MarkerOwnedByOtherRide _ -> log.atInfo()
                     .addKeyValue("eventId", cmd.eventId().toString())
                     .addKeyValue("rideId", cmd.rideId().value())
                     .addKeyValue("vehicleId", cmd.vehicleId().value())
                     .addKeyValue("activeRideMarker", "owned_by_other_ride")
                     .log("RideFinished applied");
-            case ApplyRideFinished.Result.Duplicate ignored -> log.atInfo()
+            case ApplyRideFinished.Result.Duplicate _ -> log.atInfo()
                     .addKeyValue("eventId", cmd.eventId().toString())
                     .log("Duplicate event ignored");
         }
