@@ -59,7 +59,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '26'
 
       - name: Run map-viewer unit tests
         run: node --test tools/map-viewer/test/viewer-core.test.js
