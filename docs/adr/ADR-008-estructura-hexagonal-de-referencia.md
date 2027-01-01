@@ -148,7 +148,7 @@ infrastructure/
 ```text
 architecture/
 ├── model/
-│   ├── ride/             RideId, UserId, ReservationId, ZoneId, DistanceKm
+│   ├── ride/             RideId, UserId, ReservationId, ZoneId, DistanceKm, RideFilter, PageRequest
 │   │   ├── lifecycle/    Ride (ActiveRide | FinishedRide), RideDetails, RideCompletion, RideChange,
 │   │   │                 DomainEvent (RideStarted | RideFinished)
 │   │   └── pricing/      RidePricingStrategy, PerMinutePricingStrategy, PerMinuteTariff, Money

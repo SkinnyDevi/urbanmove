@@ -160,7 +160,7 @@ public final class RequestParser {
     }
 
     /** Devuelve {@code null} y anota el error si el valor no es válido, para seguir acumulando el resto. */
-    private static <T> T collect(ParseResult<T> result, String field, List<ApiProblem.FieldError> errors) {
+    static <T> T collect(ParseResult<T> result, String field, List<ApiProblem.FieldError> errors) {
         return switch (result) {
             case ParseResult.Valid<T>(var valid) -> valid;
             case ParseResult.Invalid<T>(var reason) -> {

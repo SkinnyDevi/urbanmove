@@ -4,6 +4,8 @@ import static com.urbanmove.rides.infrastructure.out.persistence.RidesTable.PK;
 import static com.urbanmove.rides.infrastructure.out.persistence.item.RideItems.requiredString;
 import static com.urbanmove.rides.infrastructure.out.persistence.item.RideItems.s;
 
+import com.urbanmove.rides.architecture.model.ride.PageRequest;
+import com.urbanmove.rides.architecture.model.ride.RideFilter;
 import com.urbanmove.rides.architecture.model.ride.RideId;
 import com.urbanmove.rides.architecture.model.ride.UserId;
 import com.urbanmove.rides.architecture.model.ride.lifecycle.Ride;
@@ -58,8 +60,8 @@ public final class DynamoRideReader implements RideReader {
     }
 
     @Override
-    public ListOutcome list(SearchQuery query) {
-        return listing.list(query);
+    public ListOutcome list(RideFilter filter, PageRequest page) {
+        return listing.list(filter, page);
     }
 
     private Map<String, AttributeValue> consistentGet(String pk) {

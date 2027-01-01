@@ -1,5 +1,7 @@
 package com.urbanmove.rides.unit;
 
+import com.urbanmove.rides.architecture.model.ride.PageRequest;
+import com.urbanmove.rides.architecture.model.ride.RideFilter;
 import com.urbanmove.rides.architecture.model.ride.RideId;
 import com.urbanmove.rides.architecture.model.ride.UserId;
 import com.urbanmove.rides.architecture.model.ride.lifecycle.ActiveRide;
@@ -69,26 +71,26 @@ final class InMemoryRidesStore implements IdempotencyStore, RideReader, RideWrit
     }
 
     @Override
-    public ListOutcome list(SearchQuery query) {
-        if (query.cursor().isPresent() && "bad-cursor".equals(query.cursor().get())) {
+    public ListOutcome list(RideFilter filter, PageRequest page) {
+        if (page.cursor().isPresent() && "bad-cursor".equals(page.cursor().get())) {
             return new ListOutcome.InvalidCursor();
         }
-        String before = query.cursor().orElse(null);
+        String before = page.cursor().orElse(null);
         List<Ride> filtered = rides.values().stream()
-                .filter(r -> query.userId().isEmpty() || r.userId().equals(query.userId().get()))
-                .filter(r -> query.statuses().isEmpty() || query.statuses().contains(stateOf(r)))
-                .filter(r -> query.vehicleId().isEmpty() || r.vehicleId().equals(query.vehicleId().get()))
-                .filter(r -> query.originZoneId().isEmpty() || r.originZoneId().equals(query.originZoneId().get()))
-                .filter(r -> query.destinationZoneId().isEmpty()
-                        || (r instanceof FinishedRide f && f.destinationZoneId().equals(query.destinationZoneId().get())))
+                .filter(r -> filter.userId().isEmpty() || r.userId().equals(filter.userId().get()))
+                .filter(r -> filter.states().isEmpty() || filter.states().contains(stateOf(r)))
+                .filter(r -> filter.vehicleId().isEmpty() || r.vehicleId().equals(filter.vehicleId().get()))
+                .filter(r -> filter.originZoneId().isEmpty() || r.originZoneId().equals(filter.originZoneId().get()))
+                .filter(r -> filter.destinationZoneId().isEmpty()
+                        || (r instanceof FinishedRide f && f.destinationZoneId().equals(filter.destinationZoneId().get())))
                 .filter(r -> before == null || sortKey(r).compareTo(before) < 0)
                 .sorted(Comparator.comparing(InMemoryRidesStore::sortKey).reversed())
                 .toList();
 
-        boolean hasMore = filtered.size() > query.limit();
-        List<Ride> page = hasMore ? filtered.subList(0, query.limit()) : filtered;
-        Optional<String> next = hasMore ? Optional.of(sortKey(page.get(page.size() - 1))) : Optional.empty();
-        return new ListOutcome.Listed(new ListRides.RidePage(page, next));
+        boolean hasMore = filtered.size() > page.limit();
+        List<Ride> items = hasMore ? filtered.subList(0, page.limit()) : filtered;
+        Optional<String> next = hasMore ? Optional.of(sortKey(items.getLast())) : Optional.empty();
+        return new ListOutcome.Listed(new ListRides.RidePage(items, next));
     }
 
     @Override
@@ -142,8 +144,8 @@ final class InMemoryRidesStore implements IdempotencyStore, RideReader, RideWrit
         return new FinishOutcome.Finished();
     }
 
-    private static ListRides.StateFilter stateOf(Ride ride) {
-        return ride instanceof ActiveRide ? ListRides.StateFilter.ACTIVE : ListRides.StateFilter.FINISHED;
+    private static RideFilter.State stateOf(Ride ride) {
+        return ride instanceof ActiveRide ? RideFilter.State.ACTIVE : RideFilter.State.FINISHED;
     }
 
     private static String sortKey(Ride ride) {

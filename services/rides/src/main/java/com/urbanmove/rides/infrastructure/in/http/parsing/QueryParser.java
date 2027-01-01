@@ -1,10 +1,11 @@
 package com.urbanmove.rides.infrastructure.in.http.parsing;
 
 import com.urbanmove.rides.architecture.model.ParseResult;
+import com.urbanmove.rides.architecture.model.ride.PageRequest;
+import com.urbanmove.rides.architecture.model.ride.RideFilter;
 import com.urbanmove.rides.architecture.model.ride.UserId;
 import com.urbanmove.rides.architecture.model.ride.ZoneId;
 import com.urbanmove.rides.architecture.model.vehicle.VehicleId;
-import com.urbanmove.rides.architecture.ports.in.ride.ListRides;
 import com.urbanmove.rides.infrastructure.in.http.answer.ApiProblem;
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -25,39 +26,47 @@ public final class QueryParser {
 
     public static ParsedListQuery parseListQuery(Function<String, String> queryParam) {
         List<ApiProblem.FieldError> errors = new ArrayList<>();
-        ParsedListQuery query = new ParsedListQuery(
-                statuses(queryParam.apply("status"), errors),
-                optional(queryParam, "userId", UserId::parse, errors),
-                optional(queryParam, "vehicleId", VehicleId::parse, errors),
-                optional(queryParam, "originZoneId", ZoneId::parse, errors),
-                optional(queryParam, "destinationZoneId", ZoneId::parse, errors),
-                limit(queryParam.apply("limit"), errors),
-                cursor(queryParam.apply("cursor"), errors));
+        ParsedListQuery query = new ParsedListQuery(filter(queryParam, errors), page(queryParam, errors));
         if (!errors.isEmpty()) {
             throw ApiProblem.validation(errors);
         }
         return query;
     }
 
-    private static Set<ListRides.StateFilter> statuses(String raw, List<ApiProblem.FieldError> errors) {
-        Set<ListRides.StateFilter> statuses = EnumSet.noneOf(ListRides.StateFilter.class);
+    private static RideFilter filter(Function<String, String> queryParam, List<ApiProblem.FieldError> errors) {
+        return new RideFilter(
+                states(queryParam.apply("status"), errors),
+                optional(queryParam, "userId", UserId::parse, errors),
+                optional(queryParam, "vehicleId", VehicleId::parse, errors),
+                optional(queryParam, "originZoneId", ZoneId::parse, errors),
+                optional(queryParam, "destinationZoneId", ZoneId::parse, errors));
+    }
+
+    private static PageRequest page(Function<String, String> queryParam, List<ApiProblem.FieldError> errors) {
+        return new PageRequest(
+                limit(queryParam.apply("limit"), errors),
+                cursor(queryParam.apply("cursor"), errors));
+    }
+
+    private static Set<RideFilter.State> states(String raw, List<ApiProblem.FieldError> errors) {
+        Set<RideFilter.State> states = EnumSet.noneOf(RideFilter.State.class);
         if (raw == null) {
-            return statuses;
+            return states;
         }
         if (raw.isBlank()) {
             errors.add(new ApiProblem.FieldError("status", "must be a comma-separated list of: ACTIVE, FINISHED"));
-            return statuses;
+            return states;
         }
         for (String part : raw.split(",", -1)) {
             String token = part.trim();
             switch (token) {
-                case "ACTIVE" -> statuses.add(ListRides.StateFilter.ACTIVE);
-                case "FINISHED" -> statuses.add(ListRides.StateFilter.FINISHED);
+                case "ACTIVE" -> states.add(RideFilter.State.ACTIVE);
+                case "FINISHED" -> states.add(RideFilter.State.FINISHED);
                 default -> errors.add(new ApiProblem.FieldError(
                         "status", "invalid status '" + token + "'; allowed: ACTIVE, FINISHED"));
             }
         }
-        return statuses;
+        return states;
     }
 
     private static <T> Optional<T> optional(
@@ -69,13 +78,7 @@ public final class QueryParser {
         if (raw == null) {
             return Optional.empty();
         }
-        return switch (parser.apply(raw)) {
-            case ParseResult.Valid<T>(var valid) -> Optional.of(valid);
-            case ParseResult.Invalid<T>(var reason) -> {
-                errors.add(new ApiProblem.FieldError(field, reason));
-                yield Optional.empty();
-            }
-        };
+        return Optional.ofNullable(RequestParser.collect(parser.apply(raw), field, errors));
     }
 
     private static int limit(String raw, List<ApiProblem.FieldError> errors) {
@@ -87,7 +90,7 @@ public final class QueryParser {
             if (limit >= MIN_LIMIT && limit <= MAX_LIMIT) {
                 return limit;
             }
-        } catch (NumberFormatException notANumber) {
+        } catch (NumberFormatException _) {
             // Se informa igual que un número fuera de rango.
         }
         errors.add(new ApiProblem.FieldError(
@@ -104,12 +107,5 @@ public final class QueryParser {
     }
 
     /** Filtros y paginación ya validados. */
-    public record ParsedListQuery(
-            Set<ListRides.StateFilter> statuses,
-            Optional<UserId> userId,
-            Optional<VehicleId> vehicleId,
-            Optional<ZoneId> originZoneId,
-            Optional<ZoneId> destinationZoneId,
-            int limit,
-            Optional<String> cursor) {}
+    public record ParsedListQuery(RideFilter filter, PageRequest page) {}
 }

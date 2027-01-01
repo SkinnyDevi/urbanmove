@@ -1,14 +1,13 @@
 package com.urbanmove.rides.architecture.ports.out.persistence;
 
+import com.urbanmove.rides.architecture.model.ride.PageRequest;
+import com.urbanmove.rides.architecture.model.ride.RideFilter;
 import com.urbanmove.rides.architecture.model.ride.RideId;
 import com.urbanmove.rides.architecture.model.ride.UserId;
-import com.urbanmove.rides.architecture.model.ride.ZoneId;
 import com.urbanmove.rides.architecture.model.ride.lifecycle.Ride;
 import com.urbanmove.rides.architecture.model.vehicle.VehicleId;
 import com.urbanmove.rides.architecture.ports.in.ride.ListRides;
 import com.urbanmove.rides.architecture.ports.out.Lookup;
-import java.util.Optional;
-import java.util.Set;
 
 /** Puerto de lectura consistente de viajes, candados activos y consultas paginadas. */
 public interface RideReader {
@@ -19,21 +18,7 @@ public interface RideReader {
 
     Lookup<RideId> findActiveUserRide(UserId userId);
 
-    ListOutcome list(SearchQuery query);
-
-    record SearchQuery(
-            Optional<UserId> userId,
-            Set<ListRides.StateFilter> statuses,
-            Optional<VehicleId> vehicleId,
-            Optional<ZoneId> originZoneId,
-            Optional<ZoneId> destinationZoneId,
-            int limit,
-            Optional<String> cursor) {
-
-        public SearchQuery {
-            statuses = Set.copyOf(statuses);
-        }
-    }
+    ListOutcome list(RideFilter filter, PageRequest page);
 
     sealed interface ListOutcome {
 

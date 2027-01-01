@@ -86,15 +86,7 @@ public final class RideHandlers {
         Caller caller = RidesHttpApi.caller(ctx);
         QueryParser.ParsedListQuery query = QueryParser.parseListQuery(ctx::queryParam);
 
-        ListRides.Outcome outcome = listRides.execute(new ListRides.Query(
-                caller,
-                query.statuses(),
-                query.userId(),
-                query.vehicleId(),
-                query.originZoneId(),
-                query.destinationZoneId(),
-                query.limit(),
-                query.cursor()));
+        ListRides.Outcome outcome = listRides.execute(new ListRides.Query(caller, query.filter(), query.page()));
 
         switch (outcome) {
             case ListRides.Outcome.Listed(var page) -> ctx.status(HttpStatus.OK).json(pageBody(page));

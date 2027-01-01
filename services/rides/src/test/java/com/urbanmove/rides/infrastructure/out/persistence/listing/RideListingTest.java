@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.urbanmove.rides.architecture.model.ride.PageRequest;
+import com.urbanmove.rides.architecture.model.ride.RideFilter;
 import com.urbanmove.rides.architecture.model.ride.RideId;
 import com.urbanmove.rides.architecture.model.ride.UserId;
 import com.urbanmove.rides.architecture.model.ride.ZoneId;
@@ -83,9 +85,8 @@ final class RideListingTest {
     }
 
     private static ListRides.RidePage list(PagedDynamo dynamo, Optional<UserId> userId, int limit) {
-        var query = new RideReader.SearchQuery(
-                userId, Set.of(), Optional.empty(), Optional.empty(), Optional.empty(), limit, Optional.empty());
-        var outcome = new RideListing(dynamo, "rides").list(query);
+        var filter = new RideFilter(Set.of(), userId, Optional.empty(), Optional.empty(), Optional.empty());
+        var outcome = new RideListing(dynamo, "rides").list(filter, new PageRequest(limit, Optional.empty()));
         return assertInstanceOf(RideReader.ListOutcome.Listed.class, outcome).page();
     }
 

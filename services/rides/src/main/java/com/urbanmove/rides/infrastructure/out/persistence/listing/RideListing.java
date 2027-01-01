@@ -9,6 +9,8 @@ import static com.urbanmove.rides.infrastructure.out.persistence.RidesTable.GSI2
 import static com.urbanmove.rides.infrastructure.out.persistence.RidesTable.GSI2_SK;
 import static com.urbanmove.rides.infrastructure.out.persistence.item.RideItems.s;
 
+import com.urbanmove.rides.architecture.model.ride.PageRequest;
+import com.urbanmove.rides.architecture.model.ride.RideFilter;
 import com.urbanmove.rides.architecture.model.ride.lifecycle.ActiveRide;
 import com.urbanmove.rides.architecture.model.ride.lifecycle.FinishedRide;
 import com.urbanmove.rides.architecture.model.ride.lifecycle.Ride;
@@ -42,12 +44,14 @@ public final class RideListing {
         this.table = Objects.requireNonNull(table, "table");
     }
 
-    public RideReader.ListOutcome list(RideReader.SearchQuery query) {
-        Optional<String> before = query.cursor().flatMap(RideCursor::tryDecode);
-        if (query.cursor().isPresent() && before.isEmpty()) {
+    public RideReader.ListOutcome list(RideFilter filter, PageRequest page) {
+        Optional<String> before = page.cursor().flatMap(RideCursor::tryDecode);
+        if (page.cursor().isPresent() && before.isEmpty()) {
             return new RideReader.ListOutcome.InvalidCursor();
         }
-        return new RideReader.ListOutcome.Listed(pageOf(matching(query, before.orElse(null)), query.limit()));
+        int oneMoreThanPage = page.limit() + 1;
+        List<Ride> found = matching(filter, before.orElse(null), oneMoreThanPage);
+        return new RideReader.ListOutcome.Listed(pageOf(found, page.limit()));
     }
 
     private static ListRides.RidePage pageOf(List<Ride> found, int limit) {
@@ -59,26 +63,26 @@ public final class RideListing {
         return new ListRides.RidePage(items, Optional.of(nextCursor));
     }
 
-    private List<Ride> matching(RideReader.SearchQuery query, String before) {
-        if (query.userId().isPresent()) {
-            String partition = RidesTable.userPartition(query.userId().get().value());
-            return fromIndex(new IndexPartition(GSI2, GSI2_PK, GSI2_SK, partition), query, before);
+    private List<Ride> matching(RideFilter filter, String before, int wanted) {
+        if (filter.userId().isPresent()) {
+            String partition = RidesTable.userPartition(filter.userId().get().value());
+            return fromIndex(new IndexPartition(GSI2, GSI2_PK, GSI2_SK, partition), filter, before, wanted);
         }
-        if (query.statuses().equals(Set.of(ListRides.StateFilter.ACTIVE))) {
-            return fromIndex(new IndexPartition(GSI1, GSI1_PK, GSI1_SK, ACTIVE_STATUS_PARTITION), query, before);
+        if (filter.states().equals(Set.of(RideFilter.State.ACTIVE))) {
+            return fromIndex(
+                    new IndexPartition(GSI1, GSI1_PK, GSI1_SK, ACTIVE_STATUS_PARTITION), filter, before, wanted);
         }
-        return fromScan(query, before);
+        return fromScan(filter, before, wanted);
     }
 
-    /** Recorre el índice hasta juntar un viaje más que la página, para saber si queda otra. */
-    private List<Ride> fromIndex(IndexPartition partition, RideReader.SearchQuery query, String before) {
-        int wanted = query.limit() + 1;
+    /** Recorre el índice solo hasta juntar los viajes pedidos. */
+    private List<Ride> fromIndex(IndexPartition partition, RideFilter filter, String before, int wanted) {
         QueryRequest request = requestFor(partition, before, Math.max(wanted, 25));
         List<Ride> collected = new ArrayList<>();
         Map<String, AttributeValue> startKey = null;
         do {
             QueryResponse response = dynamo.query(request.toBuilder().exclusiveStartKey(startKey).build());
-            collected.addAll(matches(response.items(), query, wanted - collected.size()));
+            collected.addAll(matches(response.items(), filter, wanted - collected.size()));
             startKey = nextStartKey(response.lastEvaluatedKey());
         } while (startKey != null && collected.size() < wanted);
         return collected;
@@ -86,10 +90,10 @@ public final class RideListing {
 
     /** El stream es perezoso: alcanzado el máximo, no convierte ningún elemento más. */
     private static List<Ride> matches(
-            List<Map<String, AttributeValue>> items, RideReader.SearchQuery query, int max) {
+            List<Map<String, AttributeValue>> items, RideFilter filter, int max) {
         return items.stream()
                 .map(RideItems::fromItem)
-                .filter(ride -> matchesFilters(ride, query))
+                .filter(ride -> matchesFilters(ride, filter))
                 .limit(max)
                 .toList();
     }
@@ -117,7 +121,7 @@ public final class RideListing {
                 .build();
     }
 
-    private List<Ride> fromScan(RideReader.SearchQuery query, String before) {
+    private List<Ride> fromScan(RideFilter filter, String before, int wanted) {
         List<Ride> all = new ArrayList<>();
         Map<String, AttributeValue> startKey = null;
         do {
@@ -129,7 +133,7 @@ public final class RideListing {
                     .build());
             for (Map<String, AttributeValue> item : response.items()) {
                 Ride ride = RideItems.fromItem(item);
-                if (matchesFilters(ride, query) && (before == null || sortKeyOf(ride).compareTo(before) < 0)) {
+                if (matchesFilters(ride, filter) && (before == null || sortKeyOf(ride).compareTo(before) < 0)) {
                     all.add(ride);
                 }
             }
@@ -137,31 +141,30 @@ public final class RideListing {
         } while (startKey != null);
 
         all.sort(Comparator.comparing(RideListing::sortKeyOf).reversed());
-        int wanted = query.limit() + 1;
         return all.size() > wanted ? all.subList(0, wanted) : all;
     }
 
-    private static boolean matchesFilters(Ride ride, RideReader.SearchQuery query) {
-        if (!query.statuses().isEmpty() && !query.statuses().contains(stateOf(ride))) {
+    private static boolean matchesFilters(Ride ride, RideFilter filter) {
+        if (!filter.states().isEmpty() && !filter.states().contains(stateOf(ride))) {
             return false;
         }
-        if (query.vehicleId().isPresent() && !ride.vehicleId().equals(query.vehicleId().get())) {
+        if (filter.vehicleId().isPresent() && !ride.vehicleId().equals(filter.vehicleId().get())) {
             return false;
         }
-        if (query.originZoneId().isPresent() && !ride.originZoneId().equals(query.originZoneId().get())) {
+        if (filter.originZoneId().isPresent() && !ride.originZoneId().equals(filter.originZoneId().get())) {
             return false;
         }
-        if (query.destinationZoneId().isPresent()) {
+        if (filter.destinationZoneId().isPresent()) {
             return ride instanceof FinishedRide finished
-                    && finished.destinationZoneId().equals(query.destinationZoneId().get());
+                    && finished.destinationZoneId().equals(filter.destinationZoneId().get());
         }
         return true;
     }
 
-    private static ListRides.StateFilter stateOf(Ride ride) {
+    private static RideFilter.State stateOf(Ride ride) {
         return switch (ride) {
-            case ActiveRide _ -> ListRides.StateFilter.ACTIVE;
-            case FinishedRide _ -> ListRides.StateFilter.FINISHED;
+            case ActiveRide _ -> RideFilter.State.ACTIVE;
+            case FinishedRide _ -> RideFilter.State.FINISHED;
         };
     }
 
