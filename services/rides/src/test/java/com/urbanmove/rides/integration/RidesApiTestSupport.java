@@ -10,6 +10,7 @@ import com.nimbusds.jose.crypto.MACSigner;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import com.urbanmove.rides.infrastructure.config.RidesApplication;
+import com.urbanmove.rides.infrastructure.config.RuntimeComponents;
 import com.urbanmove.rides.infrastructure.config.ServiceConfig;
 import com.urbanmove.rides.infrastructure.out.persistence.RidesTable;
 import com.urbanmove.rides.unit.MutableClock;
@@ -64,7 +65,7 @@ public abstract class RidesApiTestSupport {
     protected static final String TOPIC_ARN;
     protected static final String OBSERVER_QUEUE_URL;
     protected static final MutableClock CLOCK;
-    protected static final RidesApplication.RuntimeComponents APP;
+    protected static final RuntimeComponents APP;
     protected static final String BASE_URL;
 
     private static final Map<String, List<JsonNode>> EVENTS_BY_RIDE = new ConcurrentHashMap<>();

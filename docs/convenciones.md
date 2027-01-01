@@ -122,6 +122,7 @@ Las líneas son **solo de código**: no cuentan `package`, `import`, comentarios
 **Puertos y objetos:**
 
 - Un `Reader` o `Writer` que supere 50 líneas por juntar 4 o más operaciones, cada una con su resultado sellado, se divide por capacidad.
+- No se declaran clases internas (`class`) ni `record` anidados con métodos, campos estáticos o validaciones en su constructor: cada tipo con comportamiento va en su propio fichero. Los `record` anidados quedan reservados a datos puros (`{}` en una línea o, en DTOs de puerto, copia defensiva de colecciones).
 - No se crean ficheros de menos de 15 líneas en `infrastructure/` cuyo único fin sea reenviar una llamada o envolver un primitivo.
 - Un record o evento de dominio con más de 7 campos agrupa los que van juntos en un value object. Varios adaptadores HTTP no repiten los mismos argumentos: reciben un record de configuración.
 - Los casos de uso se construyen con su constructor, sin *builders*. Los *builders* quedan para los tests y para filtros con muchos campos opcionales.

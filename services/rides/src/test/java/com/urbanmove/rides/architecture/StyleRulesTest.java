@@ -69,6 +69,13 @@ final class StyleRulesTest {
     }
 
     @Test
+    void nestedClassesAndBehavioralRecordsLiveInTheirOwnFiles() {
+        assertNone(sources.types()
+                .filter(type -> !type.topLevel() && (type.isClass() || (type.isRecord() && type.hasBehavior())))
+                .map(type -> type.file() + " " + type.name()));
+    }
+
+    @Test
     void emptyRecordsCloseOnTheSameLine() {
         assertNone(sources.types()
                 .filter(type -> type.isEmptyRecord() && !type.source().endsWith("{}"))

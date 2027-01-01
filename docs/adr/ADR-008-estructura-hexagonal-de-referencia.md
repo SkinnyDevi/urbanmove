@@ -191,7 +191,7 @@ infrastructure/
 ├── http/
 │   ├── client/           HttpDependencyClient, HttpClientSettings, TimedExchange
 │   └── context/          RequestContext, RequestContextHolder
-└── config/               ServiceConfig, AwsResources, RidesApplication
+└── config/               ServiceConfig, AwsResources, RuntimeComponents, RidesApplication
 ```
 
 La tarifa es una regla de negocio, así que el patrón Strategy (`AGENTS.md` §5.4) vive en `model/ride/pricing`. `HttpDependencyClient` está en `infrastructure/http/client/` porque lo comparten los adaptadores de `availability`, `reservations` y `zones`: pone el plazo, los reintentos y las cabeceras de las tres llamadas.

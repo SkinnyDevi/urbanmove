@@ -139,12 +139,16 @@ final class SourceTypes {
             return tree.getKind() == Tree.Kind.INTERFACE;
         }
 
-        boolean isEmptyRecord() {
-            return isRecord() && tree.getMembers().stream().allMatch(SourceType::isComponent);
+        boolean isClass() {
+            return tree.getKind() == Tree.Kind.CLASS;
         }
 
-        private boolean isRecord() {
+        boolean isRecord() {
             return tree.getKind() == Tree.Kind.RECORD;
+        }
+
+        boolean isEmptyRecord() {
+            return isRecord() && tree.getMembers().stream().allMatch(SourceType::isComponent);
         }
 
         boolean isSealedInterface() {
@@ -155,6 +159,15 @@ final class SourceTypes {
         boolean hasBody() {
             return tree.getMembers().stream()
                     .anyMatch(member -> !(member instanceof ClassTree) && !(isRecord() && isComponent(member)));
+        }
+
+        /** Métodos, campos estáticos o constructores con lógica más allá de asignar/copiar campos. */
+        boolean hasBehavior() {
+            return tree.getMembers().stream().anyMatch(member -> switch (member) {
+                case MethodTree method -> !onlyAssigns(method);
+                case VariableTree field -> !isRecord() || field.getModifiers().getFlags().contains(Modifier.STATIC);
+                default -> false;
+            });
         }
 
         boolean extendsType(String supertype) {

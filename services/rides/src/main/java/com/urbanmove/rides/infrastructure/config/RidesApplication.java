@@ -170,7 +170,7 @@ public final class RidesApplication {
                 .log("Service started");
     }
 
-    private static void shutdownExecutor(ExecutorService executor) {
+    static void shutdownExecutor(ExecutorService executor) {
         executor.shutdown();
         try {
             if (!executor.awaitTermination(5, TimeUnit.SECONDS)) {
@@ -179,41 +179,6 @@ public final class RidesApplication {
         } catch (InterruptedException _) {
             executor.shutdownNow();
             Thread.currentThread().interrupt();
-        }
-    }
-
-    /** Recursos vivos del servicio para pruebas de integración y apagado limpio. */
-    public static final class RuntimeComponents implements AutoCloseable {
-
-        private final Javalin app;
-        private final SnsOutboxPublisher outboxPublisher;
-        private final ScheduledExecutorService outboxScheduler;
-        private final AwsResources aws;
-
-        RuntimeComponents(
-                Javalin app,
-                SnsOutboxPublisher outboxPublisher,
-                ScheduledExecutorService outboxScheduler,
-                AwsResources aws) {
-            this.app = app;
-            this.outboxPublisher = outboxPublisher;
-            this.outboxScheduler = outboxScheduler;
-            this.aws = aws;
-        }
-
-        public int port() {
-            return app.port();
-        }
-
-        public SnsOutboxPublisher outboxPublisher() {
-            return outboxPublisher;
-        }
-
-        @Override
-        public void close() {
-            app.stop();
-            shutdownExecutor(outboxScheduler);
-            aws.close();
         }
     }
 
