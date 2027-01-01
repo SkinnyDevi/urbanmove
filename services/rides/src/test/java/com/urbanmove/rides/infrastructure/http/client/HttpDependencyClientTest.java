@@ -138,7 +138,7 @@ class HttpDependencyClientTest {
         try {
             Thread.sleep(millis);
             return true;
-        } catch (InterruptedException e) {
+        } catch (InterruptedException _) {
             Thread.currentThread().interrupt();
             return false;
         }

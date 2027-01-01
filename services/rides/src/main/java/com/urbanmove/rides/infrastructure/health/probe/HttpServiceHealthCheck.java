@@ -52,7 +52,7 @@ public final class HttpServiceHealthCheck implements HealthCheck {
             return new ProbeResult.Down(message == null || message.isBlank()
                     ? e.getClass().getSimpleName()
                     : e.getClass().getSimpleName() + ": " + message);
-        } catch (InterruptedException e) {
+        } catch (InterruptedException _) {
             Thread.currentThread().interrupt();
             return new ProbeResult.Down("Interrupted");
         }

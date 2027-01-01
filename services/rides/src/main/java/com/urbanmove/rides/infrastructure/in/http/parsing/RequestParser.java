@@ -146,7 +146,7 @@ public final class RequestParser {
                 return null;
             }
             return (ObjectNode) node;
-        } catch (JsonProcessingException e) {
+        } catch (JsonProcessingException _) {
             errors.add(new ApiProblem.FieldError("body", "must be valid JSON"));
             return null;
         }

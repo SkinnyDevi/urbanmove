@@ -56,7 +56,7 @@ public final class TokenVerifier {
         }
         try {
             return processor.process(rawToken, null);
-        } catch (Exception e) {
+        } catch (Exception _) {
             throw ApiProblem.unauthorized();
         }
     }
@@ -75,7 +75,7 @@ public final class TokenVerifier {
         List<String> claimed;
         try {
             claimed = claims.getStringListClaim("roles");
-        } catch (ParseException e) {
+        } catch (ParseException _) {
             throw ApiProblem.unauthorized();
         }
         Set<Role> official = EnumSet.noneOf(Role.class);

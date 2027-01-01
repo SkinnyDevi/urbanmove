@@ -23,9 +23,9 @@ public final class GetRideUseCase implements GetRide {
             return new Outcome.Forbidden();
         }
         return switch (reader.findById(query.rideId())) {
-            case Lookup.NotFound<Ride> ignored -> new Outcome.NotFound(query.rideId());
+            case Lookup.NotFound<Ride> _ -> new Outcome.NotFound(query.rideId());
             case Lookup.Found<Ride>(var ride) when canView(human, ride) -> new Outcome.Found(ride);
-            case Lookup.Found<Ride> ignored -> new Outcome.Forbidden();
+            case Lookup.Found<Ride> _ -> new Outcome.Forbidden();
         };
     }
 

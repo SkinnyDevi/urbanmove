@@ -55,7 +55,7 @@ public final class RideListing {
             return new ListRides.RidePage(found, Optional.empty());
         }
         List<Ride> items = found.subList(0, limit);
-        String nextCursor = RideCursor.encode(sortKeyOf(items.get(items.size() - 1)));
+        String nextCursor = RideCursor.encode(sortKeyOf(items.getLast()));
         return new ListRides.RidePage(items, Optional.of(nextCursor));
     }
 
@@ -157,8 +157,8 @@ public final class RideListing {
 
     private static ListRides.StateFilter stateOf(Ride ride) {
         return switch (ride) {
-            case ActiveRide ignored -> ListRides.StateFilter.ACTIVE;
-            case FinishedRide ignored -> ListRides.StateFilter.FINISHED;
+            case ActiveRide _ -> ListRides.StateFilter.ACTIVE;
+            case FinishedRide _ -> ListRides.StateFilter.FINISHED;
         };
     }
 

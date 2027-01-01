@@ -19,7 +19,7 @@ public final class IdempotencyCheck {
 
     public Verdict verdictOn(IdempotentRequest request) {
         return switch (store.find(request.key())) {
-            case Lookup.NotFound<IdempotencyStore.IdempotencyRecord> ignored -> new Verdict.New();
+            case Lookup.NotFound<IdempotencyStore.IdempotencyRecord> _ -> new Verdict.New();
             case Lookup.Found<IdempotencyStore.IdempotencyRecord>(var stored) -> matches(stored, request)
                     ? appliedTo(stored.resourceId())
                     : new Verdict.KeyReused();
@@ -33,7 +33,7 @@ public final class IdempotencyCheck {
     private Verdict appliedTo(RideId rideId) {
         return switch (reader.findById(rideId)) {
             case Lookup.Found<Ride>(var ride) -> new Verdict.Repeated(ride);
-            case Lookup.NotFound<Ride> ignored -> new Verdict.Unresolved();
+            case Lookup.NotFound<Ride> _ -> new Verdict.Unresolved();
         };
     }
 

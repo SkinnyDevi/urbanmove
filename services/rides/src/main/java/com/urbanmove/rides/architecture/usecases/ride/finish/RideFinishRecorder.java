@@ -33,14 +33,12 @@ final class RideFinishRecorder {
     /** Vacío si la petición no se ha aplicado todavía. */
     Optional<FinishRide.Outcome> replayOf(IdempotentRequest request) {
         return switch (idempotency.verdictOn(request)) {
-            case IdempotencyCheck.Verdict.New ignored -> Optional.empty();
+            case IdempotencyCheck.Verdict.New _ -> Optional.empty();
             case IdempotencyCheck.Verdict.Repeated(FinishedRide ride) ->
                     Optional.of(new FinishRide.Outcome.AlreadyFinished(ride));
-            case IdempotencyCheck.Verdict.Repeated ignored ->
+            case IdempotencyCheck.Verdict.Repeated _, IdempotencyCheck.Verdict.Unresolved _ ->
                     Optional.of(new FinishRide.Outcome.ConcurrentConflict());
-            case IdempotencyCheck.Verdict.Unresolved ignored ->
-                    Optional.of(new FinishRide.Outcome.ConcurrentConflict());
-            case IdempotencyCheck.Verdict.KeyReused ignored ->
+            case IdempotencyCheck.Verdict.KeyReused _ ->
                     Optional.of(new FinishRide.Outcome.IdempotencyKeyReused());
         };
     }
@@ -53,11 +51,11 @@ final class RideFinishRecorder {
             Instant now) {
         var idempotencyRecord = request.recordFor(ride.rideId());
         return switch (writer.finish(ride, expectedVersion, request.key(), idempotencyRecord, outgoing, now)) {
-            case RideWriter.FinishOutcome.Finished ignored -> finished(ride, outgoing);
-            case RideWriter.FinishOutcome.IdempotencyKeyConflict ignored ->
+            case RideWriter.FinishOutcome.Finished _ -> finished(ride, outgoing);
+            case RideWriter.FinishOutcome.IdempotencyKeyConflict _ ->
                     replayOf(request).orElseGet(FinishRide.Outcome.ConcurrentConflict::new);
-            case RideWriter.FinishOutcome.VersionConflict ignored -> afterConflict(ride.rideId(), request);
-            case RideWriter.FinishOutcome.ConcurrentConflict ignored -> afterConflict(ride.rideId(), request);
+            case RideWriter.FinishOutcome.VersionConflict _, RideWriter.FinishOutcome.ConcurrentConflict _ ->
+                    afterConflict(ride.rideId(), request);
         };
     }
 
@@ -72,7 +70,7 @@ final class RideFinishRecorder {
     }
 
     private FinishRide.Outcome currentStateOf(RideId rideId) {
-        if (reader.findById(rideId) instanceof Lookup.Found<Ride>(FinishedRide ignored)) {
+        if (reader.findById(rideId) instanceof Lookup.Found<Ride>(FinishedRide _)) {
             return new FinishRide.Outcome.InvalidStateTransition("FINISHED");
         }
         return new FinishRide.Outcome.ConcurrentConflict();

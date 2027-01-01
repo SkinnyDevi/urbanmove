@@ -77,7 +77,7 @@ public final class RideHandlers {
                     ctx.status(HttpStatus.OK).json(RideResponse.from(ride));
             case GetRide.Outcome.NotFound(var id) ->
                     throw ApiProblem.notFound("Ride " + id.value() + " not found.");
-            case GetRide.Outcome.Forbidden ignored ->
+            case GetRide.Outcome.Forbidden _ ->
                     throw ApiProblem.forbidden("You are not allowed to view this ride.");
         }
     }
@@ -98,9 +98,9 @@ public final class RideHandlers {
 
         switch (outcome) {
             case ListRides.Outcome.Listed(var page) -> ctx.status(HttpStatus.OK).json(pageBody(page));
-            case ListRides.Outcome.Forbidden ignored ->
+            case ListRides.Outcome.Forbidden _ ->
                     throw ApiProblem.forbidden("You are only allowed to list your own rides.");
-            case ListRides.Outcome.InvalidCursor ignored ->
+            case ListRides.Outcome.InvalidCursor _ ->
                     throw ApiProblem.validation("cursor", "invalid pagination cursor");
         }
     }
@@ -112,7 +112,7 @@ public final class RideHandlers {
                     .json(RideResponse.from(ride));
             case StartRide.Outcome.AlreadyStarted(var ride) ->
                     ctx.status(HttpStatus.OK).json(RideResponse.from(ride));
-            case StartRide.Outcome.IdempotencyKeyReused ignored -> throw ApiProblem.idempotencyKeyReused();
+            case StartRide.Outcome.IdempotencyKeyReused _ -> throw ApiProblem.idempotencyKeyReused();
             case StartRide.Outcome.ReservationNotFound(var resId) ->
                     throw ApiProblem.notFound("Reservation " + resId.value() + " not found.");
             case StartRide.Outcome.ReservationForbidden(var resId) ->
@@ -126,7 +126,7 @@ public final class RideHandlers {
                     throw ApiProblem.vehicleNotAvailable(vehicleId, currentState);
             case StartRide.Outcome.ActiveRideExists(var userId, var existingRideId) ->
                     throw ApiProblem.activeRideExists(userId, existingRideId);
-            case StartRide.Outcome.ConcurrentConflict ignored ->
+            case StartRide.Outcome.ConcurrentConflict _ ->
                     throw ApiProblem.concurrentUpdate("Concurrent update while starting ride; retry.");
             case StartRide.Outcome.DependencyUnavailable(var service) ->
                     throw ApiProblem.dependencyUnavailable(service);
@@ -154,15 +154,15 @@ public final class RideHandlers {
                     ctx.status(HttpStatus.OK).json(RideResponse.from(ride));
             case FinishRide.Outcome.NotFound(var rideId) ->
                     throw ApiProblem.notFound("Ride " + rideId.value() + " not found.");
-            case FinishRide.Outcome.Forbidden ignored ->
+            case FinishRide.Outcome.Forbidden _ ->
                     throw ApiProblem.forbidden("You are not allowed to finish this ride.");
             case FinishRide.Outcome.InvalidDestinationZone(var zoneId) ->
                     throw ApiProblem.validation("destinationZoneId", "Unknown zone: " + zoneId.value());
             case FinishRide.Outcome.InvalidStateTransition(var currentState) ->
                     throw ApiProblem.invalidStateTransition(
                             currentState, "FINISH", "Ride cannot be finished from state " + currentState);
-            case FinishRide.Outcome.IdempotencyKeyReused ignored -> throw ApiProblem.idempotencyKeyReused();
-            case FinishRide.Outcome.ConcurrentConflict ignored ->
+            case FinishRide.Outcome.IdempotencyKeyReused _ -> throw ApiProblem.idempotencyKeyReused();
+            case FinishRide.Outcome.ConcurrentConflict _ ->
                     throw ApiProblem.concurrentUpdate("Concurrent update while finishing ride; retry.");
             case FinishRide.Outcome.DependencyUnavailable(var service) ->
                     throw ApiProblem.dependencyUnavailable(service);

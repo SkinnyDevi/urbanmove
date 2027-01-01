@@ -85,17 +85,17 @@ public final class HealthCheckHandler implements Handler {
         try {
             ProbeResult result = future.get(remainingNanos, TimeUnit.NANOSECONDS);
             return result != null ? result : new ProbeResult.Down("Health check returned null");
-        } catch (TimeoutException e) {
+        } catch (TimeoutException _) {
             future.cancel(true);
             return new ProbeResult.Down("Timed out after " + totalTimeout.toMillis() + " ms");
-        } catch (CancellationException e) {
+        } catch (CancellationException _) {
             return new ProbeResult.Down("Cancelled");
         } catch (ExecutionException e) {
             Throwable cause = e.getCause() != null ? e.getCause() : e;
             String message = cause.getMessage();
             return new ProbeResult.Down(
                     message == null || message.isBlank() ? cause.getClass().getSimpleName() : message);
-        } catch (InterruptedException e) {
+        } catch (InterruptedException _) {
             future.cancel(true);
             Thread.currentThread().interrupt();
             return new ProbeResult.Down("Interrupted while waiting for health check");

@@ -33,7 +33,7 @@ final class RideCursor {
             if (SORT_KEY_PATTERN.matcher(sortKey).matches() && encode(sortKey).equals(cursor)) {
                 return Optional.of(sortKey);
             }
-        } catch (IllegalArgumentException ignored) {
+        } catch (IllegalArgumentException _) {
             // Cursor mal formado.
         }
         return Optional.empty();

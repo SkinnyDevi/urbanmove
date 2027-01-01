@@ -44,7 +44,7 @@ final class TimedExchange {
                 http.sendAsync(request, HttpResponse.BodyHandlers.ofString());
         try {
             return exchange.get(limit.toNanos(), TimeUnit.NANOSECONDS);
-        } catch (TimeoutException e) {
+        } catch (TimeoutException _) {
             exchange.cancel(true);
             throw new HttpTimeoutException("request timed out after " + limit.toMillis() + " ms");
         } catch (InterruptedException e) {

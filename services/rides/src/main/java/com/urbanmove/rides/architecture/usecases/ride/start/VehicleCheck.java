@@ -19,9 +19,9 @@ final class VehicleCheck {
 
     Verdict check(VehicleId vehicleId, boolean holdsReservation) {
         return switch (availability.checkVehicle(vehicleId)) {
-            case AvailabilityCatalog.VehicleCheckResult.NotFound ignored ->
+            case AvailabilityCatalog.VehicleCheckResult.NotFound _ ->
                     new Refused(new StartRide.Outcome.VehicleNotFound(vehicleId));
-            case AvailabilityCatalog.VehicleCheckResult.Unavailable ignored ->
+            case AvailabilityCatalog.VehicleCheckResult.Unavailable _ ->
                     new Refused(new StartRide.Outcome.DependencyUnavailable("availability"));
             case AvailabilityCatalog.VehicleCheckResult.NotAvailable(var state) -> inState(vehicleId, state);
             case AvailabilityCatalog.VehicleCheckResult.Usable(var state, var type, var zoneId) ->

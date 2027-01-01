@@ -33,7 +33,7 @@ public final class HttpReservationsCatalog implements ReservationsCatalog {
     @Override
     public ReservationLookupResult getReservation(ReservationId reservationId) {
         return switch (client.get("/reservations/" + reservationId.value())) {
-            case HttpDependencyClient.Result.Unavailable ignored -> new ReservationLookupResult.Unavailable();
+            case HttpDependencyClient.Result.Unavailable _ -> new ReservationLookupResult.Unavailable();
             case HttpDependencyClient.Result.Received(int status, String body) -> {
                 if (status == 200) {
                     yield parseReservation(reservationId, body);
@@ -56,7 +56,7 @@ public final class HttpReservationsCatalog implements ReservationsCatalog {
     @Override
     public VehicleHoldLookupResult getVehicleHold(VehicleId vehicleId) {
         return switch (client.get("/reservations/vehicles/" + vehicleId.value() + "/hold")) {
-            case HttpDependencyClient.Result.Unavailable ignored -> new VehicleHoldLookupResult.Unavailable();
+            case HttpDependencyClient.Result.Unavailable _ -> new VehicleHoldLookupResult.Unavailable();
             case HttpDependencyClient.Result.Received(int status, String body) -> {
                 if (status == 200) {
                     yield parseHold(vehicleId, body);

@@ -24,7 +24,7 @@ public final class ListRidesUseCase implements ListRides {
         }
         return switch (reader.list(searchFor(human, query))) {
             case RideReader.ListOutcome.Listed(var page) -> new Outcome.Listed(page);
-            case RideReader.ListOutcome.InvalidCursor ignored -> new Outcome.InvalidCursor();
+            case RideReader.ListOutcome.InvalidCursor _ -> new Outcome.InvalidCursor();
         };
     }
 

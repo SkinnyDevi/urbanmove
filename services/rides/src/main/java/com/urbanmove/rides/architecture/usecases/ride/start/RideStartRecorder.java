@@ -35,12 +35,12 @@ final class RideStartRecorder {
     /** Vacío si la petición no se ha aplicado todavía. */
     Optional<StartRide.Outcome> replayOf(IdempotentRequest request) {
         return switch (idempotency.verdictOn(request)) {
-            case IdempotencyCheck.Verdict.New ignored -> Optional.empty();
+            case IdempotencyCheck.Verdict.New _ -> Optional.empty();
             case IdempotencyCheck.Verdict.Repeated(var ride) ->
                     Optional.of(new StartRide.Outcome.AlreadyStarted(ride));
-            case IdempotencyCheck.Verdict.Unresolved ignored ->
+            case IdempotencyCheck.Verdict.Unresolved _ ->
                     Optional.of(new StartRide.Outcome.ConcurrentConflict());
-            case IdempotencyCheck.Verdict.KeyReused ignored ->
+            case IdempotencyCheck.Verdict.KeyReused _ ->
                     Optional.of(new StartRide.Outcome.IdempotencyKeyReused());
         };
     }
@@ -51,13 +51,13 @@ final class RideStartRecorder {
             List<EventDispatcher.OutgoingEvent> outgoing,
             Instant now) {
         return switch (writer.start(ride, request.key(), request.recordFor(ride.rideId()), outgoing, now)) {
-            case RideWriter.StartOutcome.Created ignored -> started(ride, outgoing);
-            case RideWriter.StartOutcome.IdempotencyKeyConflict ignored ->
+            case RideWriter.StartOutcome.Created _ -> started(ride, outgoing);
+            case RideWriter.StartOutcome.IdempotencyKeyConflict _ ->
                     replayOf(request).orElseGet(StartRide.Outcome.ConcurrentConflict::new);
-            case RideWriter.StartOutcome.UserRideConflict ignored ->
+            case RideWriter.StartOutcome.UserRideConflict _ ->
                     new StartRide.Outcome.ActiveRideExists(ride.userId(), activeRideOf(ride.userId()));
-            case RideWriter.StartOutcome.VehicleRideConflict ignored -> inUse(ride.vehicleId());
-            case RideWriter.StartOutcome.ConcurrentConflict ignored ->
+            case RideWriter.StartOutcome.VehicleRideConflict _ -> inUse(ride.vehicleId());
+            case RideWriter.StartOutcome.ConcurrentConflict _ ->
                     replayOf(request).orElseGet(() -> heldLocks(ride));
         };
     }

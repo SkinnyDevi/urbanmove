@@ -37,7 +37,7 @@ public final class RideItems {
     public static Map<String, AttributeValue> toItem(Ride ride) {
         Map<String, AttributeValue> item = commonAttributes(ride);
         switch (ride) {
-            case ActiveRide ignored -> putActiveAttributes(item, ride);
+            case ActiveRide _ -> putActiveAttributes(item, ride);
             case FinishedRide finished -> putFinishedAttributes(item, finished);
         }
         return item;

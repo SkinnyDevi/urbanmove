@@ -160,7 +160,7 @@ final class HealthCheckHandlerTest {
                 try {
                     Thread.sleep(sleepDuration);
                     return new ProbeResult.Up();
-                } catch (InterruptedException e) {
+                } catch (InterruptedException _) {
                     Thread.currentThread().interrupt();
                     return new ProbeResult.Down("Interrupted");
                 }

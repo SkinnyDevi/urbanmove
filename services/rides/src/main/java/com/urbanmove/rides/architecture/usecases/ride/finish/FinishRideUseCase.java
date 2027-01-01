@@ -68,26 +68,26 @@ public final class FinishRideUseCase implements FinishRide {
 
     private Outcome finishNew(Caller.Human human, Command command, IdempotentRequest request) {
         return switch (reader.findById(command.rideId())) {
-            case Lookup.NotFound<Ride> ignored -> new Outcome.NotFound(command.rideId());
+            case Lookup.NotFound<Ride> _ -> new Outcome.NotFound(command.rideId());
             case Lookup.Found<Ride>(var ride) when !canFinish(human, ride) -> new Outcome.Forbidden();
-            case Lookup.Found<Ride>(FinishedRide ignored) -> new Outcome.InvalidStateTransition("FINISHED");
+            case Lookup.Found<Ride>(FinishedRide _) -> new Outcome.InvalidStateTransition("FINISHED");
             case Lookup.Found<Ride>(var ride) -> finishAtDestination(ride, command, request);
         };
     }
 
     private Outcome finishAtDestination(Ride current, Command command, IdempotentRequest request) {
         return switch (zones.checkZone(command.destinationZoneId())) {
-            case ZonesCatalog.ZoneLookupResult.Exists ignored -> transition(current, command, request);
-            case ZonesCatalog.ZoneLookupResult.NotFound ignored ->
+            case ZonesCatalog.ZoneLookupResult.Exists _ -> transition(current, command, request);
+            case ZonesCatalog.ZoneLookupResult.NotFound _ ->
                     new Outcome.InvalidDestinationZone(command.destinationZoneId());
-            case ZonesCatalog.ZoneLookupResult.Unavailable ignored -> new Outcome.DependencyUnavailable("zones");
+            case ZonesCatalog.ZoneLookupResult.Unavailable _ -> new Outcome.DependencyUnavailable("zones");
         };
     }
 
     private Outcome transition(Ride current, Command command, IdempotentRequest request) {
         Instant now = clock.instant();
         return switch (current.finish(command.destinationZoneId(), command.distanceKm(), now, pricingStrategy)) {
-            case TransitionResult.Rejected<RideChange<FinishedRide>, Ride.Action> ignored ->
+            case TransitionResult.Rejected<RideChange<FinishedRide>, Ride.Action> _ ->
                     new Outcome.InvalidStateTransition("FINISHED");
             case TransitionResult.Transitioned<RideChange<FinishedRide>, Ride.Action>(var change) -> {
                 var outgoing = OutgoingEvents.wrap(change.events(), command.correlationId(), uuidGenerator);

@@ -22,8 +22,8 @@ public final class HttpZonesCatalog implements ZonesCatalog {
     @Override
     public ZoneLookupResult checkZone(ZoneId zoneId) {
         return switch (client.get("/zones/" + zoneId.value())) {
-            case HttpDependencyClient.Result.Unavailable ignored -> new ZoneLookupResult.Unavailable();
-            case HttpDependencyClient.Result.Received(int status, String ignored) -> {
+            case HttpDependencyClient.Result.Unavailable _ -> new ZoneLookupResult.Unavailable();
+            case HttpDependencyClient.Result.Received(int status, String _) -> {
                 if (status == 200) {
                     yield new ZoneLookupResult.Exists();
                 }

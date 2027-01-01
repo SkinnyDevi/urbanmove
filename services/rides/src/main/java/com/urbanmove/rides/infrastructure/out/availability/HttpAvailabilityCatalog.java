@@ -32,7 +32,7 @@ public final class HttpAvailabilityCatalog implements AvailabilityCatalog {
     @Override
     public VehicleCheckResult checkVehicle(VehicleId vehicleId) {
         return switch (client.get("/availability/vehicles/" + vehicleId.value())) {
-            case HttpDependencyClient.Result.Unavailable ignored -> new VehicleCheckResult.Unavailable();
+            case HttpDependencyClient.Result.Unavailable _ -> new VehicleCheckResult.Unavailable();
             case HttpDependencyClient.Result.Received(int status, String body) -> {
                 if (status == 200) {
                     yield parseBody(vehicleId, body);

@@ -25,11 +25,11 @@ final class ReservationCheck {
 
     private Verdict named(UserId userId, VehicleId vehicleId, ReservationId requestedId) {
         return switch (reservations.getReservation(requestedId)) {
-            case ReservationsCatalog.ReservationLookupResult.NotFound ignored ->
+            case ReservationsCatalog.ReservationLookupResult.NotFound _ ->
                     new Refused(new StartRide.Outcome.ReservationNotFound(requestedId));
-            case ReservationsCatalog.ReservationLookupResult.Forbidden ignored ->
+            case ReservationsCatalog.ReservationLookupResult.Forbidden _ ->
                     new Refused(new StartRide.Outcome.ReservationForbidden(requestedId));
-            case ReservationsCatalog.ReservationLookupResult.Unavailable ignored ->
+            case ReservationsCatalog.ReservationLookupResult.Unavailable _ ->
                     new Refused(new StartRide.Outcome.DependencyUnavailable("reservations"));
             case ReservationsCatalog.ReservationLookupResult.Found found ->
                     usable(userId, vehicleId, requestedId, found);
@@ -55,13 +55,13 @@ final class ReservationCheck {
 
     private Verdict held(VehicleId vehicleId) {
         return switch (reservations.getVehicleHold(vehicleId)) {
-            case ReservationsCatalog.VehicleHoldLookupResult.Unavailable ignored ->
+            case ReservationsCatalog.VehicleHoldLookupResult.Unavailable _ ->
                     new Refused(new StartRide.Outcome.DependencyUnavailable("reservations"));
-            case ReservationsCatalog.VehicleHoldLookupResult.HeldByAnother ignored -> new Refused(
+            case ReservationsCatalog.VehicleHoldLookupResult.HeldByAnother _ -> new Refused(
                     new StartRide.Outcome.VehicleNotAvailable(vehicleId, Optional.of(VehicleState.RESERVED)));
             case ReservationsCatalog.VehicleHoldLookupResult.HeldByRequester(var ownReservationId) ->
                     new Passed(Optional.of(ownReservationId));
-            case ReservationsCatalog.VehicleHoldLookupResult.Free ignored -> new Passed(Optional.empty());
+            case ReservationsCatalog.VehicleHoldLookupResult.Free _ -> new Passed(Optional.empty());
         };
     }
 

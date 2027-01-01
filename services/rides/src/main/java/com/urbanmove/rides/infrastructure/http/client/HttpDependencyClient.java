@@ -114,7 +114,7 @@ public final class HttpDependencyClient {
                     .addKeyValue("reason", e.getMessage())
                     .log("Dependency call failed due to I/O error");
             return new Attempt.Retryable(problem);
-        } catch (InterruptedException e) {
+        } catch (InterruptedException _) {
             Thread.currentThread().interrupt();
             warn(path).log("Dependency call interrupted");
             return new Attempt.Settled(new Result.Unavailable());
@@ -142,7 +142,7 @@ public final class HttpDependencyClient {
         try {
             Thread.sleep(sleepMs);
             return true;
-        } catch (InterruptedException e) {
+        } catch (InterruptedException _) {
             Thread.currentThread().interrupt();
             return false;
         }

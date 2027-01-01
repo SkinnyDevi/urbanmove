@@ -86,7 +86,7 @@ public final class DynamoRideWriter implements RideWriter {
         try {
             transactions.execute(items);
             return new StartOutcome.Created();
-        } catch (TransactionInProgressException e) {
+        } catch (TransactionInProgressException _) {
             return new StartOutcome.ConcurrentConflict();
         } catch (TransactionCanceledException e) {
             return startFailure(e);
@@ -112,7 +112,7 @@ public final class DynamoRideWriter implements RideWriter {
         try {
             transactions.execute(items);
             return new FinishOutcome.Finished();
-        } catch (TransactionInProgressException e) {
+        } catch (TransactionInProgressException _) {
             return new FinishOutcome.ConcurrentConflict();
         } catch (TransactionCanceledException e) {
             return finishFailure(e);

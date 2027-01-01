@@ -103,8 +103,8 @@ public final class EventEnvelopes {
 
     private static String eventType(DomainEvent event) {
         return switch (event) {
-            case DomainEvent.RideStarted ignored -> "RideStarted";
-            case DomainEvent.RideFinished ignored -> "RideFinished";
+            case DomainEvent.RideStarted _ -> "RideStarted";
+            case DomainEvent.RideFinished _ -> "RideFinished";
         };
     }
 
