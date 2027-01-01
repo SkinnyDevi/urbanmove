@@ -70,7 +70,7 @@ docker compose exec localstack awslocal logs filter-log-events --log-group-name 
 
 **AWS (Terraform, bloque D):**
 
-- `aws_lambda_function` con `runtime = "java21"`, `handler = "com.urbanmove.maintenancedetection.interfaces.MaintenanceDetectionHandler::handleRequest"`, `memory_size = 256`, `timeout = 30` y `role = data.aws_iam_role.lab_role.arn` (no se puede crear un rol en AWS Academy).
+- `aws_lambda_function` con `runtime = "java25"`, `handler = "com.urbanmove.maintenancedetection.interfaces.MaintenanceDetectionHandler::handleRequest"`, `memory_size = 256`, `timeout = 30` y `role = data.aws_iam_role.lab_role.arn` (no se puede crear un rol en AWS Academy).
 - Variables `MAINTENANCE_URL` (URL de maintenance en ECS) y `JWT_SECRET` (desde una variable de Terraform, nunca escrita en el repositorio).
 - `aws_lambda_event_source_mapping` desde `maintenance-detection-queue`, con `batch_size = 5` y `function_response_types = ["ReportBatchItemFailures"]`.
 - La cola necesita `visibility_timeout_seconds >= 30` (el timeout de la función) y su redrive a `maintenance-detection-dlq` con `maxReceiveCount = 3`.

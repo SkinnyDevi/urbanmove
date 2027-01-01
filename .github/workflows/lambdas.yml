@@ -33,7 +33,7 @@ jobs:
       modules: ${{ steps.filter.outputs.modules }}
       has_modules: ${{ steps.filter.outputs.has_modules }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -121,12 +121,12 @@ jobs:
       matrix:
         lambda: ${{ fromJson(needs.detect.outputs.modules) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '25'
           cache: maven
           cache-dependency-path: lambdas/**/pom.xml
 
@@ -141,7 +141,7 @@ jobs:
 
       - name: Upload test reports on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: lambda-${{ matrix.lambda }}-surefire
           path: lambdas/${{ matrix.lambda }}/target/surefire-reports
