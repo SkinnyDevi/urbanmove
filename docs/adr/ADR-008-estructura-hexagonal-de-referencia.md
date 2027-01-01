@@ -135,8 +135,9 @@ architecture/
 │       └── events/       EventDispatcher
 └── usecases/             IdempotencyCheck, IdempotentRequest, OutgoingEvents
     ├── reservation/      GetReservationUseCase, ListReservationsUseCase, GetVehicleHoldUseCase, InlineExpiration
-    │   ├── create/       CreateReservationUseCase, HeldLocks, VehicleCheck, ReservationDraft, ReservationRecorder
-    │   └── cancel/       CancelReservationUseCase, CancellationRecorder, CancellationRefusal
+    │   ├── create/       CreateReservationUseCase, CreationReplay, HeldLocks, VehicleCheck, ReservationDraft,
+    │   │             ReservationRecorder
+    │   └── cancel/       CancelReservationUseCase, CancellationReplay, CancellationRecorder, CancellationRefusal
     ├── expiration/       ExpireReservationsUseCase, CandidateExpiration, ExpirationSweep, SweepBudget
     └── events/           ApplyRideFinishedUseCase
         └── started/      ApplyRideStartedUseCase, RideStartedContext, RideStartedContextLoader, RideMarkers,

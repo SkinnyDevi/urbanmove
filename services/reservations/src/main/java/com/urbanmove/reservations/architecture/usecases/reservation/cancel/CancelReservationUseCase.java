@@ -32,6 +32,7 @@ public final class CancelReservationUseCase implements CancelReservation {
     public static final String OPERATION = "CANCEL_RESERVATION";
 
     private final ReservationReader reader;
+    private final CancellationReplay replay;
     private final CancellationRefusal refusal;
     private final CancellationRecorder recorder;
     private final Supplier<UUID> eventIds;
@@ -56,11 +57,10 @@ public final class CancelReservationUseCase implements CancelReservation {
                         Objects.requireNonNull(events, "events"),
                         eventIds),
                 clock);
+        this.replay = new CancellationReplay(new IdempotencyCheck(
+                Objects.requireNonNull(idempotencyStore, "idempotencyStore"), reader, clock));
         this.recorder = new CancellationRecorder(
-                new IdempotencyCheck(Objects.requireNonNull(idempotencyStore, "idempotencyStore"), reader, clock),
-                refusal,
-                Objects.requireNonNull(writer, "writer"),
-                events);
+                replay, refusal, Objects.requireNonNull(writer, "writer"), events);
     }
 
     @Override
@@ -74,7 +74,7 @@ public final class CancelReservationUseCase implements CancelReservation {
                 human.userId().value(),
                 command.reservationId().value(),
                 command.reason().map(CancellationReason::value).orElse(""));
-        return recorder.replayOf(request).orElseGet(() -> cancelNew(human.userId(), command, request));
+        return replay.of(request).orElseGet(() -> cancelNew(human.userId(), command, request));
     }
 
     private Result cancelNew(UserId userId, Command command, IdempotentRequest request) {

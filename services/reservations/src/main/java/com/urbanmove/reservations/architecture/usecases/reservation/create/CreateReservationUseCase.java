@@ -26,6 +26,7 @@ public final class CreateReservationUseCase implements CreateReservation {
     public static final String OPERATION = "CREATE_RESERVATION";
 
     private final HeldLocks locks;
+    private final CreationReplay replay;
     private final VehicleCheck vehicleCheck;
     private final ReservationRecorder recorder;
     private final Supplier<ReservationId> reservationIds;
@@ -49,11 +50,12 @@ public final class CreateReservationUseCase implements CreateReservation {
                         Objects.requireNonNull(expirationWriter, "expirationWriter"),
                         Objects.requireNonNull(events, "events"),
                         Objects.requireNonNull(eventIds, "eventIds")));
+        this.replay = new CreationReplay(new IdempotencyCheck(
+                Objects.requireNonNull(idempotencyStore, "idempotencyStore"),
+                reader,
+                Objects.requireNonNull(clock, "clock")));
         this.recorder = new ReservationRecorder(
-                new IdempotencyCheck(
-                        Objects.requireNonNull(idempotencyStore, "idempotencyStore"),
-                        reader,
-                        Objects.requireNonNull(clock, "clock")),
+                replay,
                 locks,
                 Objects.requireNonNull(writer, "writer"),
                 events,
@@ -73,7 +75,7 @@ public final class CreateReservationUseCase implements CreateReservation {
         IdempotentRequest request = IdempotentRequest.of(
                 command.idempotencyKey(), OPERATION, human.userId().value(), command.vehicleId().value());
         // La clave se lee antes de llamar a availability.
-        return recorder.replayOf(request).orElseGet(() -> createNew(human.userId(), command, request));
+        return replay.of(request).orElseGet(() -> createNew(human.userId(), command, request));
     }
 
     private Result createNew(UserId userId, Command command, IdempotentRequest request) {
