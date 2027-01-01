@@ -712,4 +712,43 @@ final class ReservationUseCasesTest {
             assertEquals(Optional.of(resId), adminHold.reservationId());
         }
     }
+
+    /** La huella guardada no puede cambiar de formato: las claves ya persistidas deben seguir reconociéndose. */
+    @Nested
+    class StoredFingerprintTests {
+
+        @Test
+        void createStoresUserAndVehicleSeparatedByColon() {
+            UUID key = UUID.randomUUID();
+            createUseCase.execute(new CreateReservation.Command(CALLER_A, VEH_1, key, UUID.randomUUID()));
+
+            assertEquals(
+                    new Lookup.Found<>(new IdempotencyStore.IdempotencyRecord(
+                            "CREATE_RESERVATION",
+                            USER_A.value() + ":veh-0001",
+                            new ReservationId("res-1"))),
+                    store.find(key));
+        }
+
+        @Test
+        void cancelStoresUserReservationAndReasonSeparatedByColon() {
+            assertEquals(USER_A.value() + ":res-1:Cambio: otro plan", fingerprintOfCancel(Optional.of("Cambio: otro plan")));
+        }
+
+        @Test
+        void cancelWithoutReasonKeepsTheTrailingColon() {
+            assertEquals(USER_A.value() + ":res-1:", fingerprintOfCancel(Optional.empty()));
+        }
+
+        private String fingerprintOfCancel(Optional<String> reason) {
+            createUseCase.execute(new CreateReservation.Command(CALLER_A, VEH_1, UUID.randomUUID(), UUID.randomUUID()));
+            UUID key = UUID.randomUUID();
+            cancelUseCase.execute(new CancelReservation.Command(
+                    CALLER_A, new ReservationId("res-1"), reason.map(CancellationReason::new), key, UUID.randomUUID()));
+            var found = assertInstanceOf(Lookup.Found.class, store.find(key));
+            var stored = assertInstanceOf(IdempotencyStore.IdempotencyRecord.class, found.value());
+            assertEquals("CANCEL_RESERVATION", stored.operation());
+            return stored.fingerprint();
+        }
+    }
 }
