@@ -332,7 +332,7 @@ final class ArchitectureBoundariesTest {
     }
 
     private static boolean isAllowedOutboxCoupling(String rel, String imported) {
-        if ("infrastructure/out/persistence/DynamoReservationWriter.java".equals(rel)
+        if ("infrastructure/out/persistence/transaction/TransactionItems.java".equals(rel)
                 && (imported.equals(BASE_PACKAGE + ".infrastructure.out.events.EventEnvelopes")
                         || imported.startsWith(BASE_PACKAGE + ".infrastructure.out.events.EventEnvelopes."))) {
             return true;

@@ -1,9 +1,10 @@
 package com.urbanmove.reservations.infrastructure.out.persistence;
 
-import static com.urbanmove.reservations.infrastructure.out.persistence.ReservationItems.s;
 import static com.urbanmove.reservations.infrastructure.out.persistence.ReservationsTable.PK;
+import static com.urbanmove.reservations.infrastructure.out.persistence.item.AttributeValues.s;
 
 import com.urbanmove.reservations.architecture.ports.out.persistence.ProcessedEvents;
+import com.urbanmove.reservations.infrastructure.out.persistence.item.RideItems;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Objects;
@@ -36,10 +37,10 @@ public final class DynamoProcessedEvents implements ProcessedEvents {
     public MarkOutcome markProcessed(UUID eventId, String eventType, Instant processedAt) {
         try {
             dynamo.putItem(r -> r.tableName(table)
-                    .item(ReservationItems.processedEventItem(eventId, eventType, processedAt))
+                    .item(RideItems.processedEventItem(eventId, eventType, processedAt))
                     .conditionExpression("attribute_not_exists(" + PK + ")"));
             return MarkOutcome.MARKED;
-        } catch (ConditionalCheckFailedException duplicate) {
+        } catch (ConditionalCheckFailedException _) {
             return MarkOutcome.DUPLICATE;
         }
     }

@@ -1,5 +1,14 @@
 package com.urbanmove.reservations.infrastructure.out.persistence;
 
+import static com.urbanmove.reservations.infrastructure.out.persistence.PersistenceStubs.EXP;
+import static com.urbanmove.reservations.infrastructure.out.persistence.PersistenceStubs.T0;
+import static com.urbanmove.reservations.infrastructure.out.persistence.PersistenceStubs.describe;
+import static com.urbanmove.reservations.infrastructure.out.persistence.PersistenceStubs.outgoing;
+import static com.urbanmove.reservations.infrastructure.out.persistence.PersistenceStubs.reservationWriter;
+import static com.urbanmove.reservations.infrastructure.out.persistence.PersistenceStubs.sampleActive;
+import static com.urbanmove.reservations.infrastructure.out.persistence.PersistenceStubs.stubDynamo;
+import static com.urbanmove.reservations.infrastructure.out.persistence.PersistenceStubs.stubFailing;
+import static com.urbanmove.reservations.infrastructure.out.persistence.PersistenceStubs.txCanceled;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -7,60 +16,32 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.urbanmove.reservations.architecture.model.reservation.ReservationId;
-import com.urbanmove.reservations.architecture.model.reservation.RideId;
-import com.urbanmove.reservations.architecture.model.reservation.UserId;
-import com.urbanmove.reservations.architecture.model.reservation.ZoneId;
 import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ActiveReservation;
 import com.urbanmove.reservations.architecture.model.reservation.lifecycle.CancelledReservation;
 import com.urbanmove.reservations.architecture.model.reservation.lifecycle.DomainEvent;
-import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ExpiredReservation;
 import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ReservationDetails;
 import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ReservationWindow;
-import com.urbanmove.reservations.architecture.model.vehicle.VehicleId;
-import com.urbanmove.reservations.architecture.model.vehicle.VehicleType;
 import com.urbanmove.reservations.architecture.ports.out.events.EventDispatcher;
 import com.urbanmove.reservations.architecture.ports.out.persistence.IdempotencyStore;
 import com.urbanmove.reservations.architecture.ports.out.persistence.ReservationWriter;
-import com.urbanmove.reservations.architecture.ports.out.persistence.expiration.ExpirationWriter;
-import com.urbanmove.reservations.architecture.ports.out.persistence.ride.RideEventWriter;
-import com.urbanmove.reservations.architecture.ports.out.persistence.ride.RideStartedPlan;
-import com.urbanmove.reservations.architecture.usecases.expiration.SweepBudget;
-import com.urbanmove.reservations.infrastructure.aws.AwsClients;
-import com.urbanmove.reservations.infrastructure.out.events.EventEnvelopes;
-import java.lang.reflect.Proxy;
-import java.time.Duration;
-import java.time.Instant;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
-import java.util.Queue;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
-import software.amazon.awssdk.services.dynamodb.model.CancellationReason;
+import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 import software.amazon.awssdk.services.dynamodb.model.IdempotentParameterMismatchException;
-import software.amazon.awssdk.services.dynamodb.model.QueryRequest;
-import software.amazon.awssdk.services.dynamodb.model.QueryResponse;
 import software.amazon.awssdk.services.dynamodb.model.TransactWriteItemsRequest;
 import software.amazon.awssdk.services.dynamodb.model.TransactWriteItemsResponse;
-import software.amazon.awssdk.services.dynamodb.model.TransactionCanceledException;
 import software.amazon.awssdk.services.dynamodb.model.TransactionInProgressException;
-import software.amazon.awssdk.services.dynamodb.model.UpdateItemRequest;
-import software.amazon.awssdk.services.dynamodb.model.UpdateItemResponse;
 
-/** Tests unitarios de `DynamoReservationWriter`: prioridades de índices, reintentos y respaldo de RideFinished. */
+/** Tests unitarios de `DynamoReservationWriter`: orden de los ítems, prioridades de índices y reintentos. */
 final class DynamoReservationWriterTest {
-
-    private static final Instant T0 = Instant.parse("2026-11-15T09:00:00.000Z");
-    private static final Instant EXP = Instant.parse("2026-11-15T09:15:00.000Z");
-    private static final EventEnvelopes ENVELOPES = new EventEnvelopes(new ObjectMapper());
 
     @Test
     void createPrioritizesIdempotencyOverVehicleRideOverVehicleHoldOverUserHold() {
@@ -73,65 +54,39 @@ final class DynamoReservationWriterTest {
                 new DomainEvent.VehicleReserved(active.details(), T0)));
 
         // Fallan 1 y 4 a la vez -> debe ganar 4 (IdempotencyKeyConflict)
-        DynamoReservationWriter writer = writerReturning(txCanceled("None", "ConditionalCheckFailed", "None", "None", "ConditionalCheckFailed", "None"));
+        ReservationWriter writer = reservationWriter(stubFailing(txCanceled("None", "ConditionalCheckFailed", "None", "None", "ConditionalCheckFailed", "None")));
         assertInstanceOf(
                 ReservationWriter.CreateOutcome.IdempotencyKeyConflict.class,
                 writer.create(active, UUID.randomUUID(), record, events, T0));
 
         // Fallan 3 y 1 -> gana 3 (VehicleInUseConflict)
-        writer = writerReturning(txCanceled("None", "ConditionalCheckFailed", "None", "ConditionalCheckFailed", "None", "None"));
+        writer = reservationWriter(stubFailing(txCanceled("None", "ConditionalCheckFailed", "None", "ConditionalCheckFailed", "None", "None")));
         assertInstanceOf(
                 ReservationWriter.CreateOutcome.VehicleInUseConflict.class,
                 writer.create(active, UUID.randomUUID(), record, events, T0));
 
         // Fallan 1 y 2 -> gana 1 (VehicleHoldConflict)
-        writer = writerReturning(txCanceled("None", "ConditionalCheckFailed", "ConditionalCheckFailed", "None", "None", "None"));
+        writer = reservationWriter(stubFailing(txCanceled("None", "ConditionalCheckFailed", "ConditionalCheckFailed", "None", "None", "None")));
         assertInstanceOf(
                 ReservationWriter.CreateOutcome.VehicleHoldConflict.class,
                 writer.create(active, UUID.randomUUID(), record, events, T0));
 
         // Falla 2 -> UserHoldConflict
-        writer = writerReturning(txCanceled("None", "None", "ConditionalCheckFailed", "None", "None", "None"));
+        writer = reservationWriter(stubFailing(txCanceled("None", "None", "ConditionalCheckFailed", "None", "None", "None")));
         assertInstanceOf(
                 ReservationWriter.CreateOutcome.UserHoldConflict.class,
                 writer.create(active, UUID.randomUUID(), record, events, T0));
     }
 
     @Test
-    void expireDistinguishesAlreadyClosedFromBrokenHoldInvariant() {
-        ExpiredReservation expired = new ExpiredReservation(
-                new ReservationDetails(
-                        new ReservationId("res-1"), new VehicleId("veh-1"), VehicleType.SCOOTER, new UserId("usr-1"), new ZoneId("tafira"),
-                        new ReservationWindow(T0, EXP), UUID.randomUUID()),
-                2L, EXP);
-        List<EventDispatcher.OutgoingEvent> events = List.of(new EventDispatcher.OutgoingEvent(
-                UUID.randomUUID(),
-                expired.originCorrelationId(),
-                new DomainEvent.ReservationExpired(expired.details(), EXP, EXP)));
-
-        // Índice 0 -> AlreadyClosedOrModified
-        assertInstanceOf(
-                ExpirationWriter.ExpireOutcome.AlreadyClosedOrModified.class,
-                writerReturning(txCanceled("ConditionalCheckFailed", "None", "None", "None"))
-                        .expire(expired, 1L, events));
-
-        // Índice 0 OK, índice 1 falla -> BrokenHoldInvariant
-        assertInstanceOf(
-                ExpirationWriter.ExpireOutcome.BrokenHoldInvariant.class,
-                writerReturning(txCanceled("None", "ConditionalCheckFailed", "None", "None"))
-                        .expire(expired, 1L, events));
-    }
-
-    @Test
-    void retriesTransactionConflictThreeTimesAndTranslatesOrRethrows() {
+    void retriesTransactionConflictThreeTimesAndTranslatesIt() {
         AtomicInteger calls = new AtomicInteger();
         AtomicInteger sleeps = new AtomicInteger();
         DynamoDbClient stub = stubDynamo(req -> {
             calls.incrementAndGet();
             throw txCanceled("TransactionConflict", "None", "None", "None", "None", "None");
         });
-        DynamoReservationWriter writer =
-                new DynamoReservationWriter(stub, "urbanmove-reservations", ENVELOPES, 3, ms -> sleeps.incrementAndGet());
+        ReservationWriter writer = reservationWriter(stub, 3, ms -> sleeps.incrementAndGet());
 
         // En TX-CREATE tras 3 reintentos (4 intentos totales) devuelve ConcurrentConflict
         ActiveReservation active = sampleActive();
@@ -144,51 +99,6 @@ final class DynamoReservationWriterTest {
         assertInstanceOf(ReservationWriter.CreateOutcome.ConcurrentConflict.class, outcome);
         assertEquals(4, calls.get());
         assertEquals(3, sleeps.get());
-
-        // En TX-RIDE-STARTED tras agotar reintentos relanza TransactionCanceledException (sin ACK en SQS)
-        calls.set(0);
-        RideStartedPlan plan = new RideStartedPlan(
-                UUID.randomUUID(), T0, Optional.empty(), Optional.empty(), List.of());
-        assertThrows(TransactionCanceledException.class, () -> writer.applyRideStarted(plan));
-        assertEquals(4, calls.get());
-    }
-
-    @Test
-    void rideFinishedFallsBackToTombstoneWhenVehicleRideBelongsToAnotherRide() {
-        Queue<Object> responses = new ArrayDeque<>();
-        responses.add(txCanceled("None", "None", "ConditionalCheckFailed"));
-        responses.add(TransactWriteItemsResponse.builder().build());
-
-        AtomicInteger capturedSecondTxSize = new AtomicInteger();
-        DynamoDbClient stub = stubDynamo(req -> {
-            Object next = responses.remove();
-            if (next instanceof RuntimeException e) {
-                throw e;
-            }
-            capturedSecondTxSize.set(req.transactItems().size());
-            return (TransactWriteItemsResponse) next;
-        });
-
-        DynamoReservationWriter writer =
-                new DynamoReservationWriter(stub, "urbanmove-reservations", ENVELOPES, 3, ms -> {});
-        assertInstanceOf(
-                RideEventWriter.RideFinishedOutcome.MarkerOwnedByOtherRide.class,
-                writer.applyRideFinished(
-                        UUID.randomUUID(), new RideId("ride-1"), new VehicleId("veh-1"), T0, T0));
-
-        assertEquals(2, capturedSecondTxSize.get());
-
-        // Transacción completa sin conflicto -> MarkerReleasedOrAbsent
-        DynamoReservationWriter okWriter = new DynamoReservationWriter(
-                stubDynamo(req -> TransactWriteItemsResponse.builder().build()),
-                "urbanmove-reservations",
-                ENVELOPES,
-                3,
-                ms -> {});
-        assertInstanceOf(
-                RideEventWriter.RideFinishedOutcome.MarkerReleasedOrAbsent.class,
-                okWriter.applyRideFinished(
-                        UUID.randomUUID(), new RideId("ride-2"), new VehicleId("veh-2"), T0, T0));
     }
 
     @Test
@@ -211,8 +121,7 @@ final class DynamoReservationWriterTest {
             }
             return TransactWriteItemsResponse.builder().build();
         });
-        DynamoReservationWriter recoverWriter =
-                new DynamoReservationWriter(recoverInProgressStub, "urbanmove-reservations", ENVELOPES, 2, ms -> {});
+        ReservationWriter recoverWriter = reservationWriter(recoverInProgressStub, 2, ms -> {});
         assertInstanceOf(
                 ReservationWriter.CreateOutcome.Created.class,
                 recoverWriter.create(active, UUID.randomUUID(), record, List.of(), T0));
@@ -226,8 +135,7 @@ final class DynamoReservationWriterTest {
             exhaustedInProgressTokens.add(req.clientRequestToken());
             throw TransactionInProgressException.builder().message("still in progress").build();
         });
-        DynamoReservationWriter exhaustedInProgressWriter =
-                new DynamoReservationWriter(exhaustedInProgressStub, "urbanmove-reservations", ENVELOPES, 2, ms -> {});
+        ReservationWriter exhaustedInProgressWriter = reservationWriter(exhaustedInProgressStub, 2, ms -> {});
         assertInstanceOf(
                 ReservationWriter.CreateOutcome.ConcurrentConflict.class,
                 exhaustedInProgressWriter.create(active, UUID.randomUUID(), record, List.of(), T0));
@@ -240,8 +148,7 @@ final class DynamoReservationWriterTest {
             conflictTokens.add(req.clientRequestToken());
             throw txCanceled("TransactionConflict", "None", "None", "None", "None", "None");
         });
-        DynamoReservationWriter conflictWriter =
-                new DynamoReservationWriter(conflictStub, "urbanmove-reservations", ENVELOPES, 2, ms -> {});
+        ReservationWriter conflictWriter = reservationWriter(conflictStub, 2, ms -> {});
         assertInstanceOf(
                 ReservationWriter.CreateOutcome.ConcurrentConflict.class,
                 conflictWriter.create(active, UUID.randomUUID(), record, List.of(), T0));
@@ -254,89 +161,11 @@ final class DynamoReservationWriterTest {
             mismatchCalls.incrementAndGet();
             throw IdempotentParameterMismatchException.builder().message("mismatch").build();
         });
-        DynamoReservationWriter mismatchWriter =
-                new DynamoReservationWriter(mismatchStub, "urbanmove-reservations", ENVELOPES, 3, ms -> {});
+        ReservationWriter mismatchWriter = reservationWriter(mismatchStub, 3, ms -> {});
         assertThrows(
                 IdempotentParameterMismatchException.class,
                 () -> mismatchWriter.create(active, UUID.randomUUID(), record, List.of(), T0));
         assertEquals(1, mismatchCalls.get());
-    }
-
-    @Test
-    void sweepExpirationUsesZeroRetriesShortTimeoutsQuarantineAndWorstCaseBoundBelowLambdaTimeout() {
-        AtomicInteger txCalls = new AtomicInteger();
-        AtomicInteger sleeps = new AtomicInteger();
-        AtomicReference<Duration> txCallTimeout = new AtomicReference<>();
-        AtomicReference<UpdateItemRequest> quarantineRequest = new AtomicReference<>();
-        AtomicReference<QueryRequest> queryRequest = new AtomicReference<>();
-
-        DynamoDbClient stub = (DynamoDbClient) Proxy.newProxyInstance(
-                DynamoDbClient.class.getClassLoader(),
-                new Class<?>[] {DynamoDbClient.class},
-                (proxy, method, args) -> switch (method.getName()) {
-                    case "transactWriteItems" -> {
-                        TransactWriteItemsRequest req = (TransactWriteItemsRequest) args[0];
-                        txCalls.incrementAndGet();
-                        txCallTimeout.set(req.overrideConfiguration().flatMap(c -> c.apiCallTimeout()).orElse(null));
-                        throw txCanceled("TransactionConflict", "None", "None", "None");
-                    }
-                    case "updateItem" -> {
-                        quarantineRequest.set((UpdateItemRequest) args[0]);
-                        yield UpdateItemResponse.builder().build();
-                    }
-                    case "query" -> {
-                        queryRequest.set((QueryRequest) args[0]);
-                        yield QueryResponse.builder().items(List.of()).build();
-                    }
-                    default -> throw new UnsupportedOperationException("Unexpected method: " + method.getName());
-                });
-
-        DynamoReservationWriter writer =
-                new DynamoReservationWriter(stub, "urbanmove-reservations", ENVELOPES, 3, ms -> sleeps.incrementAndGet());
-        ActiveReservation active = sampleActive();
-        ExpiredReservation expired = new ExpiredReservation(
-                new ReservationDetails(
-                        active.reservationId(), active.vehicleId(), active.vehicleType(), active.userId(), active.zoneId(),
-                        new ReservationWindow(active.reservedAt(), active.expiresAt()), active.originCorrelationId()),
-                2L, active.expiresAt());
-
-        // 1. expireForSweep NO reintenta conflictos y aplica SWEEP_TX_TIMEOUT (500 ms)
-        assertInstanceOf(
-                ExpirationWriter.ExpireOutcome.ConcurrentConflict.class,
-                writer.expireForSweep(expired, 1L, List.of()));
-        assertEquals(1, txCalls.get(), "Sweep TX-EXP must not retry conflicts");
-        assertEquals(0, sleeps.get(), "Sweep TX-EXP must not sleep on conflict");
-        assertEquals(AwsClients.SWEEP_TX_TIMEOUT, txCallTimeout.get());
-
-        // 2. quarantineBrokenHold mueve gsi1pk a BROKEN_HOLDS con SWEEP_QUARANTINE_TIMEOUT (300 ms)
-        writer.quarantineBrokenHold(active);
-        UpdateItemRequest qReq = quarantineRequest.get();
-        assertNotNull(qReq);
-        assertEquals(ReservationsTable.BROKEN_HOLDS_PARTITION, qReq.expressionAttributeValues().get(":broken").s());
-        assertEquals(
-                Optional.of(AwsClients.SWEEP_QUARANTINE_TIMEOUT),
-                qReq.overrideConfiguration().flatMap(c -> c.apiCallTimeout()));
-
-        // 3. findExpiredActiveCandidates aplica SWEEP_QUERY_TIMEOUT (400 ms)
-        DynamoReservationReader reader = new DynamoReservationReader(stub, "urbanmove-reservations");
-        reader.findExpiredActiveCandidates(EXP, 50, Optional.empty());
-        assertEquals(
-                Optional.of(AwsClients.SWEEP_QUERY_TIMEOUT),
-                queryRequest.get().overrideConfiguration().flatMap(c -> c.apiCallTimeout()));
-
-        // 4. Demostración matemática de cota superior del servidor < HTTP_TIMEOUT de Lambda (3000 ms)
-        Duration worstCaseAfterTx = AwsClients.SWEEP_QUARANTINE_TIMEOUT.compareTo(AwsClients.SWEEP_DISPATCH_TIMEOUT) >= 0
-                ? AwsClients.SWEEP_QUARANTINE_TIMEOUT
-                : AwsClients.SWEEP_DISPATCH_TIMEOUT;
-        Duration worstCasePerCandidate = AwsClients.SWEEP_TX_TIMEOUT.plus(worstCaseAfterTx);
-        assertEquals(SweepBudget.DEFAULT_WORST_CASE_PER_PAGE, AwsClients.SWEEP_QUERY_TIMEOUT);
-        assertEquals(SweepBudget.DEFAULT_WORST_CASE_PER_CANDIDATE, worstCasePerCandidate);
-        Duration lambdaDefaultHttpTimeout = Duration.ofMillis(3_000);
-        // Antes de cada página/candidato se exige now < deadline - worstCase, por lo que el peor caso total <= deadline
-        assertTrue(
-                SweepBudget.DEFAULT_TIME_BUDGET.compareTo(lambdaDefaultHttpTimeout) < 0,
-                "Server sweep worst case " + SweepBudget.DEFAULT_TIME_BUDGET
-                        + " must be strictly below Lambda HTTP_TIMEOUT " + lambdaDefaultHttpTimeout);
     }
 
     @Test
@@ -351,17 +180,12 @@ final class DynamoReservationWriterTest {
                         active.reservationId(), active.vehicleId(), active.vehicleType(), active.userId(), active.zoneId(),
                         new ReservationWindow(T0, EXP), active.originCorrelationId()),
                 2L, T0.plusSeconds(10), Optional.empty());
-        ExpiredReservation expired = new ExpiredReservation(
-                new ReservationDetails(
-                        active.reservationId(), active.vehicleId(), active.vehicleType(), active.userId(), active.zoneId(),
-                        new ReservationWindow(T0, EXP), active.originCorrelationId()),
-                2L, EXP);
 
         // TX-CREATE: mezcla TransactionConflict en índice 1 + ConditionalCheckFailed en índice 4 -> IdempotencyKeyConflict (1 llamada, 0 esperas)
         AtomicInteger calls = new AtomicInteger();
         AtomicInteger sleeps = new AtomicInteger();
-        DynamoReservationWriter retryingMixedCreate1 =
-                writerReturningWithRetries(txCanceled("None", "TransactionConflict", "None", "None", "ConditionalCheckFailed", "None"), 3, calls, sleeps);
+        ReservationWriter retryingMixedCreate1 =
+                reservationWriter(stubFailing(txCanceled("None", "TransactionConflict", "None", "None", "ConditionalCheckFailed", "None"), calls), 3, ms -> sleeps.incrementAndGet());
         assertInstanceOf(
                 ReservationWriter.CreateOutcome.IdempotencyKeyConflict.class,
                 retryingMixedCreate1.create(active, UUID.randomUUID(), createRecord, List.of(), T0));
@@ -371,8 +195,8 @@ final class DynamoReservationWriterTest {
         // TX-CREATE: mezcla ConditionalCheckFailed en índice 1 + TransactionConflict en índice 2 -> VehicleHoldConflict (1 llamada, 0 esperas)
         calls.set(0);
         sleeps.set(0);
-        DynamoReservationWriter retryingMixedCreate2 =
-                writerReturningWithRetries(txCanceled("None", "ConditionalCheckFailed", "TransactionConflict", "None", "None", "None"), 3, calls, sleeps);
+        ReservationWriter retryingMixedCreate2 =
+                reservationWriter(stubFailing(txCanceled("None", "ConditionalCheckFailed", "TransactionConflict", "None", "None", "None"), calls), 3, ms -> sleeps.incrementAndGet());
         assertInstanceOf(
                 ReservationWriter.CreateOutcome.VehicleHoldConflict.class,
                 retryingMixedCreate2.create(active, UUID.randomUUID(), createRecord, List.of(), T0));
@@ -382,8 +206,8 @@ final class DynamoReservationWriterTest {
         // TX-CANCEL: mezcla TransactionConflict en índice 0 + ConditionalCheckFailed en índice 3 -> IdempotencyKeyConflict (1 llamada, 0 esperas)
         calls.set(0);
         sleeps.set(0);
-        DynamoReservationWriter retryingMixedCancel1 =
-                writerReturningWithRetries(txCanceled("TransactionConflict", "None", "None", "ConditionalCheckFailed", "None"), 3, calls, sleeps);
+        ReservationWriter retryingMixedCancel1 =
+                reservationWriter(stubFailing(txCanceled("TransactionConflict", "None", "None", "ConditionalCheckFailed", "None"), calls), 3, ms -> sleeps.incrementAndGet());
         assertInstanceOf(
                 ReservationWriter.CancelOutcome.IdempotencyKeyConflict.class,
                 retryingMixedCancel1.cancel(cancelled, 1L, T0.plusSeconds(10), UUID.randomUUID(), cancelRecord, List.of()));
@@ -393,92 +217,60 @@ final class DynamoReservationWriterTest {
         // TX-CANCEL: mezcla ConditionalCheckFailed en índice 0 + TransactionConflict en índice 3 -> StateOrVersionConflict (1 llamada, 0 esperas)
         calls.set(0);
         sleeps.set(0);
-        DynamoReservationWriter retryingMixedCancel2 =
-                writerReturningWithRetries(txCanceled("ConditionalCheckFailed", "None", "None", "TransactionConflict", "None"), 3, calls, sleeps);
+        ReservationWriter retryingMixedCancel2 =
+                reservationWriter(stubFailing(txCanceled("ConditionalCheckFailed", "None", "None", "TransactionConflict", "None"), calls), 3, ms -> sleeps.incrementAndGet());
         assertInstanceOf(
                 ReservationWriter.CancelOutcome.StateOrVersionConflict.class,
                 retryingMixedCancel2.cancel(cancelled, 1L, T0.plusSeconds(10), UUID.randomUUID(), cancelRecord, List.of()));
         assertEquals(1, calls.get());
         assertEquals(0, sleeps.get());
-
-        // TX-EXP: mezcla ConditionalCheckFailed en índice 0 + TransactionConflict en índice 1 -> AlreadyClosedOrModified (1 llamada, 0 esperas)
-        calls.set(0);
-        sleeps.set(0);
-        DynamoReservationWriter retryingMixedExp1 =
-                writerReturningWithRetries(txCanceled("ConditionalCheckFailed", "TransactionConflict", "None", "None"), 3, calls, sleeps);
-        assertInstanceOf(
-                ExpirationWriter.ExpireOutcome.AlreadyClosedOrModified.class,
-                retryingMixedExp1.expireForSweep(expired, 1L, List.of()));
-        assertEquals(1, calls.get());
-        assertEquals(0, sleeps.get());
-
-        // TX-EXP: mezcla TransactionConflict en índice 2 + ConditionalCheckFailed en índice 1 -> BrokenHoldInvariant (1 llamada, 0 esperas)
-        calls.set(0);
-        sleeps.set(0);
-        DynamoReservationWriter retryingMixedExp2 =
-                writerReturningWithRetries(txCanceled("None", "ConditionalCheckFailed", "TransactionConflict", "None"), 3, calls, sleeps);
-        assertInstanceOf(
-                ExpirationWriter.ExpireOutcome.BrokenHoldInvariant.class,
-                retryingMixedExp2.expire(expired, 1L, List.of()));
-        assertEquals(1, calls.get());
-        assertEquals(0, sleeps.get());
     }
 
-    private static DynamoReservationWriter writerReturningWithRetries(
-            TransactionCanceledException failure, int maxRetries, AtomicInteger calls, AtomicInteger sleeps) {
-        DynamoDbClient stub = stubDynamo(req -> {
-            calls.incrementAndGet();
-            throw failure;
-        });
-        return new DynamoReservationWriter(
-                stub, "urbanmove-reservations", ENVELOPES, maxRetries, ms -> sleeps.incrementAndGet());
-    }
+    @Test
+    void createAndCancelSendTheirItemsInTheOrderTheFailuresAreReadIn() {
+        AtomicReference<TransactWriteItemsRequest> sent = new AtomicReference<>();
+        ReservationWriter writer = reservationWriter(stubDynamo(req -> {
+            sent.set(req);
+            return TransactWriteItemsResponse.builder().build();
+        }));
+        ActiveReservation active = sampleActive();
+        UUID key = UUID.fromString("33333333-3333-4333-8333-333333333333");
+        IdempotencyStore.IdempotencyRecord record =
+                new IdempotencyStore.IdempotencyRecord("CREATE_RESERVATION", "usr-1:veh-1", active.reservationId());
 
-    private static ActiveReservation sampleActive() {
-        return new ActiveReservation(
-                new ReservationDetails(
-                        new ReservationId("res-1"), new VehicleId("veh-1"), VehicleType.SCOOTER, new UserId("usr-1"), new ZoneId("tafira"),
-                        new ReservationWindow(T0, EXP), UUID.randomUUID()),
-                1L);
-    }
+        writer.create(
+                active, key, record, List.of(outgoing("11111111-1111-4111-8111-111111111111", new DomainEvent.VehicleReserved(active.details(), T0))), T0);
+        assertEquals(
+                List.of(
+                        "PUT RESERVATION#res-1 IF attribute_not_exists(pk) {}",
+                        "PUT VEHICLE#veh-1#HOLD IF attribute_not_exists(pk) {}",
+                        "PUT USER#usr-1#HOLD IF attribute_not_exists(pk) {}",
+                        "CHECK VEHICLE#veh-1#RIDE IF attribute_not_exists(pk) OR expiresAt < :nowEpoch {:nowEpoch=1794733200}",
+                        "PUT IDEMPOTENCY#33333333-3333-4333-8333-333333333333 IF attribute_not_exists(pk) {}",
+                        "PUT OUTBOX#11111111-1111-4111-8111-111111111111 IF attribute_not_exists(pk) {}"),
+                describe(sent.get()));
+        Map<String, AttributeValue> idempotencyItem = sent.get().transactItems().get(4).put().item();
+        assertEquals("1794819600", idempotencyItem.get("expiresAt").n());
+        assertFalse(idempotencyItem.containsKey("entityType"));
+        assertFalse(sent.get().transactItems().get(5).put().item().containsKey("entityType"));
 
-    private static DynamoReservationWriter writerReturning(TransactionCanceledException failure) {
-        DynamoDbClient stub = stubDynamo(req -> {
-            throw failure;
-        });
-        return new DynamoReservationWriter(stub, "urbanmove-reservations", ENVELOPES, 0, ms -> {});
-    }
-
-    private static DynamoDbClient stubDynamo(
-            Function<TransactWriteItemsRequest, TransactWriteItemsResponse> handler) {
-        return (DynamoDbClient) Proxy.newProxyInstance(
-                DynamoDbClient.class.getClassLoader(),
-                new Class<?>[] {DynamoDbClient.class},
-                (proxy, method, args) -> {
-                    if ("transactWriteItems".equals(method.getName())) {
-                        TransactWriteItemsRequest req;
-                        if (args[0] instanceof TransactWriteItemsRequest direct) {
-                            req = direct;
-                        } else {
-                            @SuppressWarnings("unchecked")
-                            var consumer = (java.util.function.Consumer<TransactWriteItemsRequest.Builder>) args[0];
-                            TransactWriteItemsRequest.Builder builder = TransactWriteItemsRequest.builder();
-                            consumer.accept(builder);
-                            req = builder.build();
-                        }
-                        return handler.apply(req);
-                    }
-                    throw new UnsupportedOperationException("Unexpected DynamoDB method: " + method.getName());
-                });
-    }
-
-    private static TransactionCanceledException txCanceled(String... codes) {
-        List<CancellationReason> reasons = java.util.Arrays.stream(codes)
-                .map(code -> CancellationReason.builder().code(code).build())
-                .toList();
-        return TransactionCanceledException.builder()
-                .message("Transaction cancelled")
-                .cancellationReasons(reasons)
-                .build();
+        CancelledReservation cancelled =
+                new CancelledReservation(active.details(), 2L, T0.plusSeconds(10), Optional.empty());
+        writer.cancel(
+                cancelled,
+                1L,
+                T0.plusSeconds(10),
+                key,
+                record,
+                List.of(outgoing("11111111-1111-4111-8111-111111111111", new DomainEvent.VehicleReserved(active.details(), T0))));
+        assertEquals(
+                List.of(
+                        "PUT RESERVATION#res-1 IF attribute_exists(pk) AND #status = :active AND version = :expected"
+                                + " AND holdExpiresAt > :now {:active=ACTIVE, :expected=1, :now=2026-11-15T09:00:10.000Z}",
+                        "DELETE VEHICLE#veh-1#HOLD IF attribute_not_exists(pk) OR reservationId = :resId {:resId=res-1}",
+                        "DELETE USER#usr-1#HOLD IF attribute_not_exists(pk) OR reservationId = :resId {:resId=res-1}",
+                        "PUT IDEMPOTENCY#33333333-3333-4333-8333-333333333333 IF attribute_not_exists(pk) {}",
+                        "PUT OUTBOX#11111111-1111-4111-8111-111111111111 IF attribute_not_exists(pk) {}"),
+                describe(sent.get()));
     }
 }

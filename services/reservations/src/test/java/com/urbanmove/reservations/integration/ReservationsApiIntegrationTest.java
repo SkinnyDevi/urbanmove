@@ -43,11 +43,14 @@ import com.urbanmove.reservations.infrastructure.in.http.ReservationsHttpApi;
 import com.urbanmove.reservations.infrastructure.in.http.TokenVerifier;
 import com.urbanmove.reservations.infrastructure.out.availability.HttpAvailabilityCatalog;
 import com.urbanmove.reservations.infrastructure.out.events.EventEnvelopes;
+import com.urbanmove.reservations.infrastructure.out.persistence.DynamoExpirationCandidates;
+import com.urbanmove.reservations.infrastructure.out.persistence.DynamoExpirationWriter;
 import com.urbanmove.reservations.infrastructure.out.persistence.DynamoIdempotencyStore;
 import com.urbanmove.reservations.infrastructure.out.persistence.DynamoReservationReader;
 import com.urbanmove.reservations.infrastructure.out.persistence.DynamoReservationWriter;
-import com.urbanmove.reservations.infrastructure.out.persistence.ReservationItems;
 import com.urbanmove.reservations.infrastructure.out.persistence.ReservationsTable;
+import com.urbanmove.reservations.infrastructure.out.persistence.item.ReservationItems;
+import com.urbanmove.reservations.infrastructure.out.persistence.transaction.TransactionItems;
 import com.urbanmove.reservations.unit.MutableClock;
 import io.javalin.Javalin;
 import java.io.IOException;
@@ -1053,9 +1056,10 @@ final class ReservationsApiIntegrationTest extends ReservationsApiTestSupport {
             MutableClock clock = new MutableClock(BASE_TIME);
             ObjectMapper mapper = new ObjectMapper();
             try (DynamoDbClient retryingDynamo = AwsClients.dynamoDb(REGION, Optional.of(ENDPOINT), droppingHttp)) {
-                EventEnvelopes envelopes = new EventEnvelopes(mapper);
+                TransactionItems items = new TransactionItems(table, new EventEnvelopes(mapper));
                 DynamoReservationReader reader = new DynamoReservationReader(retryingDynamo, table);
-                DynamoReservationWriter writer = new DynamoReservationWriter(retryingDynamo, table, envelopes);
+                DynamoReservationWriter writer = new DynamoReservationWriter(retryingDynamo, table, items);
+                DynamoExpirationWriter expirationWriter = new DynamoExpirationWriter(retryingDynamo, table, items);
                 DynamoIdempotencyStore idemStore = new DynamoIdempotencyStore(retryingDynamo, table);
                 EventDispatcher noopDispatcher = events -> {};
 
@@ -1074,7 +1078,7 @@ final class ReservationsApiIntegrationTest extends ReservationsApiTestSupport {
                 CreateReservationUseCase createUseCase = new CreateReservationUseCase(
                         reader,
                         writer,
-                        writer,
+                        expirationWriter,
                         idemStore,
                         catalog,
                         noopDispatcher,
@@ -1084,7 +1088,12 @@ final class ReservationsApiIntegrationTest extends ReservationsApiTestSupport {
                         Duration.ofMinutes(15));
                 ExpireReservationsUseCase expireUseCase =
                         new ExpireReservationsUseCase(
-                                reader, writer, noopDispatcher, UUID::randomUUID, clock, SweepBudget.standard());
+                                new DynamoExpirationCandidates(retryingDynamo, table),
+                                expirationWriter,
+                                noopDispatcher,
+                                UUID::randomUUID,
+                                clock,
+                                SweepBudget.standard());
 
                 // 1. TX-CREATE confirmada en DynamoDB con respuesta perdida -> reintento SDK devuelve 201 con Location
                 ReservationHandlers handlers = new ReservationHandlers(

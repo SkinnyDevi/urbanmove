@@ -34,11 +34,15 @@ import com.urbanmove.reservations.infrastructure.in.http.TokenVerifier;
 import com.urbanmove.reservations.infrastructure.out.availability.HttpAvailabilityCatalog;
 import com.urbanmove.reservations.infrastructure.out.events.EventEnvelopes;
 import com.urbanmove.reservations.infrastructure.out.events.SnsOutboxPublisher;
+import com.urbanmove.reservations.infrastructure.out.persistence.DynamoExpirationCandidates;
+import com.urbanmove.reservations.infrastructure.out.persistence.DynamoExpirationWriter;
 import com.urbanmove.reservations.infrastructure.out.persistence.DynamoIdempotencyStore;
 import com.urbanmove.reservations.infrastructure.out.persistence.DynamoProcessedEvents;
 import com.urbanmove.reservations.infrastructure.out.persistence.DynamoReservationReader;
 import com.urbanmove.reservations.infrastructure.out.persistence.DynamoReservationWriter;
+import com.urbanmove.reservations.infrastructure.out.persistence.DynamoRideEventWriter;
 import com.urbanmove.reservations.infrastructure.out.persistence.ReservationsTable;
+import com.urbanmove.reservations.infrastructure.out.persistence.transaction.TransactionItems;
 import io.javalin.Javalin;
 import java.net.http.HttpClient;
 import java.time.Clock;
@@ -146,13 +150,17 @@ public final class ReservationsApplication implements AutoCloseable {
                     .build();
             RequestContextHolder requestContextHolder = new RequestContextHolder();
 
-            EventEnvelopes envelopes = new EventEnvelopes(json);
+            TransactionItems items = new TransactionItems(config.dynamoTable(), new EventEnvelopes(json));
             SnsOutboxPublisher outboxPublisher =
                     new SnsOutboxPublisher(dynamo, sns, config.dynamoTable(), config.eventsTopicArn());
             DynamoReservationReader reader =
                     new DynamoReservationReader(dynamo, config.dynamoTable(), config.listHistoryDays());
             DynamoReservationWriter writer =
-                    new DynamoReservationWriter(dynamo, config.dynamoTable(), envelopes);
+                    new DynamoReservationWriter(dynamo, config.dynamoTable(), items);
+            DynamoExpirationWriter expirationWriter =
+                    new DynamoExpirationWriter(dynamo, config.dynamoTable(), items);
+            DynamoRideEventWriter rideEventWriter =
+                    new DynamoRideEventWriter(dynamo, config.dynamoTable(), items);
             DynamoIdempotencyStore idempotencyStore =
                     new DynamoIdempotencyStore(dynamo, config.dynamoTable());
             DynamoProcessedEvents processedEvents =
@@ -168,7 +176,7 @@ public final class ReservationsApplication implements AutoCloseable {
             CreateReservationUseCase createReservation = new CreateReservationUseCase(
                     reader,
                     writer,
-                    writer,
+                    expirationWriter,
                     idempotencyStore,
                     availabilityCatalog,
                     outboxPublisher,
@@ -179,14 +187,19 @@ public final class ReservationsApplication implements AutoCloseable {
             GetReservationUseCase getReservation = new GetReservationUseCase(reader, clock);
             ListReservationsUseCase listReservations = new ListReservationsUseCase(reader, clock);
             CancelReservationUseCase cancelReservation = new CancelReservationUseCase(
-                    reader, writer, writer, idempotencyStore, outboxPublisher, UUID::randomUUID, clock);
+                    reader, writer, expirationWriter, idempotencyStore, outboxPublisher, UUID::randomUUID, clock);
             GetVehicleHoldUseCase getVehicleHold = new GetVehicleHoldUseCase(reader, clock);
             ExpireReservationsUseCase expireReservations = new ExpireReservationsUseCase(
-                    reader, writer, outboxPublisher, UUID::randomUUID, clock, SweepBudget.standard());
+                    new DynamoExpirationCandidates(dynamo, config.dynamoTable()),
+                    expirationWriter,
+                    outboxPublisher,
+                    UUID::randomUUID,
+                    clock,
+                    SweepBudget.standard());
 
             ApplyRideStartedUseCase applyRideStarted = new ApplyRideStartedUseCase(
                     reader,
-                    writer,
+                    rideEventWriter,
                     processedEvents,
                     outboxPublisher,
                     List.of(
@@ -197,7 +210,7 @@ public final class ReservationsApplication implements AutoCloseable {
                             new ClosedReservationAuditRule()),
                     clock);
             ApplyRideFinishedUseCase applyRideFinished =
-                    new ApplyRideFinishedUseCase(writer, processedEvents, clock);
+                    new ApplyRideFinishedUseCase(rideEventWriter, processedEvents, clock);
 
             ReservationHandlers handlers = new ReservationHandlers(
                     new RequestParser(json),

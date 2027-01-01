@@ -1,4 +1,4 @@
-package com.urbanmove.reservations.infrastructure.out.persistence;
+package com.urbanmove.reservations.infrastructure.out.persistence.listing;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;

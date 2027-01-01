@@ -1,5 +1,6 @@
-package com.urbanmove.reservations.infrastructure.out.persistence;
+package com.urbanmove.reservations.infrastructure.out.persistence.listing;
 
+import com.urbanmove.reservations.infrastructure.out.persistence.ReservationsTable;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -53,31 +54,31 @@ final class ReservationCursor {
             return Optional.empty();
         }
         try {
-            byte[] decoded = Base64.getUrlDecoder().decode(cursor);
-            String raw = new String(decoded, StandardCharsets.UTF_8);
-            if (!base64Url(raw).equals(cursor)) {
-                return Optional.empty();
-            }
-            if (raw.startsWith(DAY_PREFIX)) {
-                String dateStr = raw.substring(DAY_PREFIX.length());
-                if (!DAY_PATTERN.matcher(dateStr).matches()) {
-                    return Optional.empty();
-                }
-                LocalDate parsed = LocalDate.parse(dateStr);
-                return parsed.toString().equals(dateStr)
-                        ? Optional.of(new DayBoundary(parsed))
-                        : Optional.empty();
-            }
-            if (raw.startsWith(GSI1_PREFIX)) {
-                String gsi1sk = raw.substring(GSI1_PREFIX.length());
-                return parseSortKey(gsi1sk)
-                        .map(parts -> new ActiveSortKey(gsi1sk, parts.reservationId()));
-            }
-            return parseSortKey(raw)
-                    .map(parts -> new SortKey(raw, parts.instant().atZone(ZoneOffset.UTC).toLocalDate()));
+            String raw = new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8);
+            return base64Url(raw).equals(cursor) ? parse(raw) : Optional.empty();
         } catch (IllegalArgumentException | DateTimeParseException _) {
             return Optional.empty();
         }
+    }
+
+    private static Optional<Token> parse(String raw) {
+        if (raw.startsWith(DAY_PREFIX)) {
+            return parseDay(raw.substring(DAY_PREFIX.length()));
+        }
+        if (raw.startsWith(GSI1_PREFIX)) {
+            String gsi1sk = raw.substring(GSI1_PREFIX.length());
+            return parseSortKey(gsi1sk).map(parts -> new ActiveSortKey(gsi1sk, parts.reservationId()));
+        }
+        return parseSortKey(raw)
+                .map(parts -> new SortKey(raw, parts.instant().atZone(ZoneOffset.UTC).toLocalDate()));
+    }
+
+    private static Optional<Token> parseDay(String day) {
+        if (!DAY_PATTERN.matcher(day).matches()) {
+            return Optional.empty();
+        }
+        LocalDate parsed = LocalDate.parse(day);
+        return parsed.toString().equals(day) ? Optional.of(new DayBoundary(parsed)) : Optional.empty();
     }
 
     private static Optional<ParsedSortKey> parseSortKey(String sortKey) {
