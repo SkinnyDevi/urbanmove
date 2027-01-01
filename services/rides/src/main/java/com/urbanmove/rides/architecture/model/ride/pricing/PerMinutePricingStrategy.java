@@ -9,9 +9,10 @@ public record PerMinutePricingStrategy(PerMinuteTariff bike, PerMinuteTariff sco
         implements RidePricingStrategy {
 
     private static final PerMinuteTariff STANDARD_BIKE =
-        new PerMinuteTariff(new BigDecimal("0.50"), new BigDecimal("0.10"));
+            new PerMinuteTariff(new BigDecimal("0.50"), new BigDecimal("0.10"));
+
     private static final PerMinuteTariff STANDARD_SCOOTER =
-        new PerMinuteTariff(new BigDecimal("1.00"), new BigDecimal("0.17"));
+            new PerMinuteTariff(new BigDecimal("1.00"), new BigDecimal("0.17"));
 
     public static PerMinutePricingStrategy standard() {
         return new PerMinutePricingStrategy(STANDARD_BIKE, STANDARD_SCOOTER);

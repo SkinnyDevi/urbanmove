@@ -277,7 +277,7 @@ final class RideUseCasesTest {
                 startRide.execute(new StartRide.Command(
                         USER_1, VEH_1, Optional.empty(), UUID.randomUUID(), UUID.randomUUID())));
         FinishRideUseCase freeRides = new FinishRideUseCase(
-                store, store, store, catalogs, (_, _) -> Money.eur(BigDecimal.ZERO),
+                store, store, store, catalogs, (_, _) -> new Money(BigDecimal.ZERO),
                 events, clock, UUID::randomUUID);
         clock.advance(Duration.ofSeconds(600));
 

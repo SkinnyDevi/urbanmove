@@ -85,7 +85,7 @@ final class EventEnvelopeContractTest {
                     T0.plusSeconds(1350),
                     1350L,
                     Optional.of(new DistanceKm(new BigDecimal("6.4"))),
-                    Money.eur(new BigDecimal("4.91"))),
+                    new Money(new BigDecimal("4.91"))),
                 T0.plusSeconds(1350));
         JsonNode withDistNode = JSON.readTree(ENVELOPES.serialize(
                 new EventDispatcher.OutgoingEvent(UUID.randomUUID(), UUID.randomUUID(), withDist)).envelopeJson());
@@ -109,7 +109,7 @@ final class EventEnvelopeContractTest {
                     T0.plusSeconds(740),
                     740L,
                     Optional.empty(),
-                    Money.eur(new BigDecimal("1.80"))),
+                    new Money(new BigDecimal("1.80"))),
                 T0.plusSeconds(740));
         JsonNode withoutDistNode = JSON.readTree(ENVELOPES.serialize(
                 new EventDispatcher.OutgoingEvent(UUID.randomUUID(), UUID.randomUUID(), withoutDist)).envelopeJson());

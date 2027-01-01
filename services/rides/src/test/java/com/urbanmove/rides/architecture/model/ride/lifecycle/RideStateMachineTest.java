@@ -79,14 +79,13 @@ final class RideStateMachineTest {
 
         assertEquals(2L, finished.version());
         assertEquals(1350L, finished.durationSeconds());
-        assertEquals(new Money(new BigDecimal("4.91"), "EUR"), finished.preliminaryCost());
+        assertEquals(new Money(new BigDecimal("4.91")), finished.preliminaryCost());
         assertEquals(Optional.of(new DistanceKm(new BigDecimal("6.4"))), finished.distanceKm());
 
         DomainEvent.RideFinished event =
                 assertInstanceOf(DomainEvent.RideFinished.class, payload.events().getFirst());
         assertEquals(new ZoneId("mesa-y-lopez"), event.completion().destinationZoneId());
         assertEquals(new BigDecimal("4.91"), event.completion().preliminaryCost().amount());
-        assertEquals("EUR", event.completion().preliminaryCost().currency());
     }
 
     @Test
@@ -111,7 +110,7 @@ final class RideStateMachineTest {
         FinishedRide finished = ((RideChange<FinishedRide>) transitioned.value()).ride();
 
         // Ejemplo contrato rides.yaml: BIKE 740 s = 13 min -> 0.50 + 13 * 0.10 = 1.80 EUR
-        assertEquals(new Money(new BigDecimal("1.80"), "EUR"), finished.preliminaryCost());
+        assertEquals(new Money(new BigDecimal("1.80")), finished.preliminaryCost());
 
         var rejected = assertInstanceOf(
                 TransitionResult.Rejected.class,
@@ -145,7 +144,7 @@ final class RideStateMachineTest {
         FinishedRide finished = ((RideChange<FinishedRide>) transitioned.value()).ride();
         assertEquals(0L, finished.durationSeconds());
         assertEquals(T0, finished.finishedAt());
-        assertEquals(new Money(new BigDecimal("0.50"), "EUR"), finished.preliminaryCost());
+        assertEquals(new Money(new BigDecimal("0.50")), finished.preliminaryCost());
     }
 
     @Test
@@ -161,8 +160,6 @@ final class RideStateMachineTest {
         assertEquals(new BigDecimal("1.17"), cost(VehicleType.SCOOTER, 60).amount());
         assertEquals(new BigDecimal("1.34"), cost(VehicleType.SCOOTER, 61).amount());
         assertEquals(new BigDecimal("4.91"), cost(VehicleType.SCOOTER, 1350).amount());
-
-        assertEquals("EUR", cost(VehicleType.SCOOTER, 1350).currency());
         assertThrows(IllegalArgumentException.class, () -> cost(VehicleType.BIKE, -1));
     }
 
@@ -179,7 +176,7 @@ final class RideStateMachineTest {
         FinishedRide finished = finishAfter(VehicleType.BIKE, Duration.ofMillis(60_500), PRICING);
 
         assertEquals(60L, finished.durationSeconds());
-        assertEquals(new Money(new BigDecimal("0.60"), "EUR"), finished.preliminaryCost());
+        assertEquals(new Money(new BigDecimal("0.60")), finished.preliminaryCost());
     }
 
     @Test
@@ -188,7 +185,7 @@ final class RideStateMachineTest {
         RidePricingStrategy recording = (vehicleType, duration) -> {
             received.add(vehicleType);
             received.add(duration);
-            return Money.eur(BigDecimal.ONE);
+            return new Money(BigDecimal.ONE);
         };
 
         finishAfter(VehicleType.SCOOTER, Duration.ofMillis(60_500), recording);
@@ -223,7 +220,7 @@ final class RideStateMachineTest {
         assertTrue(DistanceKm.parse(new BigDecimal("0")).equals(
                 new ParseResult.Valid<>(new DistanceKm(BigDecimal.ZERO))));
         assertInstanceOf(ParseResult.Invalid.class, DistanceKm.parse(new BigDecimal("-0.1")));
-        assertThrows(IllegalArgumentException.class, () -> Money.eur(new BigDecimal("-1")));
-        assertEquals(new BigDecimal("1.24"), Money.eur(new BigDecimal("1.235")).amount());
+        assertThrows(IllegalArgumentException.class, () -> new Money(new BigDecimal("-1")));
+        assertEquals(new BigDecimal("1.24"), new Money(new BigDecimal("1.235")).amount());
     }
 }

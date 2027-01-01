@@ -64,7 +64,7 @@ public final class RideResponse {
     private static Map<String, Object> costBody(Money money) {
         Map<String, Object> cost = new LinkedHashMap<>();
         cost.put("amount", money.amount());
-        cost.put("currency", money.currency());
+        cost.put("currency", "EUR");
         return cost;
     }
 

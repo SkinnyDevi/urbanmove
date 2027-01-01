@@ -97,7 +97,7 @@ public final class EventEnvelopes {
     private ObjectNode cost(Money money) {
         ObjectNode node = json.createObjectNode();
         node.put("amount", money.amount());
-        node.put("currency", money.currency());
+        node.put("currency", "EUR");
         return node;
     }
 

@@ -60,6 +60,7 @@ final class RideItemsTest {
         assertFalse(finishedItem.containsKey(RidesTable.GSI1_PK));
         assertFalse(finishedItem.containsKey(RidesTable.GSI1_SK));
         assertEquals("USER#usr-0007", finishedItem.get(RidesTable.GSI2_PK).s());
+        assertEquals("EUR", finishedItem.get("preliminaryCostCurrency").s());
         assertEquals(finished, RideItems.fromItem(finishedItem));
     }
 }

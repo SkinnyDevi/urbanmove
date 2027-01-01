@@ -20,6 +20,6 @@ public record PerMinuteTariff(BigDecimal unlockFee, BigDecimal pricePerMinute) {
             throw new IllegalArgumentException("duration must be >= 0");
         }
         long billableMinutes = Math.ceilDiv(duration.toSeconds(), 60L);
-        return Money.eur(unlockFee.add(pricePerMinute.multiply(BigDecimal.valueOf(billableMinutes))));
+        return new Money(unlockFee.add(pricePerMinute.multiply(BigDecimal.valueOf(billableMinutes))));
     }
 }

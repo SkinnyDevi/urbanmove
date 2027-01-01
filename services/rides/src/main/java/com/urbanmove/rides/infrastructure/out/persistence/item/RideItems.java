@@ -76,7 +76,7 @@ public final class RideItems {
         item.put("durationSeconds", n(finished.durationSeconds()));
         finished.distanceKm().ifPresent(d -> item.put("distanceKm", n(d.value())));
         item.put("preliminaryCostAmount", n(finished.preliminaryCost().amount()));
-        item.put("preliminaryCostCurrency", s(finished.preliminaryCost().currency()));
+        item.put("preliminaryCostCurrency", s("EUR"));
     }
 
     public static Ride fromItem(Map<String, AttributeValue> item) {
@@ -103,8 +103,7 @@ public final class RideItems {
     }
 
     private static RideCompletion completionFrom(Map<String, AttributeValue> item) {
-        Money cost = new Money(
-                requiredDecimal(item, "preliminaryCostAmount"), requiredString(item, "preliminaryCostCurrency"));
+        Money cost = new Money(requiredDecimal(item, "preliminaryCostAmount"));
         return new RideCompletion(
                 new ZoneId(requiredString(item, "destinationZoneId")),
                 Instant.parse(requiredString(item, "finishedAt")),
