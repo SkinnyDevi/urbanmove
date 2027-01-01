@@ -13,7 +13,7 @@ services:
   # Al arrancar, init-aws.sh crea el tópico SNS y una cola SQS (con su DLQ) por consumidor.
   # Inicializa permisos del volumen maven-cache para el usuario HOST_UID:HOST_GID antes de compilar las Lambdas.
   lambda-build-cache-init:
-    image: alpine:3.21
+    image: alpine:3.24
     command: ["chown", "-R", "${HOST_UID:-1000}:${HOST_GID:-1000}", "/cache"]
     volumes:
       - maven-cache:/cache
