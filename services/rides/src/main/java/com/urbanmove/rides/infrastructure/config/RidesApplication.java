@@ -1,7 +1,7 @@
 package com.urbanmove.rides.infrastructure.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.urbanmove.rides.architecture.model.ride.pricing.RidePricingRegistry;
+import com.urbanmove.rides.architecture.model.ride.pricing.PerMinutePricingStrategy;
 import com.urbanmove.rides.architecture.usecases.ride.GetRideUseCase;
 import com.urbanmove.rides.architecture.usecases.ride.ListRidesUseCase;
 import com.urbanmove.rides.architecture.usecases.ride.finish.FinishRideUseCase;
@@ -128,7 +128,7 @@ public final class RidesApplication {
                 persistence.outbox(), clock, uuidGenerator);
         FinishRideUseCase finishRide = new FinishRideUseCase(
                 persistence.idempotency(), persistence.reader(), persistence.writer(),
-                catalogs.zones(), RidePricingRegistry.defaultRegistry(),
+                catalogs.zones(), PerMinutePricingStrategy.standard(),
                 persistence.outbox(), clock, uuidGenerator);
         return new RideHandlers(
                 new RequestParser(json),

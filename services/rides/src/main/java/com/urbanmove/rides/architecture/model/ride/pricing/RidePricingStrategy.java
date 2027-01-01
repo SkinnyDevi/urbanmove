@@ -1,11 +1,11 @@
 package com.urbanmove.rides.architecture.model.ride.pricing;
 
 import com.urbanmove.rides.architecture.model.vehicle.VehicleType;
+import java.time.Duration;
 
-/** Estrategia de cálculo del coste preliminar de un viaje por tipo de vehículo (patrón Strategy, D6). */
+/** Estrategia de cálculo del coste preliminar según el tipo de vehículo y la duración (patrón Strategy, D6). */
+@FunctionalInterface
 public interface RidePricingStrategy {
 
-    VehicleType vehicleType();
-
-    Money calculate(long durationSeconds);
+    Money calculate(VehicleType vehicleType, Duration duration);
 }

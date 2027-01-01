@@ -16,7 +16,8 @@ import com.urbanmove.rides.architecture.model.ride.lifecycle.ActiveRide;
 import com.urbanmove.rides.architecture.model.ride.lifecycle.DomainEvent;
 import com.urbanmove.rides.architecture.model.ride.lifecycle.FinishedRide;
 import com.urbanmove.rides.architecture.model.ride.lifecycle.Ride;
-import com.urbanmove.rides.architecture.model.ride.pricing.RidePricingRegistry;
+import com.urbanmove.rides.architecture.model.ride.pricing.Money;
+import com.urbanmove.rides.architecture.model.ride.pricing.PerMinutePricingStrategy;
 import com.urbanmove.rides.architecture.model.vehicle.VehicleId;
 import com.urbanmove.rides.architecture.model.vehicle.VehicleState;
 import com.urbanmove.rides.architecture.model.vehicle.VehicleType;
@@ -73,7 +74,7 @@ final class RideUseCasesTest {
         startRide = new StartRideUseCase(
                 store, store, store, catalogs, catalogs, events, clock, UUID::randomUUID);
         finishRide = new FinishRideUseCase(
-                store, store, store, catalogs, RidePricingRegistry.defaultRegistry(), events, clock, UUID::randomUUID);
+                store, store, store, catalogs, PerMinutePricingStrategy.standard(), events, clock, UUID::randomUUID);
         getRide = new GetRideUseCase(store);
         listRides = new ListRidesUseCase(store);
 
@@ -267,6 +268,26 @@ final class RideUseCasesTest {
                 StartRide.Outcome.Started.class,
                 startRide.execute(new StartRide.Command(
                         USER_1, VEH_1, Optional.empty(), UUID.randomUUID(), UUID.randomUUID())));
+    }
+
+    @Test
+    void finishUsesTheInjectedPricingStrategy() {
+        var started = assertInstanceOf(
+                StartRide.Outcome.Started.class,
+                startRide.execute(new StartRide.Command(
+                        USER_1, VEH_1, Optional.empty(), UUID.randomUUID(), UUID.randomUUID())));
+        FinishRideUseCase freeRides = new FinishRideUseCase(
+                store, store, store, catalogs, (_, _) -> Money.eur(BigDecimal.ZERO),
+                events, clock, UUID::randomUUID);
+        clock.advance(Duration.ofSeconds(600));
+
+        var finished = assertInstanceOf(
+                FinishRide.Outcome.Finished.class,
+                freeRides.execute(new FinishRide.Command(
+                        USER_1, started.ride().rideId(), MESA, Optional.empty(),
+                        UUID.randomUUID(), UUID.randomUUID())));
+
+        assertEquals(new BigDecimal("0.00"), finished.ride().preliminaryCost().amount());
     }
 
     @Test

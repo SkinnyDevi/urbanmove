@@ -7,7 +7,6 @@ import com.urbanmove.rides.architecture.model.ride.UserId;
 import com.urbanmove.rides.architecture.model.ride.lifecycle.FinishedRide;
 import com.urbanmove.rides.architecture.model.ride.lifecycle.Ride;
 import com.urbanmove.rides.architecture.model.ride.lifecycle.RideChange;
-import com.urbanmove.rides.architecture.model.ride.pricing.RidePricingRegistry;
 import com.urbanmove.rides.architecture.model.ride.pricing.RidePricingStrategy;
 import com.urbanmove.rides.architecture.ports.in.ride.FinishRide;
 import com.urbanmove.rides.architecture.ports.out.Lookup;
@@ -31,7 +30,7 @@ public final class FinishRideUseCase implements FinishRide {
 
     private final RideReader reader;
     private final ZonesCatalog zones;
-    private final RidePricingRegistry pricingRegistry;
+    private final RidePricingStrategy pricingStrategy;
     private final RideFinishRecorder recorder;
     private final Clock clock;
     private final Supplier<UUID> uuidGenerator;
@@ -41,7 +40,7 @@ public final class FinishRideUseCase implements FinishRide {
             RideReader reader,
             RideWriter writer,
             ZonesCatalog zones,
-            RidePricingRegistry pricingRegistry,
+            RidePricingStrategy pricingStrategy,
             EventDispatcher events,
             Clock clock,
             Supplier<UUID> uuidGenerator) {
@@ -52,7 +51,7 @@ public final class FinishRideUseCase implements FinishRide {
                 Objects.requireNonNull(events, "events"));
         this.reader = Objects.requireNonNull(reader, "reader");
         this.zones = Objects.requireNonNull(zones, "zones");
-        this.pricingRegistry = Objects.requireNonNull(pricingRegistry, "pricingRegistry");
+        this.pricingStrategy = Objects.requireNonNull(pricingStrategy, "pricingStrategy");
         this.clock = Objects.requireNonNull(clock, "clock");
         this.uuidGenerator = Objects.requireNonNull(uuidGenerator, "uuidGenerator");
     }
@@ -87,8 +86,7 @@ public final class FinishRideUseCase implements FinishRide {
 
     private Outcome transition(Ride current, Command command, IdempotentRequest request) {
         Instant now = clock.instant();
-        RidePricingStrategy pricing = pricingRegistry.forType(current.vehicleType());
-        return switch (current.finish(command.destinationZoneId(), command.distanceKm(), now, pricing)) {
+        return switch (current.finish(command.destinationZoneId(), command.distanceKm(), now, pricingStrategy)) {
             case TransitionResult.Rejected<RideChange<FinishedRide>, Ride.Action> ignored ->
                     new Outcome.InvalidStateTransition("FINISHED");
             case TransitionResult.Transitioned<RideChange<FinishedRide>, Ride.Action>(var change) -> {

@@ -7,6 +7,7 @@ import com.urbanmove.rides.architecture.model.ride.pricing.Money;
 import com.urbanmove.rides.architecture.model.ride.pricing.RidePricingStrategy;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Optional;
 
@@ -43,8 +44,8 @@ public record ActiveRide(RideDetails details, long version) implements Ride {
             RidePricingStrategy pricingStrategy) {
         Instant startedAt = details.startedAt();
         Instant end = finishedAt.isBefore(startedAt) ? startedAt : finishedAt;
-        long seconds = Duration.between(startedAt, end).getSeconds();
-        Money cost = pricingStrategy.calculate(seconds);
-        return new RideCompletion(destinationZoneId, end, seconds, distanceKm, cost);
+        Duration duration = Duration.between(startedAt, end).truncatedTo(ChronoUnit.SECONDS);
+        Money cost = pricingStrategy.calculate(details.vehicleType(), duration);
+        return new RideCompletion(destinationZoneId, end, duration.toSeconds(), distanceKm, cost);
     }
 }

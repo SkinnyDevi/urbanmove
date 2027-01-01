@@ -158,7 +158,7 @@ Qué hace con cada mensaje:
 | Pieza | Dónde está |
 |---|---|
 | Agregado sellado `Ride` (`ActiveRide` \| `FinishedRide`), con `RideDetails` y `RideCompletion`, y sus eventos | `architecture/model/ride/lifecycle/` |
-| Estrategia `RidePricingStrategy` + `RidePricingRegistry` (OCP/D6) y `Money` | `architecture/model/ride/pricing/` |
+| Estrategia `RidePricingStrategy` (OCP/D6), `PerMinutePricingStrategy` con una `PerMinuteTariff` por tipo de vehículo, y `Money` | `architecture/model/ride/pricing/` |
 | Casos de uso `StartRideUseCase` (idempotencia previa sin llamadas externas, validación de reserva/hold y disponibilidad), `FinishRideUseCase` (dueño o `admin`), `GetRideUseCase` y `ListRidesUseCase`; todos rechazan tokens de servicio y releen el estado antes de devolver un conflicto genérico | `architecture/usecases/ride/{start,finish}/`, `architecture/usecases/ride/`, `architecture/usecases/IdempotencyCheck.java` |
 | Tabla única `urbanmove-rides` (`RIDE#`, candados `VEHICLE#RIDE` y `USER#RIDE`, `IDEMPOTENCY#` TTL 24 h, `OUTBOX#`, índices `gsi1` para `STATUS#ACTIVE`/`OUTBOX` y `gsi2` por `USER#`) | `infrastructure/out/persistence/` |
 | Transacciones atómicas (`TX-START`, `TX-FINISH` con bloqueo optimista) y traducción de `CancellationReasons`, con `clientRequestToken` y reintento ante `TransactionConflict` y `TransactionInProgress` | `infrastructure/out/persistence/DynamoRideWriter.java`, `infrastructure/out/persistence/transaction/` |

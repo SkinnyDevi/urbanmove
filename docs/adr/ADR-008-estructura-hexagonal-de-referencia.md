@@ -151,7 +151,7 @@ architecture/
 │   ├── ride/             RideId, UserId, ReservationId, ZoneId, DistanceKm
 │   │   ├── lifecycle/    Ride (ActiveRide | FinishedRide), RideDetails, RideCompletion, RideChange,
 │   │   │                 DomainEvent (RideStarted | RideFinished)
-│   │   └── pricing/      RidePricingStrategy, PerMinutePricingStrategy, RidePricingRegistry, Money
+│   │   └── pricing/      RidePricingStrategy, PerMinutePricingStrategy, PerMinuteTariff, Money
 │   ├── vehicle/          VehicleId, VehicleType, VehicleState
 │   ├── access/           Role, RoleSet, Caller (Human | Service), ServiceId
 │   ├── ParseResult.java

@@ -15,7 +15,7 @@ import com.urbanmove.rides.architecture.model.ride.lifecycle.FinishedRide;
 import com.urbanmove.rides.architecture.model.ride.lifecycle.Ride;
 import com.urbanmove.rides.architecture.model.ride.lifecycle.RideChange;
 import com.urbanmove.rides.architecture.model.ride.lifecycle.RideDetails;
-import com.urbanmove.rides.architecture.model.ride.pricing.RidePricingRegistry;
+import com.urbanmove.rides.architecture.model.ride.pricing.PerMinutePricingStrategy;
 import com.urbanmove.rides.architecture.model.vehicle.VehicleId;
 import com.urbanmove.rides.architecture.model.vehicle.VehicleType;
 import com.urbanmove.rides.architecture.ports.out.persistence.IdempotencyStore;
@@ -148,7 +148,7 @@ class DynamoRideWriterTest {
                 new ZoneId("mesa-y-lopez"),
                 Optional.empty(),
                 T0.plusSeconds(600),
-                RidePricingRegistry.defaultRegistry().forType(active.vehicleType()));
+                PerMinutePricingStrategy.standard());
         if (!(result instanceof TransitionResult.Transitioned<RideChange<FinishedRide>, Ride.Action>(
                 RideChange<FinishedRide> transitioned))) {
             throw new AssertionError("An active ride must be finishable");

@@ -88,7 +88,7 @@ Cada microservicio posee su propia tabla DynamoDB en modo bajo demanda (`PAY_PER
 
 ### 1.3. Cálculo de tarifa: `RidePricingStrategy` (D6)
 
-El coste preliminar del viaje se calcula en `rides` al ejecutar `finishRide` mediante el patrón **Strategy** (`AGENTS.md` §5.4): una interfaz `RidePricingStrategy` registrada por `VehicleType`, abierta a nuevos tipos de vehículo o tarifas sin modificar el caso de uso (OCP) y exactamente alineada con `tools/synthetic-generator` (`Rules.java`) y el data mart `dm_rides`:
+El coste preliminar del viaje se calcula en `rides` al ejecutar `finishRide` mediante el patrón **Strategy** (`AGENTS.md` §5.4): una interfaz `RidePricingStrategy` que recibe el `VehicleType` y la duración del viaje. Para cambiar de algoritmo se inyecta otra implementación sin tocar el caso de uso (OCP); un `VehicleType` nuevo obliga a definir su tarifa, porque el `switch` de `PerMinutePricingStrategy` es exhaustivo y, sin ella, no compila. El cálculo está exactamente alineado con `tools/synthetic-generator` (`Rules.java`) y el data mart `dm_rides`:
 
 | `VehicleType` | Desbloqueo | Tarifa por minuto | Regla de redondeo | Ejemplo (`rides.yaml`) |
 |---|---|---|---|---|

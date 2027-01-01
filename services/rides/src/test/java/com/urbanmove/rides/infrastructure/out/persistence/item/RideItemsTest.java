@@ -14,7 +14,7 @@ import com.urbanmove.rides.architecture.model.ride.lifecycle.ActiveRide;
 import com.urbanmove.rides.architecture.model.ride.lifecycle.FinishedRide;
 import com.urbanmove.rides.architecture.model.ride.lifecycle.RideChange;
 import com.urbanmove.rides.architecture.model.ride.lifecycle.RideDetails;
-import com.urbanmove.rides.architecture.model.ride.pricing.RidePricingRegistry;
+import com.urbanmove.rides.architecture.model.ride.pricing.PerMinutePricingStrategy;
 import com.urbanmove.rides.architecture.model.vehicle.VehicleId;
 import com.urbanmove.rides.architecture.model.vehicle.VehicleType;
 import com.urbanmove.rides.infrastructure.out.persistence.RidesTable;
@@ -52,7 +52,7 @@ final class RideItemsTest {
                         new ZoneId("mesa-y-lopez"),
                         Optional.of(new DistanceKm(new BigDecimal("6.4"))),
                         T0.plusSeconds(1350),
-                        RidePricingRegistry.defaultRegistry().forType(VehicleType.SCOOTER)));
+                        PerMinutePricingStrategy.standard()));
         @SuppressWarnings("unchecked")
         FinishedRide finished = ((RideChange<FinishedRide>) transitioned.value()).ride();
 
