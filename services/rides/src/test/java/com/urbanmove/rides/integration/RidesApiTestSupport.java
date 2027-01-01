@@ -203,7 +203,7 @@ public abstract class RidesApiTestSupport {
         for (Message msg : messages) {
             JsonNode node = JSON.readTree(msg.body());
             String rideId = node.path("payload").path("rideId").asText("");
-            EVENTS_BY_RIDE.computeIfAbsent(rideId, k -> new ArrayList<>()).add(node);
+            EVENTS_BY_RIDE.computeIfAbsent(rideId, _ -> new ArrayList<>()).add(node);
             SQS.deleteMessage(r -> r.queueUrl(OBSERVER_QUEUE_URL).receiptHandle(msg.receiptHandle()));
         }
     }

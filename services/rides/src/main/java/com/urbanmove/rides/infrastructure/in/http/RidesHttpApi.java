@@ -79,7 +79,7 @@ public final class RidesHttpApi {
             JavalinConfig config, TokenVerifier tokenVerifier, RequestContextHolder requestContextHolder) {
         config.routes.before(ctx -> bindRequestContext(ctx, requestContextHolder));
         config.routes.beforeMatched(ctx -> authorize(ctx, tokenVerifier));
-        config.routes.after(ctx -> clearRequestContext(requestContextHolder));
+        config.routes.after(_ -> clearRequestContext(requestContextHolder));
     }
 
     private static void registerRideRoutes(JavalinConfig config, RideHandlers handlers) {

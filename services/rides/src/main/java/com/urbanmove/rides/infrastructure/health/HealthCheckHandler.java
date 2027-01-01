@@ -59,7 +59,7 @@ public final class HealthCheckHandler implements Handler {
             for (SubmittedCheck entry : submitted) {
                 ProbeResult outcome = awaitOutcome(entry.future(), deadlineNanos);
                 switch (outcome) {
-                    case ProbeResult.Up up -> results.put(entry.check().name(), "UP");
+                    case ProbeResult.Up _ -> results.put(entry.check().name(), "UP");
                     case ProbeResult.Down(String reason) -> {
                         results.put(entry.check().name(), "DOWN");
                         log.atWarn()
