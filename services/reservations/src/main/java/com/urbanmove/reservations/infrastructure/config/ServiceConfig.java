@@ -31,12 +31,6 @@ public record ServiceConfig(
     public static final int DEFAULT_LIST_HISTORY_DAYS = 90;
 
     public ServiceConfig {
-        Objects.requireNonNull(serviceName, "serviceName");
-        Objects.requireNonNull(awsRegion, "awsRegion");
-        Objects.requireNonNull(dynamoTable, "dynamoTable");
-        Objects.requireNonNull(eventsTopicArn, "eventsTopicArn");
-        Objects.requireNonNull(eventsQueueUrl, "eventsQueueUrl");
-        Objects.requireNonNull(availabilityUrl, "availabilityUrl");
         Objects.requireNonNull(jwtSecret, "jwtSecret");
         requireNotBlank(serviceName, "serviceName");
         requireBetween(port, 0, 65535, "Invalid port: " + port);
@@ -86,7 +80,7 @@ public record ServiceConfig(
     }
 
     private static void requireNotBlank(String value, String name) {
-        if (value.isBlank()) {
+        if (Objects.requireNonNull(value, name).isBlank()) {
             throw new IllegalArgumentException(name + " must not be blank");
         }
     }

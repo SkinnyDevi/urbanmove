@@ -22,7 +22,6 @@ import software.amazon.awssdk.services.dynamodb.model.ScalarAttributeType;
 /** Diseño de claves, índices (`gsi1`, `gsi2`, `gsi3`), formateo UTC fijo y creación local de `urbanmove-reservations`. */
 public final class ReservationsTable {
 
-    public static final String TABLE_NAME = "urbanmove-reservations";
     public static final String PK = "pk";
     public static final String GSI1 = "gsi1";
     public static final String GSI1_PK = "gsi1pk";
