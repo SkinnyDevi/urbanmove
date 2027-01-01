@@ -7,7 +7,7 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Punto de entrada AWS Lambda (runtime java21) con inicialización perezosa reutilizable en warm start.
+ * Punto de entrada AWS Lambda (runtime java25) con inicialización perezosa reutilizable en warm start.
  */
 public final class DatamartsBuilderEntrypoint
         implements RequestHandler<Map<String, Object>, Map<String, Object>> {

@@ -174,7 +174,7 @@ A diferencia de una cola de eventos de negocio, los mensajes de `reservation-exp
 
 ### Local (`docker-compose.yml` + `infra/local/localstack/init-aws.sh`)
 - El servicio `lambda-build` compila `lambdas/reservation-expiration/target/reservation-expiration.jar` y lo monta en el contenedor de `localstack`.
-- `init-aws.sh` crea la cola `reservation-expiration-dlq`, despliega la función (`runtime = java21`, `memory-size = 256`, `timeout = 30`, `role = arn:aws:iam::000000000000:role/LabRole`), configura `put-function-event-invoke-config --maximum-retry-attempts 2 --destination-config '{"OnFailure":{"Destination":"<dlq-arn>"}}'`, crea la regla `events put-rule --schedule-expression "rate(1 minute)"` en estado **`DISABLED`**, añade `lambda add-permission` para EventBridge y registra el target con `DeadLetterConfig`.
+- `init-aws.sh` crea la cola `reservation-expiration-dlq`, despliega la función (`runtime = java25`, `memory-size = 256`, `timeout = 30`, `role = arn:aws:iam::000000000000:role/LabRole`), configura `put-function-event-invoke-config --maximum-retry-attempts 2 --destination-config '{"OnFailure":{"Destination":"<dlq-arn>"}}'`, crea la regla `events put-rule --schedule-expression "rate(1 minute)"` en estado **`DISABLED`**, añade `lambda add-permission` para EventBridge y registra el target con `DeadLetterConfig`.
 - Para garantizar que `reservation-expiration-dlq` permanezca **vacía en un arranque normal** aunque `reservations` tarde en compilar o arrancar, `init-aws.sh` espera en segundo plano a que `http://reservations:8080/health` responda `200` y entonces ejecuta `put-rule --state ENABLED` + `put-targets` (requisito de LocalStack 4.14.0 para registrar el *job* en el planificador, ver §4). Así no se produce ningún disparo fallido antes de que `reservations` esté operativo y `docker compose up -d --wait` termina limpio sin contenedores efímeros adicionales.
 
 ### Recursos Terraform requeridos para AWS Academy (A-17)
@@ -191,7 +191,7 @@ Cumpliendo estrictamente `AGENTS.md` §8 (**exclusivamente `data.aws_iam_role.la
 6. **`aws_lambda_function.reservation_expiration`**:
    - `function_name = "reservation-expiration"`
    - `role = data.aws_iam_role.lab_role.arn`
-   - `runtime = "java21"`
+   - `runtime = "java25"`
    - `handler = "com.urbanmove.reservationexpiration.infrastructure.config.ReservationExpirationHandler::handleRequest"`
    - `filename = ".../lambdas/reservation-expiration/target/reservation-expiration.jar"` + `source_code_hash = filebase64sha256(...)`
    - `memory_size = 256`, `timeout = 30`

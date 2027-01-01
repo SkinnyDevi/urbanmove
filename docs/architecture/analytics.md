@@ -49,7 +49,7 @@ La separación estricta de paquetes está verificada por [`ArchitectureBoundarie
 
 ```text
 com.urbanmove.analytics/
-├── architecture/                          # Java 21 puro (cero frameworks/SDK)
+├── architecture/                          # Java 25 puro (cero frameworks/SDK)
 │   ├── model/
 │   │   ├── access/                        # Caller (Human | Service), Role, RoleSet, ServiceId, UserId
 │   │   ├── common/                        # ZoneId, ZoneRef, VehicleType, PeriodType, PeriodId, TimeSlotLabel, RelocationStrategy, InstantRange

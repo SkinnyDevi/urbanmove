@@ -46,7 +46,7 @@ Lo que cumple de `AGENTS.md`:
 
 ## Desarrollo
 
-Necesita Node 22. Si no lo tienes instalado, todo funciona con Docker.
+Necesita Node 26. Si no lo tienes instalado, todo funciona con Docker.
 
 ```bash
 cd apps/maintenance-app
@@ -59,7 +59,7 @@ npm run build       # comprueba los tipos y genera dist/
 Sin Node, con Docker:
 
 ```bash
-docker run --rm -v "$PWD/apps/maintenance-app:/app" -w /app node:22.11.0-alpine sh -c "npm ci && npm test"
+docker run --rm -v "$PWD/apps/maintenance-app:/app" -w /app node:26-alpine sh -c "npm ci && npm test"
 ```
 
 La imagen Docker también ejecuta los tests al construirse: si uno falla, la imagen no se crea.

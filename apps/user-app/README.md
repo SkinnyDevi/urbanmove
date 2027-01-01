@@ -95,7 +95,7 @@ En el navegador solo se guardan el token y el trayecto pendiente de confirmar, e
 
 ## Desarrollo
 
-Necesita Node 22. Si no lo tienes, la imagen Docker compila la app y ejecuta los tests al construirse.
+Necesita Node 26. Si no lo tienes, la imagen Docker compila la app y ejecuta los tests al construirse.
 
 ```bash
 cd apps/user-app
