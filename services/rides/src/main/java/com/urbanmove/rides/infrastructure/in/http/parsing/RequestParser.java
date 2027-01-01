@@ -20,6 +20,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 /** Validador estricto de peticiones HTTP de `rides` que acumula todos los errores juntos conforme a RFC 7807. */
@@ -61,7 +62,7 @@ public final class RequestParser {
     public ParsedFinishRide parseFinishRide(
             String rawRideId, String rawBody, String idempotencyKeyHeader) {
         List<ApiProblem.FieldError> errors = new ArrayList<>();
-        RideId rideId = rideIdOf(rawRideId, errors);
+        RideId rideId = collect(RideId.parse(rawRideId), "rideId", errors);
         UUID idempotencyKey = parseRequiredUuid(idempotencyKeyHeader, "Idempotency-Key", errors);
         ObjectNode object = tryParseObject(rawBody, errors);
         ZoneId destinationZoneId = null;
@@ -81,21 +82,11 @@ public final class RequestParser {
 
     public RideId parseRideId(String rawRideId) {
         List<ApiProblem.FieldError> errors = new ArrayList<>();
-        RideId rideId = rideIdOf(rawRideId, errors);
+        RideId rideId = collect(RideId.parse(rawRideId), "rideId", errors);
         if (!errors.isEmpty()) {
             throw ApiProblem.validation(errors);
         }
         return rideId;
-    }
-
-    private static RideId rideIdOf(String raw, List<ApiProblem.FieldError> errors) {
-        return switch (RideId.parse(raw)) {
-            case ParseResult.Valid<RideId>(var valid) -> valid;
-            case ParseResult.Invalid<RideId>(var reason) -> {
-                errors.add(new ApiProblem.FieldError("rideId", reason));
-                yield null;
-            }
-        };
     }
 
     private static Optional<ReservationId> reservationIdOf(ObjectNode object, List<ApiProblem.FieldError> errors) {
@@ -107,13 +98,7 @@ public final class RequestParser {
             errors.add(new ApiProblem.FieldError("reservationId", "must be a string"));
             return Optional.empty();
         }
-        return switch (ReservationId.parse(node.asText())) {
-            case ParseResult.Valid<ReservationId>(var valid) -> Optional.of(valid);
-            case ParseResult.Invalid<ReservationId>(var reason) -> {
-                errors.add(new ApiProblem.FieldError("reservationId", reason));
-                yield Optional.empty();
-            }
-        };
+        return Optional.ofNullable(collect(ReservationId.parse(node.asText()), "reservationId", errors));
     }
 
     private static Optional<DistanceKm> distanceOf(ObjectNode object, List<ApiProblem.FieldError> errors) {
@@ -125,13 +110,7 @@ public final class RequestParser {
             errors.add(new ApiProblem.FieldError("distanceKm", "must be a number >= 0"));
             return Optional.empty();
         }
-        return switch (DistanceKm.parse(node.decimalValue())) {
-            case ParseResult.Valid<DistanceKm>(var valid) -> Optional.of(valid);
-            case ParseResult.Invalid<DistanceKm>(var reason) -> {
-                errors.add(new ApiProblem.FieldError("distanceKm", reason));
-                yield Optional.empty();
-            }
-        };
+        return Optional.ofNullable(collect(DistanceKm.parse(node.decimalValue()), "distanceKm", errors));
     }
 
     private ObjectNode tryParseObject(String rawBody, List<ApiProblem.FieldError> errors) {
@@ -166,7 +145,7 @@ public final class RequestParser {
     private static <T> T parseRequiredStringField(
             ObjectNode object,
             String field,
-            java.util.function.Function<String, ParseResult<T>> parser,
+            Function<String, ParseResult<T>> parser,
             List<ApiProblem.FieldError> errors) {
         JsonNode node = object.get(field);
         if (node == null || node.isNull()) {
@@ -177,7 +156,12 @@ public final class RequestParser {
             errors.add(new ApiProblem.FieldError(field, "must be a string"));
             return null;
         }
-        return switch (parser.apply(node.asText())) {
+        return collect(parser.apply(node.asText()), field, errors);
+    }
+
+    /** Devuelve {@code null} y anota el error si el valor no es válido, para seguir acumulando el resto. */
+    private static <T> T collect(ParseResult<T> result, String field, List<ApiProblem.FieldError> errors) {
+        return switch (result) {
             case ParseResult.Valid<T>(var valid) -> valid;
             case ParseResult.Invalid<T>(var reason) -> {
                 errors.add(new ApiProblem.FieldError(field, reason));

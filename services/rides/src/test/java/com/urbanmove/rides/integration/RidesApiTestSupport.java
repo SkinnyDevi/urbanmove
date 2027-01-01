@@ -51,6 +51,8 @@ public abstract class RidesApiTestSupport {
     protected static final HttpClient HTTP = HttpClient.newHttpClient();
     protected static final Instant BASE_TIME = Instant.parse("2026-11-15T09:05:00.000Z");
 
+    // Un solo contenedor para toda la JVM de pruebas: lo elimina Ryuk al terminar.
+    @SuppressWarnings("resource")
     protected static final GenericContainer<?> LOCALSTACK =
             new GenericContainer<>("localstack/localstack:4.14.0")
                     .withEnv("SERVICES", "dynamodb,sns,sqs")

@@ -46,38 +46,50 @@ public final class HealthCheckHandler implements Handler {
     @Override
     public void handle(Context ctx) {
         Map<String, String> results = new LinkedHashMap<>();
-        boolean allCriticalUp = true;
+        boolean allCriticalUp = runChecks(results);
+        ctx.status(allCriticalUp ? HttpStatus.OK : HttpStatus.SERVICE_UNAVAILABLE)
+                .json(new HealthResponse(allCriticalUp ? "UP" : "DOWN", service, results));
+    }
 
+    /** Lanza las sondas en paralelo y anota cada resultado; {@code false} si falla alguna crítica. */
+    private boolean runChecks(Map<String, String> results) {
         long deadlineNanos = System.nanoTime() + totalTimeout.toNanos();
         ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
         try {
-            List<SubmittedCheck> submitted = new ArrayList<>(checks.size());
-            for (HealthCheck check : checks) {
-                submitted.add(new SubmittedCheck(check, executor.submit(check::check)));
+            boolean allCriticalUp = true;
+            for (SubmittedCheck entry : submit(executor)) {
+                // `&=` no cortocircuita: las sondas siguientes se anotan aunque ya haya fallado una crítica.
+                allCriticalUp &= recordOutcome(entry.check(), awaitOutcome(entry.future(), deadlineNanos), results);
             }
-
-            for (SubmittedCheck entry : submitted) {
-                ProbeResult outcome = awaitOutcome(entry.future(), deadlineNanos);
-                switch (outcome) {
-                    case ProbeResult.Up _ -> results.put(entry.check().name(), "UP");
-                    case ProbeResult.Down(String reason) -> {
-                        results.put(entry.check().name(), "DOWN");
-                        log.atWarn()
-                                .addKeyValue("dependency", entry.check().name())
-                                .addKeyValue("reason", reason)
-                                .log("Health check reported DOWN");
-                        if (entry.check().critical()) {
-                            allCriticalUp = false;
-                        }
-                    }
-                }
-            }
+            return allCriticalUp;
         } finally {
             executor.shutdownNow();
         }
+    }
 
-        ctx.status(allCriticalUp ? HttpStatus.OK : HttpStatus.SERVICE_UNAVAILABLE)
-                .json(new HealthResponse(allCriticalUp ? "UP" : "DOWN", service, results));
+    private List<SubmittedCheck> submit(ExecutorService executor) {
+        List<SubmittedCheck> submitted = new ArrayList<>(checks.size());
+        for (HealthCheck check : checks) {
+            submitted.add(new SubmittedCheck(check, executor.submit(check::check)));
+        }
+        return submitted;
+    }
+
+    private boolean recordOutcome(HealthCheck check, ProbeResult outcome, Map<String, String> results) {
+        return switch (outcome) {
+            case ProbeResult.Up _ -> {
+                results.put(check.name(), "UP");
+                yield true;
+            }
+            case ProbeResult.Down(String reason) -> {
+                results.put(check.name(), "DOWN");
+                log.atWarn()
+                        .addKeyValue("dependency", check.name())
+                        .addKeyValue("reason", reason)
+                        .log("Health check reported DOWN");
+                yield !check.critical();
+            }
+        };
     }
 
     private ProbeResult awaitOutcome(Future<ProbeResult> future, long deadlineNanos) {

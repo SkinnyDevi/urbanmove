@@ -43,6 +43,7 @@ public final class HttpDependencyClient {
     public HttpDependencyClient(
             String dependencyName, URI baseUrl, HttpClientSettings settings, Duration totalDeadline, Clock clock) {
         this.dependencyName = Objects.requireNonNull(dependencyName, "dependencyName");
+        Objects.requireNonNull(settings, "settings");
         this.exchange = new TimedExchange(Objects.requireNonNull(settings.http(), "http"));
         this.normalizedBaseUrl =
                 stripTrailingSlashes(Objects.requireNonNull(baseUrl, "baseUrl").toString());

@@ -78,20 +78,25 @@ public final class RideListing {
         Map<String, AttributeValue> startKey = null;
         do {
             QueryResponse response = dynamo.query(request.toBuilder().exclusiveStartKey(startKey).build());
-            for (Map<String, AttributeValue> item : response.items()) {
-                Ride ride = RideItems.fromItem(item);
-                if (matchesFilters(ride, query)) {
-                    collected.add(ride);
-                    if (collected.size() >= wanted) {
-                        return collected;
-                    }
-                }
-            }
-            startKey = response.hasLastEvaluatedKey() && !response.lastEvaluatedKey().isEmpty()
-                    ? response.lastEvaluatedKey()
-                    : null;
-        } while (startKey != null);
+            collected.addAll(matches(response.items(), query, wanted - collected.size()));
+            startKey = nextStartKey(response.lastEvaluatedKey());
+        } while (startKey != null && collected.size() < wanted);
         return collected;
+    }
+
+    /** El stream es perezoso: alcanzado el máximo, no convierte ningún elemento más. */
+    private static List<Ride> matches(
+            List<Map<String, AttributeValue>> items, RideReader.SearchQuery query, int max) {
+        return items.stream()
+                .map(RideItems::fromItem)
+                .filter(ride -> matchesFilters(ride, query))
+                .limit(max)
+                .toList();
+    }
+
+    /** {@code null} cuando DynamoDB no deja más páginas. */
+    private static Map<String, AttributeValue> nextStartKey(Map<String, AttributeValue> lastEvaluatedKey) {
+        return lastEvaluatedKey.isEmpty() ? null : lastEvaluatedKey;
     }
 
     private QueryRequest requestFor(IndexPartition partition, String before, int pageSize) {
@@ -128,9 +133,7 @@ public final class RideListing {
                     all.add(ride);
                 }
             }
-            startKey = response.hasLastEvaluatedKey() && !response.lastEvaluatedKey().isEmpty()
-                    ? response.lastEvaluatedKey()
-                    : null;
+            startKey = nextStartKey(response.lastEvaluatedKey());
         } while (startKey != null);
 
         all.sort(Comparator.comparing(RideListing::sortKeyOf).reversed());
