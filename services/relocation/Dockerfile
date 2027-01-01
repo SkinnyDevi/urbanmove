@@ -4,7 +4,7 @@
 # Los tests NO se ejecutan aquí: necesitan Docker (Testcontainers) y los ejecuta el CI.
 
 # --- 1. Compilación -----------------------------------------------------------
-FROM maven:3.9-eclipse-temurin-21 AS build
+FROM maven:3.9-eclipse-temurin-25 AS build
 WORKDIR /build
 
 # Primero solo los pom, para que Docker reutilice la capa de dependencias
@@ -17,7 +17,7 @@ COPY relocation/src relocation/src
 RUN mvn -f relocation/pom.xml -q -B -DskipTests package
 
 # --- 2. Ejecución -------------------------------------------------------------
-FROM eclipse-temurin:21-jre-alpine
+FROM eclipse-temurin:25-jre-alpine
 RUN addgroup -S app && adduser -S app -G app
 WORKDIR /app
 COPY --from=build /build/relocation/target/relocation.jar app.jar

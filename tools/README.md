@@ -9,7 +9,7 @@ Herramientas que no se despliegan en AWS: sirven para desarrollar, probar y ense
 | [`telemetry-simulator`](telemetry-simulator/README.md) | Envía telemetría simulada de la flota al servicio telemetry, para que la demo funcione sola (baterías que se gastan, alertas, órdenes de mantenimiento). |
 | [`map-viewer`](map-viewer/README.md) | Página web (HTML y JavaScript) que dibuja en un mapa los datos del generador y permite avanzar en el tiempo. No es parte del proyecto Maven: se abre con doble clic en `index.html`. |
 
-Requisitos: **Java 21** y **Maven** (IntelliJ trae Maven integrado).
+Requisitos: **Java 25** y **Maven** (IntelliJ trae Maven integrado).
 
 ## Desde IntelliJ (recomendado)
 
@@ -29,6 +29,6 @@ mvn package    # además genera los .jar en contract-validator/target y syntheti
 
 ## Versiones
 
-Todas se fijan en `tools/pom.xml`: Java 21, Jackson 2.22.1, networknt json-schema-validator 2.0.8, swagger-parser 2.1.22 (tests de los contratos OpenAPI) y JUnit 5.12.2.
+Todas se fijan en `tools/pom.xml`: Java 25, Jackson 2.21.10, networknt json-schema-validator 2.0.8, swagger-parser 2.1.49 (tests de los contratos OpenAPI) y JUnit 6.1.3.
 
 `mvn test` en `contract-validator` comprueba tanto los eventos (`docs/contracts/asyncapi/`) como los contratos REST (`docs/contracts/openapi/`).

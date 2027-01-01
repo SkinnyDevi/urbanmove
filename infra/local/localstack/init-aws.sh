@@ -107,7 +107,7 @@ deploy_maintenance_detection() {
   printf '{"Variables":{"MAINTENANCE_URL":"http://maintenance:8080","JWT_SECRET":"%s"}}' "$JWT_SECRET" \
     > /tmp/maintenance-detection-env.json
   awslocal lambda create-function --function-name maintenance-detection --region "$REGION" \
-    --runtime java21 --memory-size 256 --timeout 30 \
+    --runtime java25 --memory-size 256 --timeout 30 \
     --handler com.urbanmove.maintenancedetection.interfaces.MaintenanceDetectionHandler::handleRequest \
     --role arn:aws:iam::000000000000:role/LabRole \
     --environment file:///tmp/maintenance-detection-env.json \
@@ -137,7 +137,7 @@ deploy_analytics_ingestion() {
   printf '{"Variables":{"DATALAKE_BUCKET":"urbanmove-datalake","DEDUP_TABLE":"urbanmove-analytics-dedup","AWS_ENDPOINT_URL":"http://localstack:4566"}}' \
     > /tmp/analytics-ingestion-env.json
   awslocal lambda create-function --function-name analytics-ingestion --region "$REGION" \
-    --runtime java21 --memory-size 256 --timeout 30 \
+    --runtime java25 --memory-size 256 --timeout 30 \
     --handler com.urbanmove.analyticsingestion.interfaces.AnalyticsIngestionHandler::handleRequest \
     --role arn:aws:iam::000000000000:role/LabRole \
     --environment file:///tmp/analytics-ingestion-env.json \
@@ -172,7 +172,7 @@ deploy_datamarts_builder() {
 
   local fn_arn
   fn_arn=$(awslocal lambda create-function --function-name datamarts-builder --region "$REGION" \
-    --runtime java21 --memory-size 256 --timeout 60 \
+    --runtime java25 --memory-size 256 --timeout 60 \
     --handler com.urbanmove.datamartsbuilder.infrastructure.config.DatamartsBuilderEntrypoint::handleRequest \
     --role arn:aws:iam::000000000000:role/LabRole \
     --environment '{"Variables":{"DATALAKE_BUCKET":"urbanmove-datalake","ANALYTICS_TABLE":"urbanmove-analytics","AWS_ENDPOINT_URL":"http://localstack:4566"}}' \
@@ -260,7 +260,7 @@ with open(sys.argv[2], "w", encoding="utf-8") as fh:
 
   local fn_arn
   fn_arn=$(awslocal lambda create-function --function-name relocation-engine --region "$REGION" \
-    --runtime java21 --memory-size 256 --timeout 30 \
+    --runtime java25 --memory-size 256 --timeout 30 \
     --handler com.urbanmove.relocationengine.infrastructure.config.RelocationEngineEntrypoint::handleRequest \
     --role arn:aws:iam::000000000000:role/LabRole \
     --environment file:///tmp/relocation-engine-env.json \
@@ -346,7 +346,7 @@ with open(sys.argv[1], "w", encoding="utf-8") as fh:
 
   local fn_arn
   fn_arn=$(awslocal lambda create-function --function-name reservation-expiration --region "$REGION" \
-    --runtime java21 --memory-size 256 --timeout 30 \
+    --runtime java25 --memory-size 256 --timeout 30 \
     --handler com.urbanmove.reservationexpiration.infrastructure.config.ReservationExpirationHandler::handleRequest \
     --role arn:aws:iam::000000000000:role/LabRole \
     --environment file:///tmp/reservation-expiration-env.json \

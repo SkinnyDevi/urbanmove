@@ -183,7 +183,7 @@ Tabla única en modo `PAY_PER_REQUEST` con clave de partición `pk` (`S`), índi
 | `infrastructure/out/` | `persistence/`, `security/`, `events/`, `seeding/` | Espejo 1-a-1 de `ports/out`: DynamoDB, `Pbkdf2PasswordHasher` (PBKDF2-HMAC-SHA512), `NimbusTokenIssuer`, `EventEnvelopes` + `SnsOutboxPublisher`, `JsonUserSeedSource`. |
 | `infrastructure/health/` | `HealthCheck`, `ProbeResult`, `DynamoDbHealthCheck`, `SnsHealthCheck`, `HealthCheckHandler` | Sondas ejecutadas en paralelo con timeout individual y total acotado ($\le 2\text{ s}$, por debajo del `HEALTHCHECK` de 3 s, ADR-008 D8). |
 | `infrastructure/{aws,logging,security,config}/` | `AwsClients`, `StartupWait`, `JsonLogEncoder`, `JwtSecretPolicy`, `ServiceConfig`, `IdentityApplication` | Clientes AWS con timeouts (`2 s`/`3 s`), backoff al arranque, logs JSON, política común `JwtSecretPolicy` ($\ge 32$ chars/bytes) y raíz de composición manual. |
-| Recursos y contenedor | `Dockerfile`, `resources/logback.xml`, `resources/seed/users.json` | Imagen multi-etapa `eclipse-temurin:21-jre-alpine`, usuario no root `app`, `HEALTHCHECK` y semilla sin contraseñas. |
+| Recursos y contenedor | `Dockerfile`, `resources/logback.xml`, `resources/seed/users.json` | Imagen multi-etapa `eclipse-temurin:25-jre-alpine`, usuario no root `app`, `HEALTHCHECK` y semilla sin contraseñas. |
 
 ---
 

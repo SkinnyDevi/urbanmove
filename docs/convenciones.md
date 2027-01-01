@@ -50,10 +50,10 @@ La propiedad por bloques está en [`AGENTS.md` §2](../AGENTS.md) y en el [READM
 
 | Parte | Tecnología | Dónde se fijan las versiones |
 |---|---|---|
-| Microservicios | Java 21, Javalin 7, Jackson, Nimbus JOSE (JWT), AWS SDK v2 (DynamoDB, SNS, SQS) con `url-connection-client`, SLF4J + Logback | [`services/pom.xml`](../services/pom.xml) |
-| Lambdas | Java 21, `aws-lambda-java-core/events`, mismas librerías | [`lambdas/pom.xml`](../lambdas/pom.xml) |
-| Herramientas | Java 21 (Maven); `map-viewer` y `dev-token` en JS y Python | [`tools/pom.xml`](../tools/pom.xml) |
-| Apps | TypeScript sin framework, Vite, Vitest, jsdom, Node 22, nginx | `package.json` de cada app (versiones exactas, sin `^`) |
+| Microservicios | Java 25, Javalin 7, Jackson, Nimbus JOSE (JWT), AWS SDK v2 (DynamoDB, SNS, SQS) con `url-connection-client`, SLF4J + Logback | [`services/pom.xml`](../services/pom.xml) |
+| Lambdas | Java 25, `aws-lambda-java-core/events`, mismas librerías | [`lambdas/pom.xml`](../lambdas/pom.xml) |
+| Herramientas | Java 25 (Maven); `map-viewer` y `dev-token` en JS y Python | [`tools/pom.xml`](../tools/pom.xml) |
+| Apps | TypeScript sin framework, Vite, Vitest, jsdom, Node 26, nginx | `package.json` de cada app (versiones exactas, sin `^`) |
 | Local | Docker Compose + **LocalStack 4.14.0** (las 2026.x piden cuenta) | [`docker-compose.yml`](../docker-compose.yml) |
 | Tests | JUnit (Jupiter), Testcontainers, swagger-parser, networknt json-schema-validator | POM padre |
 
@@ -258,7 +258,7 @@ cd apps/<app> && npm test && npm run typecheck && npm run build
 
 - **Dockerfile en dos etapas** (como [`zones/Dockerfile`](../services/zones/Dockerfile)):
   - Contexto `services/`. Primero se copian solo los `pom.xml` y se ejecuta `dependency:go-offline`, para que Docker reutilice esa capa; luego `package -DskipTests`.
-  - La imagen final es `eclipse-temurin:21-jre-alpine`, con usuario sin privilegios, `HEALTHCHECK` con `wget /health` y `-XX:MaxRAMPercentage=75`.
+  - La imagen final es `eclipse-temurin:25-jre-alpine`, con usuario sin privilegios, `HEALTHCHECK` con `wget /health` y `-XX:MaxRAMPercentage=75`.
 - **docker-compose**: cada servicio repite el mismo bloque (`AWS_*`, `DYNAMODB_TABLE`, `DYNAMODB_CREATE_TABLE: "true"`, `JWT_SECRET: ${JWT_SECRET:?…}`, `depends_on: localstack: service_healthy` y `restart: unless-stopped`) con un comentario por variable no evidente.
 - **Lambdas en local**: las compila el servicio `lambda-build` y las despliega `init-aws.sh` (función `deploy_<lambda>`, `--role …/LabRole`, `memory 256`, `timeout 30`). Las conectadas a SQS usan `ReportBatchItemFailures`. Si el `.jar` no existe, se avisa y el bus sigue funcionando.
 - Los `*.sh` y `Dockerfile` usan finales de línea LF (`.gitattributes`).

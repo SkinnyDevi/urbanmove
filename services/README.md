@@ -2,7 +2,7 @@
 
 Todos los servicios Java son módulos de este proyecto Maven (`services/pom.xml`), que fija las versiones en un solo sitio.
 
-**Pila:** Java 21 · **Javalin 7** (HTTP) · AWS SDK v2 (DynamoDB, SNS, SQS) · Jackson · Nimbus JOSE (JWT) · Logback.
+**Pila:** Java 25 · **Javalin 7** (HTTP) · AWS SDK v2 (DynamoDB, SNS, SQS) · Jackson · Nimbus JOSE (JWT) · Logback.
 Sin framework de inyección: cada servicio conecta sus piezas a mano en su clase `*Application` (inyección por constructor, `AGENTS.md` 4.2). Así se ve todo el grafo de objetos en un solo método y el arranque tarda menos de un segundo.
 
 ```bash

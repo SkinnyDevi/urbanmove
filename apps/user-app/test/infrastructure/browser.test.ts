@@ -184,7 +184,7 @@ describe('uuid', () => {
   const V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
   it('is a v4, also without randomUUID (plain HTTP outside localhost)', () => {
-    const fallback = { getRandomValues: (array: Uint8Array) => globalThis.crypto.getRandomValues(array) } as unknown as Crypto;
+    const fallback = { getRandomValues: (array: Uint8Array<ArrayBuffer>) => globalThis.crypto.getRandomValues(array) } as unknown as Crypto;
 
     expect(uuidV4()).toMatch(V4);
     expect(uuidV4(fallback)).toMatch(V4);

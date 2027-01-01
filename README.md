@@ -22,7 +22,7 @@ Las reglas de arquitectura y de código están en [`AGENTS.md`](AGENTS.md).
 
 ## Pila
 
-- **Java 21** con **Javalin 7**, AWS SDK v2 (DynamoDB, SNS), Jackson, Nimbus JOSE (JWT), Logback. Sin framework de inyección ([ADR-003](docs/adr/ADR-003-pila-java-javalin.md)).
+- **Java 25** con **Javalin 7**, AWS SDK v2 (DynamoDB, SNS), Jackson, Nimbus JOSE (JWT), Logback. Sin framework de inyección ([ADR-003](docs/adr/ADR-003-pila-java-javalin.md)).
 - **Una base de datos por servicio** (ADR-001): **DynamoDB** con escrituras condicionales y bandeja de salida de eventos ([ADR-005](docs/adr/ADR-005-dynamodb-y-outbox.md)). Todos los servicios usan DynamoDB, también `zones`.
 - **Eventos**: SNS + SQS con DLQ (ADR-002), con el envelope de [`docs/contracts/asyncapi`](docs/contracts/asyncapi/README.md).
 - **Local**: Docker Compose con **LocalStack 4.14.0** (DynamoDB, SNS, SQS, Lambda…).
@@ -30,7 +30,7 @@ Las reglas de arquitectura y de código están en [`AGENTS.md`](AGENTS.md).
 
 ## Arrancar en local
 
-Necesitas Docker y Java 21 (IntelliJ trae Maven).
+Necesitas Docker y Java 25 (IntelliJ trae Maven).
 
 ```bash
 cp .env.example .env            # rellena JWT_SECRET (y HOST_UID/HOST_GID si `id -u`/`id -g` != 1000; nunca se sube al repo)

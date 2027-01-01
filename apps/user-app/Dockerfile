@@ -2,7 +2,7 @@
 #   docker build -t urbanmove-user-app apps/user-app
 
 # --- 1. Compilación (y tests) ---------------------------------------------------
-FROM node:22.11.0-alpine AS build
+FROM node:26-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -11,7 +11,7 @@ COPY . .
 RUN npm test && npm run build
 
 # --- 2. Ejecución -------------------------------------------------------------
-FROM nginx:1.27.3-alpine
+FROM nginx:1.30-alpine3.24
 # Valores para Docker, donde el nombre del servicio basta. nginx pregunta directamente al DNS, sin dominios de búsqueda
 # ni /etc/hosts, así que en ECS hacen falta el DNS de la VPC (p. ej. 169.254.169.253) y el dominio completo de Cloud Map,
 # con su punto inicial (p. ej. .urbanmove.local).
