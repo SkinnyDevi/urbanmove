@@ -7,11 +7,15 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.urbanmove.rides.architecture.model.TransitionResult;
-import com.urbanmove.rides.architecture.model.ride.Ride;
 import com.urbanmove.rides.architecture.model.ride.RideId;
-import com.urbanmove.rides.architecture.model.ride.RidePricingRegistry;
 import com.urbanmove.rides.architecture.model.ride.UserId;
 import com.urbanmove.rides.architecture.model.ride.ZoneId;
+import com.urbanmove.rides.architecture.model.ride.lifecycle.ActiveRide;
+import com.urbanmove.rides.architecture.model.ride.lifecycle.FinishedRide;
+import com.urbanmove.rides.architecture.model.ride.lifecycle.Ride;
+import com.urbanmove.rides.architecture.model.ride.lifecycle.RideChange;
+import com.urbanmove.rides.architecture.model.ride.lifecycle.RideDetails;
+import com.urbanmove.rides.architecture.model.ride.pricing.PerMinutePricingStrategy;
 import com.urbanmove.rides.architecture.model.vehicle.VehicleId;
 import com.urbanmove.rides.architecture.model.vehicle.VehicleType;
 import com.urbanmove.rides.architecture.ports.out.persistence.IdempotencyStore;
@@ -76,11 +80,11 @@ class DynamoRideWriterTest {
         assertEquals(2, new HashSet<>(recovering.tokens()).size(),
                 "A canceled transaction must be retried with a fresh clientRequestToken");
 
-        RecordingDynamo exhaustedStart = new RecordingDynamo(call -> canceled(OK, CONFLICT, OK, OK));
+        RecordingDynamo exhaustedStart = new RecordingDynamo(_ -> canceled(OK, CONFLICT, OK, OK));
         assertInstanceOf(RideWriter.StartOutcome.ConcurrentConflict.class, start(exhaustedStart));
         assertEquals(MAX_RETRIES + 1, exhaustedStart.requests.size());
 
-        RecordingDynamo exhaustedFinish = new RecordingDynamo(call -> canceled(CONFLICT, OK, OK, OK));
+        RecordingDynamo exhaustedFinish = new RecordingDynamo(_ -> canceled(CONFLICT, OK, OK, OK));
         assertInstanceOf(RideWriter.FinishOutcome.ConcurrentConflict.class, finish(exhaustedFinish));
         assertEquals(MAX_RETRIES + 1, exhaustedFinish.requests.size());
     }
@@ -94,12 +98,12 @@ class DynamoRideWriterTest {
         assertEquals(recovering.requests.get(0), recovering.requests.get(1),
                 "TransactionInProgress must be retried with the exact same request and token");
 
-        RecordingDynamo exhaustedStart = new RecordingDynamo(call -> inProgress());
+        RecordingDynamo exhaustedStart = new RecordingDynamo(_ -> inProgress());
         assertInstanceOf(RideWriter.StartOutcome.ConcurrentConflict.class, start(exhaustedStart));
         assertEquals(MAX_RETRIES + 1, exhaustedStart.requests.size());
         assertEquals(1, new HashSet<>(exhaustedStart.tokens()).size());
 
-        RecordingDynamo exhaustedFinish = new RecordingDynamo(call -> inProgress());
+        RecordingDynamo exhaustedFinish = new RecordingDynamo(_ -> inProgress());
         assertInstanceOf(RideWriter.FinishOutcome.ConcurrentConflict.class, finish(exhaustedFinish));
         assertEquals(1, new HashSet<>(exhaustedFinish.tokens()).size());
     }
@@ -107,29 +111,29 @@ class DynamoRideWriterTest {
     @Test
     void propagatesUnexpectedFailuresWithoutRetrying() {
         RecordingDynamo mismatch = new RecordingDynamo(
-                call -> IdempotentParameterMismatchException.builder().message("mismatch").build());
+                _ -> IdempotentParameterMismatchException.builder().message("mismatch").build());
         assertThrows(IdempotentParameterMismatchException.class, () -> start(mismatch));
         assertEquals(1, mismatch.requests.size());
 
-        RecordingDynamo validation = new RecordingDynamo(call -> canceled("ValidationError", OK, OK, OK));
+        RecordingDynamo validation = new RecordingDynamo(_ -> canceled("ValidationError", OK, OK, OK));
         assertThrows(TransactionCanceledException.class, () -> finish(validation));
         assertEquals(1, validation.requests.size());
     }
 
     private static void assertStart(Class<? extends RideWriter.StartOutcome> expected, String... codes) {
-        RecordingDynamo dynamo = new RecordingDynamo(call -> canceled(codes));
+        RecordingDynamo dynamo = new RecordingDynamo(_ -> canceled(codes));
         assertInstanceOf(expected, start(dynamo));
         assertEquals(1, dynamo.requests.size(), "A definitive conditional failure must not be retried");
     }
 
     private static void assertFinish(Class<? extends RideWriter.FinishOutcome> expected, String... codes) {
-        RecordingDynamo dynamo = new RecordingDynamo(call -> canceled(codes));
+        RecordingDynamo dynamo = new RecordingDynamo(_ -> canceled(codes));
         assertInstanceOf(expected, finish(dynamo));
         assertEquals(1, dynamo.requests.size(), "A definitive conditional failure must not be retried");
     }
 
     private static RideWriter.StartOutcome start(RecordingDynamo dynamo) {
-        Ride.Active active = activeRide();
+        ActiveRide active = activeRide();
         return writer(dynamo).start(
                 active,
                 UUID.randomUUID(),
@@ -139,14 +143,14 @@ class DynamoRideWriterTest {
     }
 
     private static RideWriter.FinishOutcome finish(RecordingDynamo dynamo) {
-        Ride.Active active = activeRide();
-        TransitionResult<Ride.Transitioned<Ride.Finished>, Ride.Action> result = active.finish(
+        ActiveRide active = activeRide();
+        TransitionResult<RideChange<FinishedRide>, Ride.Action> result = active.finish(
                 new ZoneId("mesa-y-lopez"),
                 Optional.empty(),
                 T0.plusSeconds(600),
-                RidePricingRegistry.defaultRegistry().forType(active.vehicleType()));
-        if (!(result instanceof TransitionResult.Transitioned<Ride.Transitioned<Ride.Finished>, Ride.Action>(
-                Ride.Transitioned<Ride.Finished> transitioned))) {
+                PerMinutePricingStrategy.standard());
+        if (!(result instanceof TransitionResult.Transitioned<RideChange<FinishedRide>, Ride.Action>(
+                RideChange<FinishedRide> transitioned))) {
             throw new AssertionError("An active ride must be finishable");
         }
         return writer(dynamo).finish(
@@ -160,18 +164,18 @@ class DynamoRideWriterTest {
 
     private static DynamoRideWriter writer(RecordingDynamo dynamo) {
         return new DynamoRideWriter(
-                dynamo.client(), RidesTable.TABLE_NAME, new EventEnvelopes(new ObjectMapper()), MAX_RETRIES, ms -> {});
+                dynamo.client(), RidesTable.TABLE_NAME, new EventEnvelopes(new ObjectMapper()), MAX_RETRIES, _ -> {});
     }
 
-    private static Ride.Active activeRide() {
-        return Ride.start(
+    private static ActiveRide activeRide() {
+        return ActiveRide.start(new RideDetails(
                 new RideId("ride-0001"),
                 new VehicleId("veh-0042"),
                 VehicleType.BIKE,
                 new UserId("usr-0007"),
                 Optional.empty(),
                 new ZoneId("tafira"),
-                T0).ride();
+                T0)).ride();
     }
 
     private static RuntimeException canceled(String... codes) {
@@ -203,7 +207,7 @@ class DynamoRideWriterTest {
             return (DynamoDbClient) Proxy.newProxyInstance(
                     DynamoDbClient.class.getClassLoader(),
                     new Class<?>[] {DynamoDbClient.class},
-                    (proxy, method, args) -> {
+                    (_, method, args) -> {
                         if (!"transactWriteItems".equals(method.getName())
                                 || !(args[0] instanceof TransactWriteItemsRequest request)) {
                             throw new UnsupportedOperationException(method.getName());

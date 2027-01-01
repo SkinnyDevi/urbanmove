@@ -2,12 +2,9 @@ package com.urbanmove.rides.infrastructure.out.zones;
 
 import com.urbanmove.rides.architecture.model.ride.ZoneId;
 import com.urbanmove.rides.architecture.ports.out.zones.ZonesCatalog;
-import com.urbanmove.rides.infrastructure.http.HttpDependencyClient;
-import com.urbanmove.rides.infrastructure.http.RequestContext;
+import com.urbanmove.rides.infrastructure.http.client.HttpClientSettings;
+import com.urbanmove.rides.infrastructure.http.client.HttpDependencyClient;
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.time.Duration;
-import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -18,21 +15,15 @@ public final class HttpZonesCatalog implements ZonesCatalog {
 
     private final HttpDependencyClient client;
 
-    public HttpZonesCatalog(
-            HttpClient http,
-            URI zonesUrl,
-            Duration timeout,
-            Duration baseDelay,
-            Supplier<RequestContext> requestContextSupplier) {
-        this.client = new HttpDependencyClient(
-                "zones", http, zonesUrl, timeout, baseDelay, requestContextSupplier);
+    public HttpZonesCatalog(HttpClientSettings settings, URI zonesUrl) {
+        this.client = new HttpDependencyClient("zones", zonesUrl, settings);
     }
 
     @Override
     public ZoneLookupResult checkZone(ZoneId zoneId) {
         return switch (client.get("/zones/" + zoneId.value())) {
-            case HttpDependencyClient.Result.Unavailable ignored -> new ZoneLookupResult.Unavailable();
-            case HttpDependencyClient.Result.Received(int status, String ignored) -> {
+            case HttpDependencyClient.Result.Unavailable _ -> new ZoneLookupResult.Unavailable();
+            case HttpDependencyClient.Result.Received(int status, String _) -> {
                 if (status == 200) {
                     yield new ZoneLookupResult.Exists();
                 }

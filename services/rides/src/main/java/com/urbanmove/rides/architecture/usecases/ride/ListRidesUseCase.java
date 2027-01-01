@@ -2,6 +2,7 @@ package com.urbanmove.rides.architecture.usecases.ride;
 
 import com.urbanmove.rides.architecture.model.access.Caller;
 import com.urbanmove.rides.architecture.model.access.Role;
+import com.urbanmove.rides.architecture.model.ride.RideFilter;
 import com.urbanmove.rides.architecture.model.ride.UserId;
 import com.urbanmove.rides.architecture.ports.in.ride.ListRides;
 import com.urbanmove.rides.architecture.ports.out.persistence.RideReader;
@@ -19,32 +20,25 @@ public final class ListRidesUseCase implements ListRides {
 
     @Override
     public Outcome execute(Query query) {
-        if (!(query.caller() instanceof Caller.Human human)) {
+        if (!(query.caller() instanceof Caller.Human human) || !mayList(human, query.filter().userId())) {
             return new Outcome.Forbidden();
         }
-        boolean privileged = human.hasRole(Role.ADMIN) || human.hasRole(Role.MAINTENANCE);
-        Optional<UserId> effectiveUserId;
-        if (privileged) {
-            effectiveUserId = query.userId();
-        } else {
-            if (query.userId().isPresent() && !query.userId().get().equals(human.userId())) {
-                return new Outcome.Forbidden();
-            }
-            effectiveUserId = Optional.of(human.userId());
-        }
-
-        RideReader.SearchQuery search = new RideReader.SearchQuery(
-                effectiveUserId,
-                query.statuses(),
-                query.vehicleId(),
-                query.originZoneId(),
-                query.destinationZoneId(),
-                query.limit(),
-                query.cursor());
-
-        return switch (reader.list(search)) {
+        return switch (reader.list(visibleTo(human, query.filter()), query.page())) {
             case RideReader.ListOutcome.Listed(var page) -> new Outcome.Listed(page);
-            case RideReader.ListOutcome.InvalidCursor ignored -> new Outcome.InvalidCursor();
+            case RideReader.ListOutcome.InvalidCursor _ -> new Outcome.InvalidCursor();
         };
+    }
+
+    private static boolean mayList(Caller.Human human, Optional<UserId> requested) {
+        return isStaff(human) || requested.isEmpty() || requested.get().equals(human.userId());
+    }
+
+    private static boolean isStaff(Caller.Human human) {
+        return human.hasRole(Role.ADMIN) || human.hasRole(Role.MAINTENANCE);
+    }
+
+    /** Quien no es personal solo ve sus propios viajes, pida o no un `userId`. */
+    private static RideFilter visibleTo(Caller.Human human, RideFilter requested) {
+        return isStaff(human) ? requested : requested.withUser(human.userId());
     }
 }

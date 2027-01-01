@@ -2,7 +2,7 @@ package com.urbanmove.rides.architecture.usecases.ride;
 
 import com.urbanmove.rides.architecture.model.access.Caller;
 import com.urbanmove.rides.architecture.model.access.Role;
-import com.urbanmove.rides.architecture.model.ride.Ride;
+import com.urbanmove.rides.architecture.model.ride.lifecycle.Ride;
 import com.urbanmove.rides.architecture.ports.in.ride.GetRide;
 import com.urbanmove.rides.architecture.ports.out.Lookup;
 import com.urbanmove.rides.architecture.ports.out.persistence.RideReader;
@@ -23,13 +23,9 @@ public final class GetRideUseCase implements GetRide {
             return new Outcome.Forbidden();
         }
         return switch (reader.findById(query.rideId())) {
-            case Lookup.NotFound<Ride> ignored -> new Outcome.NotFound(query.rideId());
-            case Lookup.Found<Ride>(var ride) -> {
-                if (canView(human, ride)) {
-                    yield new Outcome.Found(ride);
-                }
-                yield new Outcome.Forbidden();
-            }
+            case Lookup.NotFound<Ride> _ -> new Outcome.NotFound(query.rideId());
+            case Lookup.Found<Ride>(var ride) when canView(human, ride) -> new Outcome.Found(ride);
+            case Lookup.Found<Ride> _ -> new Outcome.Forbidden();
         };
     }
 

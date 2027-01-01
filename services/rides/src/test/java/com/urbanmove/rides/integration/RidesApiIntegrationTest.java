@@ -8,11 +8,12 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.urbanmove.rides.architecture.model.ride.DomainEvent;
 import com.urbanmove.rides.architecture.model.ride.ReservationId;
 import com.urbanmove.rides.architecture.model.ride.RideId;
 import com.urbanmove.rides.architecture.model.ride.UserId;
 import com.urbanmove.rides.architecture.model.ride.ZoneId;
+import com.urbanmove.rides.architecture.model.ride.lifecycle.DomainEvent;
+import com.urbanmove.rides.architecture.model.ride.lifecycle.RideDetails;
 import com.urbanmove.rides.architecture.model.vehicle.VehicleId;
 import com.urbanmove.rides.architecture.model.vehicle.VehicleType;
 import com.urbanmove.rides.architecture.ports.out.events.EventDispatcher;
@@ -234,13 +235,14 @@ final class RidesApiIntegrationTest extends RidesApiTestSupport {
         UUID eventId = UUID.randomUUID();
         UUID correlationId = UUID.randomUUID();
         DomainEvent.RideStarted pendingEvent = new DomainEvent.RideStarted(
-                new RideId("ride-outbox-1"),
-                new VehicleId("veh-0099"),
-                VehicleType.BIKE,
-                new UserId("usr-0007"),
-                Optional.of(new ReservationId("res-0099")),
-                new ZoneId("tafira"),
-                BASE_TIME,
+                new RideDetails(
+                    new RideId("ride-outbox-1"),
+                    new VehicleId("veh-0099"),
+                    VehicleType.BIKE,
+                    new UserId("usr-0007"),
+                    Optional.of(new ReservationId("res-0099")),
+                    new ZoneId("tafira"),
+                    BASE_TIME),
                 BASE_TIME);
         EventEnvelopes.SerializedEvent serialized = new EventEnvelopes(JSON)
                 .serialize(new EventDispatcher.OutgoingEvent(eventId, correlationId, pendingEvent));

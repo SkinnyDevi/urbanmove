@@ -48,7 +48,7 @@ public final class JsonLogEncoder extends EncoderBase<ILoggingEvent> {
         }
         try {
             return (JSON.writeValueAsString(line) + "\n").getBytes(StandardCharsets.UTF_8);
-        } catch (JsonProcessingException e) {
+        } catch (JsonProcessingException _) {
             return ("{\"level\":\"ERROR\",\"service\":\"" + service
                     + "\",\"message\":\"Unserializable log event\"}\n").getBytes(StandardCharsets.UTF_8);
         }

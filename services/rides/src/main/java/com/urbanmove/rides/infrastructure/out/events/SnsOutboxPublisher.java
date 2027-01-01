@@ -107,22 +107,10 @@ public final class SnsOutboxPublisher implements EventDispatcher {
     private boolean publish(Map<String, AttributeValue> item) {
         String eventId = item.get("eventId").s();
         String eventType = item.get("eventType").s();
-        String envelope = item.get("envelope").s();
         String previousCorrelation = MDC.get(JsonLogEncoder.CORRELATION_ID);
-        AttributeValue correlationAttr = item.get("correlationId");
-        if (correlationAttr != null && correlationAttr.s() != null && !correlationAttr.s().isBlank()) {
-            MDC.put(JsonLogEncoder.CORRELATION_ID, correlationAttr.s());
-        }
+        bindCorrelation(item.get("correlationId"));
         try {
-            String messageId = sns.publish(r -> r.topicArn(topicArn)
-                            .message(envelope)
-                            .messageAttributes(Map.of(
-                                    "eventType",
-                                    MessageAttributeValue.builder()
-                                            .dataType("String")
-                                            .stringValue(eventType)
-                                            .build())))
-                    .messageId();
+            String messageId = send(item.get("envelope").s(), eventType);
             dynamo.deleteItem(r -> r.tableName(table).key(Map.of(PK, item.get(PK))));
             log.atInfo()
                     .addKeyValue("eventId", eventId)
@@ -139,11 +127,32 @@ public final class SnsOutboxPublisher implements EventDispatcher {
                     .log("Event not published yet, it will be retried");
             return false;
         } finally {
-            if (previousCorrelation == null) {
-                MDC.remove(JsonLogEncoder.CORRELATION_ID);
-            } else {
-                MDC.put(JsonLogEncoder.CORRELATION_ID, previousCorrelation);
-            }
+            restoreCorrelation(previousCorrelation);
+        }
+    }
+
+    private String send(String envelope, String eventType) {
+        MessageAttributeValue type = MessageAttributeValue.builder()
+                .dataType("String")
+                .stringValue(eventType)
+                .build();
+        return sns.publish(r -> r.topicArn(topicArn)
+                        .message(envelope)
+                        .messageAttributes(Map.of("eventType", type)))
+                .messageId();
+    }
+
+    private static void bindCorrelation(AttributeValue correlation) {
+        if (correlation != null && correlation.s() != null && !correlation.s().isBlank()) {
+            MDC.put(JsonLogEncoder.CORRELATION_ID, correlation.s());
+        }
+    }
+
+    private static void restoreCorrelation(String previous) {
+        if (previous == null) {
+            MDC.remove(JsonLogEncoder.CORRELATION_ID);
+        } else {
+            MDC.put(JsonLogEncoder.CORRELATION_ID, previous);
         }
     }
 }

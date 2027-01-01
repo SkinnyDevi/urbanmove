@@ -3,7 +3,10 @@ package com.urbanmove.rides.infrastructure.out.events;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.urbanmove.rides.architecture.model.ride.DomainEvent;
+import com.urbanmove.rides.architecture.model.ride.lifecycle.DomainEvent;
+import com.urbanmove.rides.architecture.model.ride.lifecycle.RideCompletion;
+import com.urbanmove.rides.architecture.model.ride.lifecycle.RideDetails;
+import com.urbanmove.rides.architecture.model.ride.pricing.Money;
 import com.urbanmove.rides.architecture.ports.out.events.EventDispatcher;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -52,45 +55,56 @@ public final class EventEnvelopes {
     }
 
     private ObjectNode payload(DomainEvent event) {
-        ObjectNode node = json.createObjectNode();
-        switch (event) {
-            case DomainEvent.RideStarted started -> {
-                node.put("rideId", started.rideId().value());
-                node.put("vehicleId", started.vehicleId().value());
-                node.put("vehicleType", started.vehicleType().name());
-                node.put("userId", started.userId().value());
-                if (started.reservationId().isPresent()) {
-                    node.put("reservationId", started.reservationId().get().value());
-                } else {
-                    node.putNull("reservationId");
-                }
-                node.put("originZoneId", started.originZoneId().value());
-                node.put("startedAt", format(started.startedAt()));
-            }
-            case DomainEvent.RideFinished finished -> {
-                node.put("rideId", finished.rideId().value());
-                node.put("vehicleId", finished.vehicleId().value());
-                node.put("vehicleType", finished.vehicleType().name());
-                node.put("userId", finished.userId().value());
-                node.put("originZoneId", finished.originZoneId().value());
-                node.put("destinationZoneId", finished.destinationZoneId().value());
-                node.put("startedAt", format(finished.startedAt()));
-                node.put("finishedAt", format(finished.finishedAt()));
-                node.put("durationSeconds", finished.durationSeconds());
-                finished.distanceKm().ifPresent(d -> node.put("distanceKm", d.value()));
-                ObjectNode cost = json.createObjectNode();
-                cost.put("amount", finished.preliminaryCost().amount());
-                cost.put("currency", finished.preliminaryCost().currency());
-                node.set("preliminaryCost", cost);
-            }
+        return switch (event) {
+            case DomainEvent.RideStarted started -> startedPayload(started.details());
+            case DomainEvent.RideFinished finished -> finishedPayload(finished.details(), finished.completion());
+        };
+    }
+
+    private ObjectNode startedPayload(RideDetails details) {
+        ObjectNode node = vehicleAndUser(details);
+        if (details.reservationId().isPresent()) {
+            node.put("reservationId", details.reservationId().get().value());
+        } else {
+            node.putNull("reservationId");
         }
+        node.put("originZoneId", details.originZoneId().value());
+        node.put("startedAt", format(details.startedAt()));
+        return node;
+    }
+
+    private ObjectNode finishedPayload(RideDetails details, RideCompletion completion) {
+        ObjectNode node = vehicleAndUser(details);
+        node.put("originZoneId", details.originZoneId().value());
+        node.put("destinationZoneId", completion.destinationZoneId().value());
+        node.put("startedAt", format(details.startedAt()));
+        node.put("finishedAt", format(completion.finishedAt()));
+        node.put("durationSeconds", completion.durationSeconds());
+        completion.distanceKm().ifPresent(d -> node.put("distanceKm", d.value()));
+        node.set("preliminaryCost", cost(completion.preliminaryCost()));
+        return node;
+    }
+
+    private ObjectNode vehicleAndUser(RideDetails details) {
+        ObjectNode node = json.createObjectNode();
+        node.put("rideId", details.rideId().value());
+        node.put("vehicleId", details.vehicleId().value());
+        node.put("vehicleType", details.vehicleType().name());
+        node.put("userId", details.userId().value());
+        return node;
+    }
+
+    private ObjectNode cost(Money money) {
+        ObjectNode node = json.createObjectNode();
+        node.put("amount", money.amount());
+        node.put("currency", "EUR");
         return node;
     }
 
     private static String eventType(DomainEvent event) {
         return switch (event) {
-            case DomainEvent.RideStarted ignored -> "RideStarted";
-            case DomainEvent.RideFinished ignored -> "RideFinished";
+            case DomainEvent.RideStarted _ -> "RideStarted";
+            case DomainEvent.RideFinished _ -> "RideFinished";
         };
     }
 
@@ -99,6 +113,5 @@ public final class EventEnvelopes {
     }
 
     public record SerializedEvent(
-            String eventId, String eventType, String correlationId, String createdAt, String envelopeJson) {
-    }
+            String eventId, String eventType, String correlationId, String createdAt, String envelopeJson) {}
 }

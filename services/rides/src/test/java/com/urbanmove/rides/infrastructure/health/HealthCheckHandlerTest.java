@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
+import com.urbanmove.rides.infrastructure.health.probe.HttpServiceHealthCheck;
 import io.javalin.Javalin;
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -159,7 +160,7 @@ final class HealthCheckHandlerTest {
                 try {
                     Thread.sleep(sleepDuration);
                     return new ProbeResult.Up();
-                } catch (InterruptedException e) {
+                } catch (InterruptedException _) {
                     Thread.currentThread().interrupt();
                     return new ProbeResult.Down("Interrupted");
                 }

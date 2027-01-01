@@ -7,18 +7,12 @@ public interface ZonesCatalog {
 
     ZoneLookupResult checkZone(ZoneId zoneId);
 
-    sealed interface ZoneLookupResult
-            permits ZoneLookupResult.Exists,
-                    ZoneLookupResult.NotFound,
-                    ZoneLookupResult.Unavailable {
+    sealed interface ZoneLookupResult {
 
-        record Exists() implements ZoneLookupResult {
-        }
+        record Exists() implements ZoneLookupResult {}
 
-        record NotFound() implements ZoneLookupResult {
-        }
+        record NotFound() implements ZoneLookupResult {}
 
-        record Unavailable() implements ZoneLookupResult {
-        }
+        record Unavailable() implements ZoneLookupResult {}
     }
 }

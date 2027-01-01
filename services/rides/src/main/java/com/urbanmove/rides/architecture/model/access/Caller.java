@@ -3,7 +3,7 @@ package com.urbanmove.rides.architecture.model.access;
 import com.urbanmove.rides.architecture.model.ride.UserId;
 
 /** Identidad del invocador autenticado: cuenta humana o servicio técnico. */
-public sealed interface Caller permits Caller.Human, Caller.Service {
+public sealed interface Caller {
 
     RoleSet roles();
 
@@ -20,10 +20,8 @@ public sealed interface Caller permits Caller.Human, Caller.Service {
     }
 
     /** Invocador humano identificado por su `UserId`. */
-    record Human(UserId userId, RoleSet roles) implements Caller {
-    }
+    record Human(UserId userId, RoleSet roles) implements Caller {}
 
     /** Invocador técnico identificado por su `ServiceId`. */
-    record Service(ServiceId serviceId, RoleSet roles) implements Caller {
-    }
+    record Service(ServiceId serviceId, RoleSet roles) implements Caller {}
 }

@@ -11,42 +11,26 @@ public interface ReservationsCatalog {
 
     VehicleHoldLookupResult getVehicleHold(VehicleId vehicleId);
 
-    sealed interface ReservationLookupResult
-            permits ReservationLookupResult.Found,
-                    ReservationLookupResult.NotFound,
-                    ReservationLookupResult.Forbidden,
-                    ReservationLookupResult.Unavailable {
+    sealed interface ReservationLookupResult {
 
         record Found(ReservationId reservationId, UserId userId, VehicleId vehicleId, String status)
-                implements ReservationLookupResult {
-        }
+                implements ReservationLookupResult {}
 
-        record NotFound() implements ReservationLookupResult {
-        }
+        record NotFound() implements ReservationLookupResult {}
 
-        record Forbidden() implements ReservationLookupResult {
-        }
+        record Forbidden() implements ReservationLookupResult {}
 
-        record Unavailable() implements ReservationLookupResult {
-        }
+        record Unavailable() implements ReservationLookupResult {}
     }
 
-    sealed interface VehicleHoldLookupResult
-            permits VehicleHoldLookupResult.Free,
-                    VehicleHoldLookupResult.HeldByRequester,
-                    VehicleHoldLookupResult.HeldByAnother,
-                    VehicleHoldLookupResult.Unavailable {
+    sealed interface VehicleHoldLookupResult {
 
-        record Free() implements VehicleHoldLookupResult {
-        }
+        record Free() implements VehicleHoldLookupResult {}
 
-        record HeldByRequester(ReservationId reservationId) implements VehicleHoldLookupResult {
-        }
+        record HeldByRequester(ReservationId reservationId) implements VehicleHoldLookupResult {}
 
-        record HeldByAnother() implements VehicleHoldLookupResult {
-        }
+        record HeldByAnother() implements VehicleHoldLookupResult {}
 
-        record Unavailable() implements VehicleHoldLookupResult {
-        }
+        record Unavailable() implements VehicleHoldLookupResult {}
     }
 }

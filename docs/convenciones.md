@@ -114,6 +114,7 @@ Las líneas son **solo de código**: no cuentan `package`, `import`, comentarios
 
 - Si **todos** los subtipos son datos sin cuerpo, van anidados en el fichero de la interfaz, sin `permits`.
 - Si **alguno** tiene métodos, constantes o constructor compacto, **todos** van en ficheros hermanos, con `permits` explícito.
+- Las subcarpetas por concepto se aplican en todos los niveles, también dentro de una carpeta ya creada (`usecases/ride/start/`).
 - Cada familia repartida en ficheros tiene **su propia subcarpeta** (`model/relay/lifecycle/`, `model/access/caller/`, `in/http/answer/`…), para no llenar el directorio que la contiene. Java exige que la familia entera esté en un mismo paquete; si usa métodos visibles solo en el paquete, la clase que los define se mueve con ella (`IncidentReport`, `RetryPolicy`).
 - Un subtipo que se importa desde fuera lleva un nombre que se entienda solo (`StartAction`, `HumanCaller`).
 - Los records vacíos se escriben `record Nombre() implements X {}`, en una línea.
@@ -121,13 +122,14 @@ Las líneas son **solo de código**: no cuentan `package`, `import`, comentarios
 **Puertos y objetos:**
 
 - Un `Reader` o `Writer` que supere 50 líneas por juntar 4 o más operaciones, cada una con su resultado sellado, se divide por capacidad.
+- No se declaran clases internas (`class`) ni `record` anidados con métodos, campos estáticos o validaciones en su constructor: cada tipo con comportamiento va en su propio fichero. Los `record` anidados quedan reservados a datos puros (`{}` en una línea o, en DTOs de puerto, copia defensiva de colecciones).
 - No se crean ficheros de menos de 15 líneas en `infrastructure/` cuyo único fin sea reenviar una llamada o envolver un primitivo.
 - Un record o evento de dominio con más de 7 campos agrupa los que van juntos en un value object. Varios adaptadores HTTP no repiten los mismos argumentos: reciben un record de configuración.
 - Los casos de uso se construyen con su constructor, sin *builders*. Los *builders* quedan para los tests y para filtros con muchos campos opcionales.
 
 **Tests:** las cinco carpetas `architecture/`, `contract/`, `infrastructure/`, `integration/` y `unit/`, con *suites* cohesivas (orientativamente 20–30 ficheros), sin borrar casos límite, de concurrencia ni de contrato.
 
-Los límites duros y la forma de las jerarquías selladas los comprueba `StyleRulesTest`. Cada servicio lo incorpora cuando se limpia; hoy lo tiene `incidents`.
+Los límites duros y la forma de las jerarquías selladas los comprueba `StyleRulesTest`. Cada servicio lo incorpora cuando se limpia; hoy lo tienen `incidents` y `rides`.
 
 ---
 

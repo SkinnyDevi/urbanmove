@@ -58,7 +58,7 @@ Una subcarpeta está justificada cuando:
 2. **Sus carpetas hermanas están al mismo nivel conceptual**, de forma que leer los nombres de las carpetas explique el servicio.
 3. **Se refleja en el otro lado:** `ports/in/X` ↔ `usecases/X`, y `ports/out/X` ↔ `infrastructure/out/X`, con nombres idénticos.
 
-Una carpeta con un solo fichero es válida si cumple lo anterior. No son válidas una carpeta intermedia que solo contiene otra carpeta ni las carpetas inventadas para cuadrar un número. Los tipos genéricos (`ParseResult`, `TransitionResult`) pueden quedarse en la raíz de `model`, salvo que sus subtipos vayan en ficheros propios (D3): entonces la familia tiene su subcarpeta (`model/parse/`).
+Las mismas reglas se aplican dentro de una carpeta ya creada: si reúne varios conceptos, se vuelve a dividir (`model/ride/lifecycle/`, `usecases/ride/start/`, `out/persistence/listing/`). Una carpeta con un solo fichero es válida si cumple lo anterior. No son válidas una carpeta intermedia que solo contiene otra carpeta ni las carpetas inventadas para cuadrar un número. Los tipos genéricos (`ParseResult`, `TransitionResult`) pueden quedarse en la raíz de `model`, salvo que sus subtipos vayan en ficheros propios (D3): entonces la familia tiene su subcarpeta (`model/parse/`).
 
 **`identity`:**
 
@@ -148,11 +148,13 @@ infrastructure/
 ```text
 architecture/
 ├── model/
-│   ├── ride/             Ride (Active | Finished, Action, Started, Transitioned), RideId, UserId, ReservationId, ZoneId,
-│   │                     DistanceKm, Money, DomainEvent (RideStarted | RideFinished),
-│   │                     RidePricingStrategy, PerMinutePricingStrategy, RidePricingRegistry
+│   ├── ride/             RideId, UserId, ReservationId, ZoneId, DistanceKm, RideFilter, PageRequest
+│   │   ├── lifecycle/    Ride (ActiveRide | FinishedRide), RideDetails, RideCompletion, RideChange,
+│   │   │                 DomainEvent (RideStarted | RideFinished)
+│   │   └── pricing/      RidePricingStrategy, PerMinutePricingStrategy, PerMinuteTariff, Money
 │   ├── vehicle/          VehicleId, VehicleType, VehicleState
 │   ├── access/           Role, RoleSet, Caller (Human | Service), ServiceId
+│   ├── IdFormat.java
 │   ├── ParseResult.java
 │   └── TransitionResult.java
 ├── ports/
@@ -165,21 +167,36 @@ architecture/
 │       ├── reservations/ ReservationsCatalog
 │       ├── zones/        ZonesCatalog
 │       └── events/       EventDispatcher
-└── usecases/             ride/
+└── usecases/             IdempotencyCheck, IdempotentRequest, OutgoingEvents
+    └── ride/             GetRideUseCase, ListRidesUseCase
+        ├── start/        StartRideUseCase, ReservationCheck, VehicleCheck, RideStartRecorder
+        └── finish/       FinishRideUseCase, RideFinishRecorder
 
 infrastructure/
-├── in/                   http/
-├── out/                  persistence/, availability/, reservations/, zones/, events/  # espejo 1-a-1 de ports/out
-├── health/               HealthCheck, ProbeResult, HealthCheckHandler, DynamoDbHealthCheck, SnsHealthCheck,
-│                         HttpServiceHealthCheck
+├── in/
+│   └── http/             RidesHttpApi, RideHandlers
+│       ├── access/       HttpRole, TokenVerifier
+│       ├── answer/       ApiProblem, RideResponse
+│       └── parsing/      RequestParser, QueryParser
+├── out/                  availability/, reservations/, zones/, events/       # espejo 1-a-1 de ports/out
+│   └── persistence/      RidesTable, DynamoRideReader, DynamoRideWriter, DynamoIdempotencyStore
+│       ├── item/         RideItems
+│       ├── listing/      RideListing, RideCursor
+│       └── transaction/  TransactionRetrier
+├── health/               HealthCheck, ProbeResult, HealthCheckHandler
+│   └── probe/            DynamoDbHealthCheck, SnsHealthCheck, HttpServiceHealthCheck
 ├── aws/                  AwsClients, StartupWait
 ├── logging/              JsonLogEncoder
 ├── security/             JwtSecretPolicy
-├── http/                 RequestContext, RequestContextHolder, HttpDependencyClient
-└── config/               ServiceConfig, RidesApplication
+├── http/
+│   ├── client/           HttpDependencyClient, HttpClientSettings, TimedExchange
+│   └── context/          RequestContext, RequestContextHolder
+└── config/               ServiceConfig, AwsResources, RuntimeComponents, RidesApplication
 ```
 
-La tarifa es una regla de negocio, así que el patrón Strategy (`AGENTS.md` §5.4) vive en `model/ride`. `HttpDependencyClient` está en `infrastructure/http/` porque lo comparten los adaptadores de `availability`, `reservations` y `zones`: pone el plazo, los reintentos y las cabeceras de las tres llamadas.
+La tarifa es una regla de negocio, así que el patrón Strategy (`AGENTS.md` §5.4) vive en `model/ride/pricing`. `HttpDependencyClient` está en `infrastructure/http/client/` porque lo comparten los adaptadores de `availability`, `reservations` y `zones`: pone el plazo, los reintentos y las cabeceras de las tres llamadas.
+
+La huella de `Idempotency-Key` es el texto `campo|campo|…` que se guarda en DynamoDB; no lleva SHA-256 como en `incidents`, para que las claves ya guardadas se sigan reconociendo.
 
 **`incidents`:**
 
@@ -295,7 +312,7 @@ public sealed interface UserAccount permits UserAccount.Active, UserAccount.Dele
 
 - Si ningún subtipo tiene cuerpo (`TransitionResult`, los `Result` de los puertos), van anidados en la interfaz.
 - Si alguno tiene métodos, constantes o constructor compacto, todos van en ficheros propios y la familia en su subcarpeta. Los estados de un agregado quedan así uno por fichero.
-- Se aplica a `incidents`. `identity`, `profiles`, `reservations` y `rides` conservan los subtipos anidados hasta que se refactoricen.
+- Se aplica a `incidents` y `rides`. `identity`, `profiles` y `reservations` conservan los subtipos anidados hasta que se refactoricen.
 
 ### D4 · Transición ilegal: se devuelve un resultado, no se lanza una excepción (provisional)
 
