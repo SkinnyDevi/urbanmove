@@ -129,7 +129,7 @@ Las líneas son **solo de código**: no cuentan `package`, `import`, comentarios
 
 **Tests:** las cinco carpetas `architecture/`, `contract/`, `infrastructure/`, `integration/` y `unit/`, con *suites* cohesivas (orientativamente 20–30 ficheros), sin borrar casos límite, de concurrencia ni de contrato.
 
-Los límites duros y la forma de las jerarquías selladas los comprueba `StyleRulesTest`. Cada servicio lo incorpora cuando se limpia; hoy lo tienen `incidents` y `rides`.
+Los límites duros y la forma de las jerarquías selladas los comprueba `StyleRulesTest`. Cada servicio lo incorpora cuando se limpia; hoy lo tienen `incidents`, `rides` y `reservations`.
 
 ---
 
