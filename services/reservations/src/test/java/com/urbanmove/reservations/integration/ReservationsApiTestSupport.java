@@ -10,6 +10,7 @@ import com.nimbusds.jose.crypto.MACSigner;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import com.urbanmove.reservations.infrastructure.config.ReservationsApplication;
+import com.urbanmove.reservations.infrastructure.config.RuntimeComponents;
 import com.urbanmove.reservations.infrastructure.config.ServiceConfig;
 import com.urbanmove.reservations.infrastructure.out.persistence.ReservationsTable;
 import java.io.IOException;
@@ -23,7 +24,6 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -50,7 +50,8 @@ public abstract class ReservationsApiTestSupport {
     protected static final String REGION = "us-east-1";
     protected static final ObjectMapper JSON = new ObjectMapper();
 
-    protected static final GenericContainer<?> LOCALSTACK =
+    @SuppressWarnings("resource")
+	protected static final GenericContainer<?> LOCALSTACK =
             new GenericContainer<>("localstack/localstack:4.14.0")
                     .withEnv("SERVICES", "dynamodb,sns,sqs")
                     .withExposedPorts(4566)
@@ -67,7 +68,7 @@ public abstract class ReservationsApiTestSupport {
     protected static final SnsClient SNS;
     protected static final SqsClient SQS;
     protected static final ServiceConfig CONFIG;
-    protected static final ReservationsApplication APP;
+    protected static final RuntimeComponents APP;
 
     private static final Map<String, List<JsonNode>> EVENTS_BY_RESERVATION = new ConcurrentHashMap<>();
 

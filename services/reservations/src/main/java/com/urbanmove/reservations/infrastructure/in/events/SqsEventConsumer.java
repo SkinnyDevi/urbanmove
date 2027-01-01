@@ -1,12 +1,9 @@
 package com.urbanmove.reservations.infrastructure.in.events;
 
-import com.urbanmove.reservations.architecture.ports.in.events.ApplyRideFinished;
-import com.urbanmove.reservations.architecture.ports.in.events.ApplyRideStarted;
 import com.urbanmove.reservations.infrastructure.logging.JsonLogEncoder;
 import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
-import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -24,8 +21,7 @@ public final class SqsEventConsumer implements Runnable {
     private final String queueUrl;
     private final int waitSeconds;
     private final EventTranslator translator;
-    private final ApplyRideStarted applyRideStarted;
-    private final ApplyRideFinished applyRideFinished;
+    private final RideEventDispatcher dispatcher;
     private volatile boolean running = true;
 
     public SqsEventConsumer(
@@ -33,14 +29,12 @@ public final class SqsEventConsumer implements Runnable {
             String queueUrl,
             int waitSeconds,
             EventTranslator translator,
-            ApplyRideStarted applyRideStarted,
-            ApplyRideFinished applyRideFinished) {
+            RideEventDispatcher dispatcher) {
         this.sqs = Objects.requireNonNull(sqs, "sqs");
         this.queueUrl = Objects.requireNonNull(queueUrl, "queueUrl");
         this.waitSeconds = waitSeconds;
         this.translator = Objects.requireNonNull(translator, "translator");
-        this.applyRideStarted = Objects.requireNonNull(applyRideStarted, "applyRideStarted");
-        this.applyRideFinished = Objects.requireNonNull(applyRideFinished, "applyRideFinished");
+        this.dispatcher = Objects.requireNonNull(dispatcher, "dispatcher");
     }
 
     @Override
@@ -88,20 +82,9 @@ public final class SqsEventConsumer implements Runnable {
                 .ifPresent(id -> MDC.put(JsonLogEncoder.CORRELATION_ID, id));
         String attempt = message.attributes()
                 .getOrDefault(MessageSystemAttributeName.APPROXIMATE_RECEIVE_COUNT, "?");
-        boolean processed = false;
         try {
-            Optional<EventTranslator.TranslatedEvent> translated = translator.translate(message.body());
-            if (translated.isEmpty()) {
-                log.atInfo()
-                        .addKeyValue("messageId", message.messageId())
-                        .log("Event not consumed by reservations, ignored");
-            } else {
-                switch (translated.get()) {
-                    case EventTranslator.TranslatedEvent.RideStarted(var cmd) -> handleRideStarted(cmd);
-                    case EventTranslator.TranslatedEvent.RideFinished(var cmd) -> handleRideFinished(cmd);
-                }
-            }
-            processed = true;
+            apply(message);
+            deleteQuietly(message);
         } catch (RuntimeException e) {
             log.atWarn()
                     .addKeyValue("messageId", message.messageId())
@@ -110,60 +93,16 @@ public final class SqsEventConsumer implements Runnable {
                     .addKeyValue("reason", e.getMessage())
                     .log("Event not processed, it will be retried or sent to the DLQ");
         } finally {
-            if (processed) {
-                deleteQuietly(message);
-            }
             MDC.remove(JsonLogEncoder.CORRELATION_ID);
         }
     }
 
-    private void handleRideStarted(ApplyRideStarted.Command cmd) {
-        switch (applyRideStarted.execute(cmd)) {
-            case ApplyRideStarted.Result.Applied(var summary) -> {
-                for (String warning : summary.auditWarnings()) {
-                    log.atWarn()
-                            .addKeyValue("eventId", cmd.eventId().toString())
-                            .addKeyValue("rideId", cmd.rideId().value())
-                            .addKeyValue("vehicleId", cmd.vehicleId().value())
-                            .log(warning);
-                }
-                log.atInfo()
-                        .addKeyValue("eventId", cmd.eventId().toString())
-                        .addKeyValue("rideId", cmd.rideId().value())
-                        .addKeyValue("vehicleId", cmd.vehicleId().value())
-                        .addKeyValue("activeRideMarkerWritten", summary.activeRideMarkerWritten())
-                        .addKeyValue("compensatedCount", summary.compensatedReservationIds().size())
-                        .addKeyValue("expiredCount", summary.expiredReservationIds().size())
-                        .log("RideStarted applied");
-            }
-            case ApplyRideStarted.Result.Duplicate ignored -> log.atInfo()
-                    .addKeyValue("eventId", cmd.eventId().toString())
-                    .log("Duplicate event ignored");
-            case ApplyRideStarted.Result.StaleIgnored(var reason) -> log.atWarn()
-                    .addKeyValue("eventId", cmd.eventId().toString())
-                    .addKeyValue("rideId", cmd.rideId().value())
-                    .log(reason);
-        }
-    }
-
-    private void handleRideFinished(ApplyRideFinished.Command cmd) {
-        switch (applyRideFinished.execute(cmd)) {
-            case ApplyRideFinished.Result.MarkerReleasedOrAbsent ignored -> log.atInfo()
-                    .addKeyValue("eventId", cmd.eventId().toString())
-                    .addKeyValue("rideId", cmd.rideId().value())
-                    .addKeyValue("vehicleId", cmd.vehicleId().value())
-                    .addKeyValue("activeRideMarker", "released_or_absent")
-                    .log("RideFinished applied");
-            case ApplyRideFinished.Result.MarkerOwnedByOtherRide ignored -> log.atInfo()
-                    .addKeyValue("eventId", cmd.eventId().toString())
-                    .addKeyValue("rideId", cmd.rideId().value())
-                    .addKeyValue("vehicleId", cmd.vehicleId().value())
-                    .addKeyValue("activeRideMarker", "owned_by_other_ride")
-                    .log("RideFinished applied");
-            case ApplyRideFinished.Result.Duplicate ignored -> log.atInfo()
-                    .addKeyValue("eventId", cmd.eventId().toString())
-                    .log("Duplicate event ignored");
-        }
+    private void apply(Message message) {
+        translator.translate(message.body()).ifPresentOrElse(
+                dispatcher::dispatch,
+                () -> log.atInfo()
+                        .addKeyValue("messageId", message.messageId())
+                        .log("Event not consumed by reservations, ignored"));
     }
 
     private void deleteQuietly(Message message) {
@@ -181,7 +120,7 @@ public final class SqsEventConsumer implements Runnable {
     private static void sleep(Duration duration) {
         try {
             Thread.sleep(duration);
-        } catch (InterruptedException e) {
+        } catch (InterruptedException _) {
             Thread.currentThread().interrupt();
         }
     }

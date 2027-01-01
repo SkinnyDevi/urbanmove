@@ -5,36 +5,23 @@ import com.urbanmove.reservations.architecture.model.ParseResult;
 /** Motivo de cancelación de una reserva (1..280 caracteres); el prefijo `SYSTEM_COMPENSATION:` es exclusivo del sistema. */
 public record CancellationReason(String value) {
 
-    public static final int MIN_LENGTH = 1;
     public static final int MAX_LENGTH = 280;
     public static final String SYSTEM_COMPENSATION_PREFIX = "SYSTEM_COMPENSATION:";
 
     public CancellationReason {
-        switch (normalizeAndValidate(value)) {
-            case ParseResult.Valid<String> valid -> value = valid.value();
-            case ParseResult.Invalid<String> invalid ->
-                    throw new IllegalArgumentException("Invalid cancellationReason: " + invalid.reason());
-        }
+        value = normalized(value).orThrow("cancellationReason");
     }
 
     public static ParseResult<CancellationReason> parse(String raw) {
-        return switch (normalizeAndValidate(raw)) {
-            case ParseResult.Valid<String> valid -> new ParseResult.Valid<>(new CancellationReason(valid.value()));
-            case ParseResult.Invalid<String> invalid -> new ParseResult.Invalid<>(invalid.reason());
-        };
+        return normalized(raw).map(CancellationReason::new);
     }
 
     public static ParseResult<CancellationReason> parseUserReason(String raw) {
-        return switch (normalizeAndValidate(raw)) {
-            case ParseResult.Invalid<String> invalid -> new ParseResult.Invalid<>(invalid.reason());
-            case ParseResult.Valid<String> valid -> {
-                if (valid.value().startsWith(SYSTEM_COMPENSATION_PREFIX)) {
-                    yield new ParseResult.Invalid<>(
-                            "must not start with reserved prefix " + SYSTEM_COMPENSATION_PREFIX);
-                }
-                yield new ParseResult.Valid<>(new CancellationReason(valid.value()));
-            }
-        };
+        ParseResult<CancellationReason> parsed = parse(raw);
+        if (parsed instanceof ParseResult.Valid<CancellationReason>(var reason) && reason.isSystemCompensation()) {
+            return new ParseResult.Invalid<>("must not start with reserved prefix " + SYSTEM_COMPENSATION_PREFIX);
+        }
+        return parsed;
     }
 
     public static CancellationReason systemCompensationVehicleTaken(RideId rideId) {
@@ -51,7 +38,8 @@ public record CancellationReason(String value) {
         return value.startsWith(SYSTEM_COMPENSATION_PREFIX);
     }
 
-    private static ParseResult<String> normalizeAndValidate(String raw) {
+    /** La longitud se mide antes de recortar los espacios. */
+    private static ParseResult<String> normalized(String raw) {
         if (raw == null) {
             return new ParseResult.Invalid<>("must not be blank");
         }
@@ -59,9 +47,8 @@ public record CancellationReason(String value) {
             return new ParseResult.Invalid<>("must be at most " + MAX_LENGTH + " characters");
         }
         String trimmed = raw.trim();
-        if (trimmed.codePointCount(0, trimmed.length()) < MIN_LENGTH) {
-            return new ParseResult.Invalid<>("must not be blank");
-        }
-        return new ParseResult.Valid<>(trimmed);
+        return trimmed.isEmpty()
+                ? new ParseResult.Invalid<>("must not be blank")
+                : new ParseResult.Valid<>(trimmed);
     }
 }

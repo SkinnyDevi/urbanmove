@@ -6,25 +6,29 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.urbanmove.reservations.architecture.model.reservation.CancellationReason;
-import com.urbanmove.reservations.architecture.model.reservation.DomainEvent;
-import com.urbanmove.reservations.architecture.model.reservation.Reservation;
 import com.urbanmove.reservations.architecture.model.reservation.ReservationId;
 import com.urbanmove.reservations.architecture.model.reservation.RideId;
 import com.urbanmove.reservations.architecture.model.reservation.UserId;
 import com.urbanmove.reservations.architecture.model.reservation.ZoneId;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ActiveReservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ConvertedReservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.DomainEvent;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ExpiredReservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ReservationDetails;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ReservationWindow;
 import com.urbanmove.reservations.architecture.model.vehicle.VehicleId;
 import com.urbanmove.reservations.architecture.model.vehicle.VehicleType;
 import com.urbanmove.reservations.architecture.ports.in.events.ApplyRideFinished;
 import com.urbanmove.reservations.architecture.ports.in.events.ApplyRideStarted;
 import com.urbanmove.reservations.architecture.ports.out.Lookup;
 import com.urbanmove.reservations.architecture.ports.out.persistence.ReservationReader;
-import com.urbanmove.reservations.architecture.usecases.events.ActiveRideMarkerRule;
 import com.urbanmove.reservations.architecture.usecases.events.ApplyRideFinishedUseCase;
-import com.urbanmove.reservations.architecture.usecases.events.ApplyRideStartedUseCase;
-import com.urbanmove.reservations.architecture.usecases.events.ClosedReservationAuditRule;
-import com.urbanmove.reservations.architecture.usecases.events.OtherUserVehicleHoldCompensationRule;
-import com.urbanmove.reservations.architecture.usecases.events.OtherVehicleUserHoldCompensationRule;
-import com.urbanmove.reservations.architecture.usecases.events.OwnVehicleHoldConversionRule;
+import com.urbanmove.reservations.architecture.usecases.events.started.ApplyRideStartedUseCase;
+import com.urbanmove.reservations.architecture.usecases.events.started.rule.ActiveRideMarkerRule;
+import com.urbanmove.reservations.architecture.usecases.events.started.rule.ClosedReservationAuditRule;
+import com.urbanmove.reservations.architecture.usecases.events.started.rule.OtherUserVehicleHoldCompensationRule;
+import com.urbanmove.reservations.architecture.usecases.events.started.rule.OtherVehicleUserHoldCompensationRule;
+import com.urbanmove.reservations.architecture.usecases.events.started.rule.OwnVehicleHoldConversionRule;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -136,10 +140,11 @@ final class RideEventsUseCasesTest {
         ReservationId resAOnV2 = new ReservationId("res-a-v2");
         ReservationId resBOnV1 = new ReservationId("res-b-v1");
         store.seedReservation(
-                new Reservation.Expired(
-                        oldB, V2, VehicleType.SCOOTER, USER_B, ZONE,
-                        T0.minus(Duration.ofMinutes(20)), T0.minus(Duration.ofMinutes(5)),
-                        UUID.randomUUID(), 2L, T0.minus(Duration.ofMinutes(5))),
+                new ExpiredReservation(
+                        new ReservationDetails(
+                                oldB, V2, VehicleType.SCOOTER, USER_B, ZONE,
+                                new ReservationWindow(T0.minus(Duration.ofMinutes(20)), T0.minus(Duration.ofMinutes(5))), UUID.randomUUID()),
+                        2L, T0.minus(Duration.ofMinutes(5))),
                 false);
         store.seedReservation(active(resAOnV2, V2, USER_A, T0.minusSeconds(10), T0.plus(Duration.ofMinutes(14))), true);
         store.seedReservation(active(resBOnV1, V1, USER_B, T0.minusSeconds(20), T0.plus(Duration.ofMinutes(14))), true);
@@ -206,7 +211,7 @@ final class RideEventsUseCasesTest {
         assertTrue(applied.summary().compensatedReservationIds().isEmpty());
         assertFalse(applied.summary().auditWarnings().isEmpty());
         assertInstanceOf(
-                Reservation.Active.class,
+                ActiveReservation.class,
                 assertInstanceOf(Lookup.Found.class, store.findById(resTooLate)).value());
     }
 
@@ -333,7 +338,7 @@ final class RideEventsUseCasesTest {
         assertTrue(applied.summary().auditWarnings().isEmpty());
         assertTrue(applied.summary().activeRideMarkerWritten());
         assertInstanceOf(
-                Reservation.Converted.class,
+                ConvertedReservation.class,
                 assertInstanceOf(Lookup.Found.class, store.findById(ownId)).value());
     }
 
@@ -358,15 +363,18 @@ final class RideEventsUseCasesTest {
                         UUID.randomUUID(), RIDE_2, V2, USER_B, Optional.empty(), T0.plusSeconds(10))));
     }
 
-    private static Reservation.Active active(
+    private static ActiveReservation active(
             ReservationId resId, VehicleId vehId, UserId usrId, Instant reservedAt, Instant expiresAt) {
         return active(resId, vehId, usrId, reservedAt, expiresAt, UUID.randomUUID());
     }
 
-    private static Reservation.Active active(
+    private static ActiveReservation active(
             ReservationId resId, VehicleId vehId, UserId usrId, Instant reservedAt, Instant expiresAt, UUID originCorr) {
-        return new Reservation.Active(
-                resId, vehId, VehicleType.SCOOTER, usrId, ZONE, reservedAt, expiresAt, originCorr, 1L);
+        return new ActiveReservation(
+                new ReservationDetails(
+                        resId, vehId, VehicleType.SCOOTER, usrId, ZONE,
+                        new ReservationWindow(reservedAt, expiresAt), originCorr),
+                1L);
     }
 
     private static ApplyRideStarted.Command rideStarted(

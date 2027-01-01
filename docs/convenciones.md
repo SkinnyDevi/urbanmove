@@ -92,7 +92,7 @@ Reglas que se cumplen en todos los servicios (y se comprueban en cada revisión)
 2. **El handler HTTP solo traduce.** Lee y valida la petición (`RequestParser`), llama a `useCase.execute(command)` y convierte el resultado en respuesta (`*Response.from`). No contiene reglas de negocio ni accede a la base de datos.
 3. **Un caso de uso es una clase `final`** con dependencias por constructor y un único método público, `execute`.
 4. **Puertos pequeños y separados por cliente (ISP).** Lectura y escritura van por separado (`MaintenanceOrderReader` / `MaintenanceOrderWriter`), y la idempotencia y la publicación tienen su propio puerto. Los servicios nuevos ponen los puertos en `application/port/`.
-5. **Un adaptador por puerto.** Si un adaptador crece o implementa varios puertos, se divide como en el refactor de `maintenance` y `availability` (rama `dev/joel`): `DynamoOrderReader`, `DynamoOrderWriter`, `DynamoIdempotencyStore`, `OrderItems` (traducción entre ítem y snapshot) y `OrderCursor` (paginación); y en HTTP, `OrderActionHandlers` / `OrderQueryHandlers`.
+5. **Un adaptador por puerto.** Si un adaptador crece o implementa varios puertos, se divide como en el refactor de `maintenance` y `availability` (rama `dev/joel`): `DynamoOrderReader`, `DynamoOrderWriter`, `DynamoIdempotencyStore`, `OrderItems` (traducción entre ítem y snapshot) y `OrderCursor` (paginación); y en HTTP, `OrderActionHandlers` / `OrderQueryHandlers`. Si aun así un grupo queda grande, la alternativa es un handler por puerto de entrada (`CreateReservationHandler`…) y una clase `<Recurso>Routes` que solo registra rutas y roles, como en `reservations`: no envuelve lógica común, para que cada endpoint se lea entero en su fichero.
 6. **`<Servicio>Application.start(ServiceConfig)`** crea los clientes, espera a DynamoDB (`StartupWait`), crea la tabla solo si `DYNAMODB_CREATE_TABLE=true`, conecta las piezas, arranca Javalin y devuelve un objeto `AutoCloseable`. Si algo falla durante el arranque, cierra los clientes ya creados.
 7. **El código transversal se copia tal cual** (`ApiProblem`, `JwtVerifier`, `Role`, `HealthCheckHandler`, `JsonLogEncoder`, `AwsClients`, `StartupWait`): no hay librería compartida y está prohibido importar código de otro servicio (AGENTS 4.1). Lo único que se adapta es el nombre del paquete.
 
@@ -129,7 +129,7 @@ Las líneas son **solo de código**: no cuentan `package`, `import`, comentarios
 
 **Tests:** las cinco carpetas `architecture/`, `contract/`, `infrastructure/`, `integration/` y `unit/`, con *suites* cohesivas (orientativamente 20–30 ficheros), sin borrar casos límite, de concurrencia ni de contrato.
 
-Los límites duros y la forma de las jerarquías selladas los comprueba `StyleRulesTest`. Cada servicio lo incorpora cuando se limpia; hoy lo tienen `incidents` y `rides`.
+Los límites duros y la forma de las jerarquías selladas los comprueba `StyleRulesTest`. Cada servicio lo incorpora cuando se limpia; hoy lo tienen `incidents`, `rides` y `reservations`.
 
 ---
 

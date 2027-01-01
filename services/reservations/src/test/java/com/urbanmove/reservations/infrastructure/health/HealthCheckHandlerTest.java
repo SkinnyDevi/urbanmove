@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
+import com.urbanmove.reservations.infrastructure.health.probe.AvailabilityHealthCheck;
 import io.javalin.Javalin;
 import java.io.IOException;
 import java.net.InetSocketAddress;

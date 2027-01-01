@@ -2,7 +2,8 @@ package com.urbanmove.reservations.infrastructure.out.events;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.urbanmove.reservations.architecture.model.reservation.DomainEvent;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.DomainEvent;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ReservationDetails;
 import com.urbanmove.reservations.architecture.ports.out.events.EventDispatcher;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -32,9 +33,9 @@ public final class EventEnvelopes {
 
     public static String eventType(DomainEvent event) {
         return switch (event) {
-            case DomainEvent.VehicleReserved ignored -> "VehicleReserved";
-            case DomainEvent.ReservationCancelled ignored -> "ReservationCancelled";
-            case DomainEvent.ReservationExpired ignored -> "ReservationExpired";
+            case DomainEvent.VehicleReserved _ -> "VehicleReserved";
+            case DomainEvent.ReservationCancelled _ -> "ReservationCancelled";
+            case DomainEvent.ReservationExpired _ -> "ReservationExpired";
         };
     }
 
@@ -55,34 +56,27 @@ public final class EventEnvelopes {
     }
 
     private static Map<String, Object> payload(DomainEvent event) {
-        Map<String, Object> payload = new LinkedHashMap<>();
+        Map<String, Object> payload = commonFields(event.details());
         switch (event) {
-            case DomainEvent.VehicleReserved reserved -> {
-                payload.put("reservationId", reserved.reservationId().value());
-                payload.put("vehicleId", reserved.vehicleId().value());
-                payload.put("vehicleType", reserved.vehicleType().name());
-                payload.put("userId", reserved.userId().value());
-                payload.put("zoneId", reserved.zoneId().value());
-                payload.put("expiresAt", timestamp(reserved.expiresAt()));
-            }
-            case DomainEvent.ReservationCancelled cancelled -> {
-                payload.put("reservationId", cancelled.reservationId().value());
-                payload.put("vehicleId", cancelled.vehicleId().value());
-                payload.put("vehicleType", cancelled.vehicleType().name());
-                payload.put("userId", cancelled.userId().value());
-                payload.put("zoneId", cancelled.zoneId().value());
-                cancelled.reason().ifPresent(r -> payload.put("reason", r.value()));
-            }
+            case DomainEvent.VehicleReserved reserved ->
+                    payload.put("expiresAt", timestamp(reserved.details().window().expiresAt()));
+            case DomainEvent.ReservationCancelled cancelled ->
+                    cancelled.reason().ifPresent(r -> payload.put("reason", r.value()));
             case DomainEvent.ReservationExpired expired -> {
-                payload.put("reservationId", expired.reservationId().value());
-                payload.put("vehicleId", expired.vehicleId().value());
-                payload.put("vehicleType", expired.vehicleType().name());
-                payload.put("userId", expired.userId().value());
-                payload.put("zoneId", expired.zoneId().value());
-                payload.put("reservedAt", timestamp(expired.reservedAt()));
+                payload.put("reservedAt", timestamp(expired.details().window().reservedAt()));
                 payload.put("expiredAt", timestamp(expired.expiredAt()));
             }
         }
         return payload;
+    }
+
+    private static Map<String, Object> commonFields(ReservationDetails details) {
+        Map<String, Object> fields = new LinkedHashMap<>();
+        fields.put("reservationId", details.reservationId().value());
+        fields.put("vehicleId", details.vehicleId().value());
+        fields.put("vehicleType", details.vehicleType().name());
+        fields.put("userId", details.userId().value());
+        fields.put("zoneId", details.zoneId().value());
+        return fields;
     }
 }

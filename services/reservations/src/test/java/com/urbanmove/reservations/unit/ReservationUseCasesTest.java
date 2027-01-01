@@ -10,16 +10,24 @@ import com.urbanmove.reservations.architecture.model.access.Role;
 import com.urbanmove.reservations.architecture.model.access.RoleSet;
 import com.urbanmove.reservations.architecture.model.access.ServiceId;
 import com.urbanmove.reservations.architecture.model.reservation.CancellationReason;
-import com.urbanmove.reservations.architecture.model.reservation.DomainEvent;
-import com.urbanmove.reservations.architecture.model.reservation.Reservation;
+import com.urbanmove.reservations.architecture.model.reservation.PageRequest;
+import com.urbanmove.reservations.architecture.model.reservation.ReservationFilter;
 import com.urbanmove.reservations.architecture.model.reservation.ReservationId;
 import com.urbanmove.reservations.architecture.model.reservation.RideId;
 import com.urbanmove.reservations.architecture.model.reservation.UserId;
 import com.urbanmove.reservations.architecture.model.reservation.ZoneId;
-import com.urbanmove.reservations.architecture.model.vehicle.VehicleHold;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ActiveReservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.CancelledReservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ConvertedReservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.DomainEvent;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ExpiredReservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.Reservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ReservationDetails;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ReservationWindow;
 import com.urbanmove.reservations.architecture.model.vehicle.VehicleId;
 import com.urbanmove.reservations.architecture.model.vehicle.VehicleState;
 import com.urbanmove.reservations.architecture.model.vehicle.VehicleType;
+import com.urbanmove.reservations.architecture.model.vehicle.hold.ActiveHold;
 import com.urbanmove.reservations.architecture.ports.in.reservation.CancelReservation;
 import com.urbanmove.reservations.architecture.ports.in.reservation.CreateReservation;
 import com.urbanmove.reservations.architecture.ports.in.reservation.GetReservation;
@@ -29,11 +37,11 @@ import com.urbanmove.reservations.architecture.ports.out.Lookup;
 import com.urbanmove.reservations.architecture.ports.out.events.EventDispatcher;
 import com.urbanmove.reservations.architecture.ports.out.persistence.IdempotencyStore;
 import com.urbanmove.reservations.architecture.ports.out.persistence.ReservationReader;
-import com.urbanmove.reservations.architecture.usecases.reservation.CancelReservationUseCase;
-import com.urbanmove.reservations.architecture.usecases.reservation.CreateReservationUseCase;
 import com.urbanmove.reservations.architecture.usecases.reservation.GetReservationUseCase;
 import com.urbanmove.reservations.architecture.usecases.reservation.GetVehicleHoldUseCase;
 import com.urbanmove.reservations.architecture.usecases.reservation.ListReservationsUseCase;
+import com.urbanmove.reservations.architecture.usecases.reservation.cancel.CancelReservationUseCase;
+import com.urbanmove.reservations.architecture.usecases.reservation.create.CreateReservationUseCase;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -86,6 +94,7 @@ final class ReservationUseCasesTest {
                 store,
                 store,
                 store,
+                store,
                 availability,
                 dispatcher,
                 () -> new ReservationId("res-" + seq.getAndIncrement()),
@@ -93,7 +102,7 @@ final class ReservationUseCasesTest {
                 clock,
                 Duration.ofMinutes(15));
         cancelUseCase = new CancelReservationUseCase(
-                store, store, store, dispatcher, UUID::randomUUID, clock);
+                store, store, store, store, dispatcher, UUID::randomUUID, clock);
         getUseCase = new GetReservationUseCase(store, clock);
         holdUseCase = new GetVehicleHoldUseCase(store, clock);
         listUseCase = new ListReservationsUseCase(store, clock);
@@ -142,18 +151,11 @@ final class ReservationUseCasesTest {
 
             // Convertir la reserva y tirar availability
             store.seedReservation(
-                    new Reservation.Converted(
-                            created.reservation().reservationId(),
-                            VEH_1,
-                            VehicleType.SCOOTER,
-                            USER_A,
-                            ZONE,
-                            T0,
-                            T0.plus(Duration.ofMinutes(15)),
-                            created.reservation().originCorrelationId(),
-                            2L,
-                            T0.plusSeconds(60),
-                            new RideId("ride-1")),
+                    new ConvertedReservation(
+                            new ReservationDetails(
+                                    created.reservation().reservationId(), VEH_1, VehicleType.SCOOTER, USER_A, ZONE,
+                                    new ReservationWindow(T0, T0.plus(Duration.ofMinutes(15))), created.reservation().originCorrelationId()),
+                            2L, T0.plusSeconds(60), new RideId("ride-1")),
                     false);
             availability.down(true);
             availability.resetCalls();
@@ -162,7 +164,7 @@ final class ReservationUseCasesTest {
                     CreateReservation.Result.Replayed.class,
                     createUseCase.execute(new CreateReservation.Command(CALLER_A, VEH_1, idemKey, UUID.randomUUID())));
 
-            assertInstanceOf(Reservation.Converted.class, replayed.reservation());
+            assertInstanceOf(ConvertedReservation.class, replayed.reservation());
             assertEquals(0, availability.calls());
         }
 
@@ -225,12 +227,16 @@ final class ReservationUseCasesTest {
         void inlinePreExpiresExpiredVehicleAndUserHoldsPublishingReservationExpiredWithOriginCorrelationId() {
             UUID oldCorrA = UUID.randomUUID();
             UUID oldCorrB = UUID.randomUUID();
-            Reservation.Active oldVehRes = new Reservation.Active(
-                    new ReservationId("res-old-veh"), VEH_1, VehicleType.SCOOTER, USER_B, ZONE,
-                    T0, T0.plus(Duration.ofMinutes(15)), oldCorrB, 1L);
-            Reservation.Active oldUsrRes = new Reservation.Active(
-                    new ReservationId("res-old-usr"), VEH_2, VehicleType.BIKE, USER_A, ZONE,
-                    T0, T0.plus(Duration.ofMinutes(15)), oldCorrA, 1L);
+            ActiveReservation oldVehRes = new ActiveReservation(
+                    new ReservationDetails(
+                            new ReservationId("res-old-veh"), VEH_1, VehicleType.SCOOTER, USER_B, ZONE,
+                            new ReservationWindow(T0, T0.plus(Duration.ofMinutes(15))), oldCorrB),
+                    1L);
+            ActiveReservation oldUsrRes = new ActiveReservation(
+                    new ReservationDetails(
+                            new ReservationId("res-old-usr"), VEH_2, VehicleType.BIKE, USER_A, ZONE,
+                            new ReservationWindow(T0, T0.plus(Duration.ofMinutes(15))), oldCorrA),
+                    1L);
             store.seedReservation(oldVehRes, true);
             store.seedReservation(oldUsrRes, true);
 
@@ -256,13 +262,15 @@ final class ReservationUseCasesTest {
         @Test
         void boundedSingleRetrySucceedsWhenVehicleHoldVanishesBetweenConflictAndReReadB3() {
             // Inyecta un hold temporal que falla el primer intento y desaparece antes de releer
-            store.beforeNextCreate(() -> store.seedVehicleHold(new VehicleHold.Active(
+            store.beforeNextCreate(() -> store.seedVehicleHold(new ActiveHold(
                     VEH_1, new ReservationId("res-transient"), USER_B, T0.plusSeconds(30))));
             // Usamos un store que suelta el hold justo tras el primer conflicto: simulamos con hold vencido en retry
             UUID oldCorr = UUID.randomUUID();
-            Reservation.Active expiringNow = new Reservation.Active(
-                    new ReservationId("res-just-expired"), VEH_1, VehicleType.SCOOTER, USER_B, ZONE,
-                    T0.minus(Duration.ofMinutes(15)), T0, oldCorr, 1L);
+            ActiveReservation expiringNow = new ActiveReservation(
+                    new ReservationDetails(
+                            new ReservationId("res-just-expired"), VEH_1, VehicleType.SCOOTER, USER_B, ZONE,
+                            new ReservationWindow(T0.minus(Duration.ofMinutes(15)), T0), oldCorr),
+                    1L);
             store.beforeNextCreate(() -> store.seedReservation(expiringNow, true));
 
             var created = assertInstanceOf(
@@ -294,12 +302,16 @@ final class ReservationUseCasesTest {
         void exhaustedRetriesWithExpiredVehicleOrUserHoldExpireInlineAndReturnConcurrentConflict() {
             // Escenario 1: primer intento encuentra vehicle hold vencido (se expira y reintenta);
             // en el segundo intento vuelve a aparecer otro vehicle hold ya vencido -> expira en línea y devuelve ConcurrentConflict (nunca RESERVED)
-            Reservation.Active expiredVeh1 = new Reservation.Active(
-                    new ReservationId("res-exp-veh-1"), VEH_1, VehicleType.SCOOTER, USER_B, ZONE,
-                    T0.minus(Duration.ofMinutes(20)), T0.minus(Duration.ofMinutes(5)), UUID.randomUUID(), 1L);
-            Reservation.Active expiredVeh2 = new Reservation.Active(
-                    new ReservationId("res-exp-veh-2"), VEH_1, VehicleType.SCOOTER, USER_B, ZONE,
-                    T0.minus(Duration.ofMinutes(18)), T0.minus(Duration.ofMinutes(3)), UUID.randomUUID(), 1L);
+            ActiveReservation expiredVeh1 = new ActiveReservation(
+                    new ReservationDetails(
+                            new ReservationId("res-exp-veh-1"), VEH_1, VehicleType.SCOOTER, USER_B, ZONE,
+                            new ReservationWindow(T0.minus(Duration.ofMinutes(20)), T0.minus(Duration.ofMinutes(5))), UUID.randomUUID()),
+                    1L);
+            ActiveReservation expiredVeh2 = new ActiveReservation(
+                    new ReservationDetails(
+                            new ReservationId("res-exp-veh-2"), VEH_1, VehicleType.SCOOTER, USER_B, ZONE,
+                            new ReservationWindow(T0.minus(Duration.ofMinutes(18)), T0.minus(Duration.ofMinutes(3))), UUID.randomUUID()),
+                    1L);
 
             store.beforeNextCreate(() -> {
                 store.seedReservation(expiredVeh1, true);
@@ -310,16 +322,20 @@ final class ReservationUseCasesTest {
                     CALLER_A, VEH_1, UUID.randomUUID(), UUID.randomUUID()));
             assertInstanceOf(CreateReservation.Result.ConcurrentConflict.class, vehOutcome);
             assertInstanceOf(
-                    Reservation.Expired.class,
+                    ExpiredReservation.class,
                     assertInstanceOf(Lookup.Found.class, store.findById(expiredVeh2.reservationId())).value());
 
             // Escenario 2: mismo caso sobre USER#HOLD -> expira en línea y devuelve ConcurrentConflict (nunca el id de una reserva vencida)
-            Reservation.Active expiredUsr1 = new Reservation.Active(
-                    new ReservationId("res-exp-usr-1"), VEH_2, VehicleType.BIKE, USER_A, ZONE,
-                    T0.minus(Duration.ofMinutes(20)), T0.minus(Duration.ofMinutes(5)), UUID.randomUUID(), 1L);
-            Reservation.Active expiredUsr2 = new Reservation.Active(
-                    new ReservationId("res-exp-usr-2"), VEH_2, VehicleType.BIKE, USER_A, ZONE,
-                    T0.minus(Duration.ofMinutes(18)), T0.minus(Duration.ofMinutes(3)), UUID.randomUUID(), 1L);
+            ActiveReservation expiredUsr1 = new ActiveReservation(
+                    new ReservationDetails(
+                            new ReservationId("res-exp-usr-1"), VEH_2, VehicleType.BIKE, USER_A, ZONE,
+                            new ReservationWindow(T0.minus(Duration.ofMinutes(20)), T0.minus(Duration.ofMinutes(5))), UUID.randomUUID()),
+                    1L);
+            ActiveReservation expiredUsr2 = new ActiveReservation(
+                    new ReservationDetails(
+                            new ReservationId("res-exp-usr-2"), VEH_2, VehicleType.BIKE, USER_A, ZONE,
+                            new ReservationWindow(T0.minus(Duration.ofMinutes(18)), T0.minus(Duration.ofMinutes(3))), UUID.randomUUID()),
+                    1L);
 
             store.beforeNextCreate(() -> {
                 store.seedReservation(expiredUsr1, true);
@@ -330,7 +346,7 @@ final class ReservationUseCasesTest {
                     CALLER_A, VEH_1, UUID.randomUUID(), UUID.randomUUID()));
             assertInstanceOf(CreateReservation.Result.ConcurrentConflict.class, usrOutcome);
             assertInstanceOf(
-                    Reservation.Expired.class,
+                    ExpiredReservation.class,
                     assertInstanceOf(Lookup.Found.class, store.findById(expiredUsr2.reservationId())).value());
         }
 
@@ -370,15 +386,10 @@ final class ReservationUseCasesTest {
         void rereadsIdempotencyAndHoldsAfterConcurrentConflictOnCreateN1() {
             // Carrera 4: la petición gemela gana y escribe IDEMPOTENCY# mientras esta agota reintentos -> 200 Replayed
             UUID sharedKey = UUID.randomUUID();
-            Reservation.Active winnerSameKey = new Reservation.Active(
-                    new ReservationId("res-race4-winner"),
-                    VEH_1,
-                    VehicleType.SCOOTER,
-                    USER_A,
-                    ZONE,
-                    T0,
-                    T0.plus(Duration.ofMinutes(15)),
-                    UUID.randomUUID(),
+            ActiveReservation winnerSameKey = new ActiveReservation(
+                    new ReservationDetails(
+                            new ReservationId("res-race4-winner"), VEH_1, VehicleType.SCOOTER, USER_A, ZONE,
+                            new ReservationWindow(T0, T0.plus(Duration.ofMinutes(15))), UUID.randomUUID()),
                     1L);
             store.beforeNextCreate(() -> {
                 store.create(
@@ -462,7 +473,7 @@ final class ReservationUseCasesTest {
                             Optional.of(new CancellationReason("Changed plans")),
                             cancelKey,
                             UUID.randomUUID())));
-            assertInstanceOf(Reservation.Cancelled.class, replayed.reservation());
+            assertInstanceOf(CancelledReservation.class, replayed.reservation());
             assertEquals(1, dispatcher.dispatched().size());
         }
 
@@ -503,7 +514,7 @@ final class ReservationUseCasesTest {
                             UUID.randomUUID(),
                             UUID.randomUUID())));
 
-            Reservation.Expired expired = assertInstanceOf(Reservation.Expired.class, rejected.current());
+            ExpiredReservation expired = assertInstanceOf(ExpiredReservation.class, rejected.current());
             assertEquals(T0.plus(Duration.ofMinutes(15)), expired.expiredAt());
             assertEquals(Reservation.Action.CANCEL, rejected.action());
             assertEquals(1, dispatcher.dispatched().size());
@@ -521,18 +532,11 @@ final class ReservationUseCasesTest {
 
             // Justo antes de TX-CANCEL la reserva pasa a CONVERTED por RideStarted concurrente
             store.beforeNextCancel(() -> store.seedReservation(
-                    new Reservation.Converted(
-                            created.reservation().reservationId(),
-                            VEH_1,
-                            VehicleType.SCOOTER,
-                            USER_A,
-                            ZONE,
-                            T0,
-                            T0.plus(Duration.ofMinutes(15)),
-                            created.reservation().originCorrelationId(),
-                            2L,
-                            T0.plusSeconds(30),
-                            new RideId("ride-99")),
+                    new ConvertedReservation(
+                            new ReservationDetails(
+                                    created.reservation().reservationId(), VEH_1, VehicleType.SCOOTER, USER_A, ZONE,
+                                    new ReservationWindow(T0, T0.plus(Duration.ofMinutes(15))), created.reservation().originCorrelationId()),
+                            2L, T0.plusSeconds(30), new RideId("ride-99")),
                     false));
 
             var rejected = assertInstanceOf(
@@ -543,7 +547,7 @@ final class ReservationUseCasesTest {
                             Optional.empty(),
                             UUID.randomUUID(),
                             UUID.randomUUID())));
-            assertInstanceOf(Reservation.Converted.class, rejected.current());
+            assertInstanceOf(ConvertedReservation.class, rejected.current());
             assertEquals(Reservation.Action.CANCEL, rejected.action());
         }
 
@@ -589,13 +593,13 @@ final class ReservationUseCasesTest {
             var found = assertInstanceOf(
                     GetReservation.Result.Found.class,
                     getUseCase.execute(new GetReservation.Command(CALLER_A, id)));
-            Reservation.Expired projected = assertInstanceOf(Reservation.Expired.class, found.reservation());
+            ExpiredReservation projected = assertInstanceOf(ExpiredReservation.class, found.reservation());
             assertEquals(T0.plus(Duration.ofMinutes(15)), projected.expiredAt());
             assertEquals(1L, projected.version());
 
             // En el store sigue sin mutar (ACTIVE v1)
             var stored = assertInstanceOf(Lookup.Found.class, store.findById(id));
-            assertInstanceOf(Reservation.Active.class, stored.value());
+            assertInstanceOf(ActiveReservation.class, stored.value());
         }
 
         @Test
@@ -646,7 +650,9 @@ final class ReservationUseCasesTest {
             assertInstanceOf(
                     ListReservations.Result.Forbidden.class,
                     listUseCase.execute(new ListReservations.Command(
-                            CALLER_B, Set.of(), Optional.of(USER_A), Optional.empty(), Optional.empty(), 50, Optional.empty())));
+                            CALLER_B,
+                            new ReservationFilter(Set.of(), Optional.of(USER_A), Optional.empty(), Optional.empty()),
+                            new PageRequest(50, Optional.empty()))));
 
             // Al vencer: filtrando por ACTIVE se omite, filtrando por EXPIRED se incluye
             clock.set(T0.plus(Duration.ofMinutes(15)));
@@ -654,26 +660,18 @@ final class ReservationUseCasesTest {
                     ListReservations.Result.Listed.class,
                     listUseCase.execute(new ListReservations.Command(
                             CALLER_A,
-                            Set.of(ListReservations.StateFilter.ACTIVE),
-                            Optional.empty(),
-                            Optional.empty(),
-                            Optional.empty(),
-                            50,
-                            Optional.empty()))).page();
+                            new ReservationFilter(Set.of(ReservationFilter.State.ACTIVE), Optional.empty(), Optional.empty(), Optional.empty()),
+                            new PageRequest(50, Optional.empty())))).page();
             assertTrue(activePage.items().isEmpty());
 
             var expiredPage = assertInstanceOf(
                     ListReservations.Result.Listed.class,
                     listUseCase.execute(new ListReservations.Command(
                             CALLER_A,
-                            Set.of(ListReservations.StateFilter.EXPIRED),
-                            Optional.empty(),
-                            Optional.empty(),
-                            Optional.empty(),
-                            50,
-                            Optional.empty()))).page();
+                            new ReservationFilter(Set.of(ReservationFilter.State.EXPIRED), Optional.empty(), Optional.empty(), Optional.empty()),
+                            new PageRequest(50, Optional.empty())))).page();
             assertEquals(1, expiredPage.items().size());
-            assertInstanceOf(Reservation.Expired.class, expiredPage.items().get(0));
+            assertInstanceOf(ExpiredReservation.class, expiredPage.items().get(0));
         }
 
         @Test
@@ -693,7 +691,9 @@ final class ReservationUseCasesTest {
             assertInstanceOf(
                     ListReservations.Result.Forbidden.class,
                     listUseCase.execute(new ListReservations.Command(
-                            serviceAdmin, Set.of(), Optional.empty(), Optional.empty(), Optional.empty(), 50, Optional.empty())));
+                            serviceAdmin,
+                            new ReservationFilter(Set.of(), Optional.empty(), Optional.empty(), Optional.empty()),
+                            new PageRequest(50, Optional.empty()))));
             assertInstanceOf(
                     GetVehicleHold.Result.Forbidden.class,
                     holdUseCase.execute(new GetVehicleHold.Command(serviceAdmin, VEH_1)));
@@ -705,11 +705,52 @@ final class ReservationUseCasesTest {
             assertInstanceOf(
                     ListReservations.Result.Listed.class,
                     listUseCase.execute(new ListReservations.Command(
-                            CALLER_ADMIN, Set.of(), Optional.empty(), Optional.empty(), Optional.empty(), 50, Optional.empty())));
+                            CALLER_ADMIN,
+                            new ReservationFilter(Set.of(), Optional.empty(), Optional.empty(), Optional.empty()),
+                            new PageRequest(50, Optional.empty()))));
             var adminHold = assertInstanceOf(
                     GetVehicleHold.Result.Found.class,
                     holdUseCase.execute(new GetVehicleHold.Command(CALLER_ADMIN, VEH_1))).view();
             assertEquals(Optional.of(resId), adminHold.reservationId());
+        }
+    }
+
+    /** La huella guardada no puede cambiar de formato: las claves ya persistidas deben seguir reconociéndose. */
+    @Nested
+    class StoredFingerprintTests {
+
+        @Test
+        void createStoresUserAndVehicleSeparatedByColon() {
+            UUID key = UUID.randomUUID();
+            createUseCase.execute(new CreateReservation.Command(CALLER_A, VEH_1, key, UUID.randomUUID()));
+
+            assertEquals(
+                    new Lookup.Found<>(new IdempotencyStore.IdempotencyRecord(
+                            "CREATE_RESERVATION",
+                            USER_A.value() + ":veh-0001",
+                            new ReservationId("res-1"))),
+                    store.find(key));
+        }
+
+        @Test
+        void cancelStoresUserReservationAndReasonSeparatedByColon() {
+            assertEquals(USER_A.value() + ":res-1:Cambio: otro plan", fingerprintOfCancel(Optional.of("Cambio: otro plan")));
+        }
+
+        @Test
+        void cancelWithoutReasonKeepsTheTrailingColon() {
+            assertEquals(USER_A.value() + ":res-1:", fingerprintOfCancel(Optional.empty()));
+        }
+
+        private String fingerprintOfCancel(Optional<String> reason) {
+            createUseCase.execute(new CreateReservation.Command(CALLER_A, VEH_1, UUID.randomUUID(), UUID.randomUUID()));
+            UUID key = UUID.randomUUID();
+            cancelUseCase.execute(new CancelReservation.Command(
+                    CALLER_A, new ReservationId("res-1"), reason.map(CancellationReason::new), key, UUID.randomUUID()));
+            var found = assertInstanceOf(Lookup.Found.class, store.find(key));
+            var stored = assertInstanceOf(IdempotencyStore.IdempotencyRecord.class, found.value());
+            assertEquals("CANCEL_RESERVATION", stored.operation());
+            return stored.fingerprint();
         }
     }
 }

@@ -2,21 +2,21 @@ package com.urbanmove.reservations.architecture.usecases.reservation;
 
 import com.urbanmove.reservations.architecture.model.access.Caller;
 import com.urbanmove.reservations.architecture.model.access.Role;
-import com.urbanmove.reservations.architecture.model.reservation.Reservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.Reservation;
 import com.urbanmove.reservations.architecture.ports.in.reservation.GetReservation;
 import com.urbanmove.reservations.architecture.ports.out.Lookup;
 import com.urbanmove.reservations.architecture.ports.out.persistence.ReservationReader;
 import java.time.Clock;
 import java.util.Objects;
 
-/** Caso de uso: consultar una reserva por identificador con pertenencia y expiración perezosa sin escritura. */
+/** Caso de uso: consultar una reserva propia, o cualquiera si es personal, con expiración perezosa sin escritura. */
 public final class GetReservationUseCase implements GetReservation {
 
-    private final ReservationReader reservationReader;
+    private final ReservationReader reader;
     private final Clock clock;
 
-    public GetReservationUseCase(ReservationReader reservationReader, Clock clock) {
-        this.reservationReader = Objects.requireNonNull(reservationReader, "reservationReader");
+    public GetReservationUseCase(ReservationReader reader, Clock clock) {
+        this.reader = Objects.requireNonNull(reader, "reader");
         this.clock = Objects.requireNonNull(clock, "clock");
     }
 
@@ -25,19 +25,17 @@ public final class GetReservationUseCase implements GetReservation {
         if (!(command.caller() instanceof Caller.Human human)) {
             return new Result.Forbidden();
         }
-        boolean privileged = human.hasRole(Role.ADMIN) || human.hasRole(Role.MAINTENANCE);
-        if (!privileged && !human.hasRole(Role.USER)) {
-            return new Result.Forbidden();
-        }
-
-        return switch (reservationReader.findById(command.reservationId())) {
-            case Lookup.NotFound<Reservation> ignored -> new Result.NotFound();
-            case Lookup.Found<Reservation>(Reservation reservation) -> {
-                if (!privileged && !human.userId().equals(reservation.userId())) {
-                    yield new Result.Forbidden();
-                }
-                yield new Result.Found(reservation.projectIfExpired(clock.instant()));
-            }
+        return switch (reader.findById(command.reservationId())) {
+            case Lookup.NotFound<Reservation> _ -> new Result.NotFound();
+            case Lookup.Found<Reservation>(var reservation) when canView(human, reservation) ->
+                    new Result.Found(reservation.projectIfExpired(clock.instant()));
+            case Lookup.Found<Reservation> _ -> new Result.Forbidden();
         };
+    }
+
+    private static boolean canView(Caller.Human caller, Reservation reservation) {
+        return caller.hasRole(Role.ADMIN)
+                || caller.hasRole(Role.MAINTENANCE)
+                || caller.userId().equals(reservation.userId());
     }
 }

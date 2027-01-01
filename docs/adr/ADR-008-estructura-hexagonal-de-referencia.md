@@ -47,7 +47,7 @@ Reglas de dependencia:
 4. `usecases` depende de `model`, `ports/in` (los implementa) y `ports/out` (los usa).
 5. `infrastructure` puede depender de `architecture`. Nunca al revés.
 6. `infrastructure/in` no importa `infrastructure/out`, `infrastructure/health` ni `infrastructure/config`; `infrastructure/out` no importa `infrastructure/in`, `infrastructure/health` ni `infrastructure/config`; **ningún paquete fuera de `infrastructure/config` (incluidos los paquetes técnicos `aws/`, `logging/`, `security/`, `http/` y `health/`) importa `infrastructure/config`** (grafo estrictamente acíclico: solo `infrastructure/config` cablea todo). Las utilidades técnicas compartidas por `in`, `out` o `config` viven directamente bajo `infrastructure/<técnico>/` (fuera de `in/` y `out/`) para mantener tanto el aislamiento `in ↛ out` como el espejo 1-a-1 `ports/out ↔ infrastructure/out`.
-   - *Excepción explícita del patrón outbox ([ADR-005](ADR-005-dynamodb-y-outbox.md)):* el escritor transaccional (`out/persistence/DynamoUserWriter` en `identity`, `out/persistence/DynamoReservationWriter` en `reservations` y `out/persistence/DynamoRideWriter` en `rides`) recibe `out/events/EventEnvelopes` por constructor para serializar el ítem `OUTBOX#` dentro de la misma `TransactWriteItems`, y el relé (`out/events/SnsOutboxPublisher`) usa las constantes de partición/claves de `out/persistence/<Servicio>Table` (`IdentityTable`, `ReservationsTable`, `RidesTable`) para consultar y borrar los ítems `OUTBOX#`; no sienta precedente para acoplar adaptadores de `out/` entre sí.
+   - *Excepción explícita del patrón outbox ([ADR-005](ADR-005-dynamodb-y-outbox.md)):* la clase que arma la transacción (`out/persistence/DynamoUserWriter` en `identity`, `out/persistence/transaction/TransactionItems` en `reservations` y `out/persistence/DynamoRideWriter` en `rides`) recibe `out/events/EventEnvelopes` por constructor para serializar el ítem `OUTBOX#` dentro de la misma `TransactWriteItems`, y el relé (`out/events/SnsOutboxPublisher`) usa las constantes de partición/claves de `out/persistence/<Servicio>Table` (`IdentityTable`, `ReservationsTable`, `RidesTable`) para consultar y borrar los ítems `OUTBOX#`; no sienta precedente para acoplar adaptadores de `out/` entre sí.
    - *Punto de entrada de AWS Lambda (`reservation-expiration`):* sin ninguna excepción a la regla 6. El punto de entrada mínimo (`ReservationExpirationHandler`, `RequestHandler<ScheduledEvent, Map<String, Object>>`) vive en `infrastructure/config/` —análogo a `<Servicio>Application`—, mantiene el *lazy singleton* `Shared.INSTANCE` (`AGENTS.md` §5.1) y delega inmediatamente en el adaptador primario puro `infrastructure/in/lambda/ExpirationEventAdapter`, que no importa `infrastructure/config/`.
 
 ### D2 · Subcarpetas por concepto, no por número de ficheros
@@ -111,11 +111,14 @@ architecture/
 ```text
 architecture/
 ├── model/
-│   ├── reservation/      Reservation (Active | Cancelled | Expired | Converted, Action, Created, Transitioned),
-│   │                     ReservationId, UserId, ZoneId, RideId, CancellationReason,
+│   ├── reservation/      ReservationId, UserId, ZoneId, RideId, CancellationReason, ReservationFilter, PageRequest
+│   │   └── lifecycle/    Reservation (ActiveReservation | CancelledReservation | ExpiredReservation |
+│   │                     ConvertedReservation), ReservationDetails, ReservationWindow, ReservationChange,
 │   │                     DomainEvent (VehicleReserved | ReservationCancelled | ReservationExpired)
-│   ├── vehicle/          VehicleId, VehicleType, VehicleState, VehicleHold
+│   ├── vehicle/          VehicleId, VehicleType, VehicleState
+│   │   └── hold/         VehicleHold (ActiveHold | EmptyHold)
 │   ├── access/           Role, RoleSet, Caller (Human | Service), ServiceId
+│   ├── IdFormat.java
 │   ├── ParseResult.java
 │   └── TransitionResult.java
 ├── ports/
@@ -125,23 +128,57 @@ architecture/
 │   │   └── events/       ApplyRideStarted, ApplyRideFinished
 │   └── out/
 │       ├── Lookup.java
-│       ├── persistence/  ReservationReader, ReservationWriter (incluye RideStartedPlan/RideStartedEffect),
-│       │                 IdempotencyStore, ProcessedEvents
+│       ├── persistence/  ReservationReader, ReservationWriter, IdempotencyStore, ProcessedEvents
+│       │   ├── expiration/   ExpirationWriter, ExpirationCandidates
+│       │   └── ride/     RideEventWriter, RideStartedPlan, RideStartedEffect
 │       ├── availability/ AvailabilityCatalog
 │       └── events/       EventDispatcher
-└── usecases/             reservation/, expiration/, events/   # incluye RideStartedRule (Strategy/OCP) y sus reglas componibles
+└── usecases/             IdempotencyCheck, IdempotentRequest, OutgoingEvents
+    ├── reservation/      GetReservationUseCase, ListReservationsUseCase, GetVehicleHoldUseCase, InlineExpiration
+    │   ├── create/       CreateReservationUseCase, CreationReplay, HeldLocks, VehicleCheck, ReservationDraft,
+    │   │             ReservationRecorder
+    │   └── cancel/       CancelReservationUseCase, CancellationReplay, CancellationRecorder, CancellationRefusal
+    ├── expiration/       ExpireReservationsUseCase, CandidateExpiration, ExpirationSweep, SweepBudget
+    └── events/           ApplyRideFinishedUseCase
+        └── started/      ApplyRideStartedUseCase, RideStartedContext, RideStartedContextLoader, RideMarkers,
+            │             HeldReservation, RideStartedPlanAccumulator
+            └── rule/     RideStartedRule (Strategy/OCP) y sus reglas componibles, HoldRelease
 
 infrastructure/
-├── in/                   http/, events/
-├── out/                  persistence/, availability/, events/  # espejo 1-a-1 de ports/out
-├── health/               HealthCheck, ProbeResult, HealthCheckHandler, DynamoDbHealthCheck (crítico),
-│                         SnsHealthCheck, SqsHealthCheck, AvailabilityHealthCheck
+├── in/
+│   ├── http/             ReservationsHttpApi, ReservationRoutes
+│   │   ├── access/       HttpRole, TokenVerifier, RequestAttributes
+│   │   ├── answer/       ApiProblem, ReservationResponse, ReservationPageResponse, VehicleHoldResponse,
+│   │   │                 ExpirationBatchResponse
+│   │   ├── endpoint/     CreateReservationHandler, CancelReservationHandler, ExpireReservationsHandler,
+│   │   │                 ListReservationsHandler, GetReservationHandler, GetVehicleHoldHandler
+│   │   └── parsing/      RequestParser, QueryParser, JsonBody, FieldErrors
+│   └── events/           SqsEventConsumer, EventTranslator, EventFields, RideEventDispatcher,
+│                         MalformedEventException
+├── out/                  availability/, events/                              # espejo 1-a-1 de ports/out
+│   └── persistence/      ReservationsTable, DynamoReservationReader, DynamoReservationWriter,
+│       │                 DynamoExpirationCandidates, DynamoExpirationWriter, DynamoRideEventWriter,
+│       │                 DynamoIdempotencyStore, DynamoProcessedEvents
+│       ├── item/         ReservationItems, HoldItems, RideItems, AttributeValues
+│       ├── listing/      ReservationListing, ListingPage, IndexQuery, ReservationCursor
+│       └── transaction/  TransactionItems, TransactionRetrier
+├── health/               HealthCheck, ProbeResult, HealthCheckHandler
+│   └── probe/            DynamoDbHealthCheck (crítico), SnsHealthCheck, SqsHealthCheck, AvailabilityHealthCheck
 ├── aws/                  AwsClients, StartupWait
 ├── logging/              JsonLogEncoder
 ├── security/             JwtSecretPolicy
-├── http/                 RequestContext, RequestContextHolder
-└── config/               ServiceConfig, ReservationsApplication
+├── http/
+│   ├── client/           HttpDependencyClient, HttpClientSettings, TimedExchange
+│   └── context/          RequestContext, RequestContextHolder
+└── config/               ServiceConfig, AwsResources, OpenedResources, Persistence, RuntimeComponents,
+                          ReservationsApplication
 ```
+
+Hay un puerto de escritura por motivo de cambio: crear y cancelar (`ReservationWriter`), caducar (`ExpirationWriter`) y aplicar eventos de viaje (`RideEventWriter`). Cada uno tiene su adaptador en `out/persistence`.
+
+En HTTP hay un handler por puerto de entrada, en lugar de un único `ReservationHandlers` con los seis casos de uso. `ReservationRoutes` solo asocia cada URL con su handler y sus roles; la autenticación y los errores siguen en `ReservationsHttpApi`, y `RequestAttributes` guarda y lee quién llama y el `correlationId`. Es una alternativa a agrupar en `*ActionHandlers` / `*QueryHandlers` para cuando un grupo sigue siendo grande; `rides` mantiene `RideHandlers`.
+
+La huella de `Idempotency-Key` es el texto `campo:campo:…` que se guarda en DynamoDB, sin SHA-256 y con `:` en lugar del `|` de `rides`, para que las claves ya guardadas se sigan reconociendo.
 
 **`rides`:**
 
@@ -312,7 +349,7 @@ public sealed interface UserAccount permits UserAccount.Active, UserAccount.Dele
 
 - Si ningún subtipo tiene cuerpo (`TransitionResult`, los `Result` de los puertos), van anidados en la interfaz.
 - Si alguno tiene métodos, constantes o constructor compacto, todos van en ficheros propios y la familia en su subcarpeta. Los estados de un agregado quedan así uno por fichero.
-- Se aplica a `incidents` y `rides`. `identity`, `profiles` y `reservations` conservan los subtipos anidados hasta que se refactoricen.
+- Se aplica a `incidents`, `rides` y `reservations`. `identity` y `profiles` conservan los subtipos anidados hasta que se refactoricen.
 
 ### D4 · Transición ilegal: se devuelve un resultado, no se lanza una excepción (provisional)
 

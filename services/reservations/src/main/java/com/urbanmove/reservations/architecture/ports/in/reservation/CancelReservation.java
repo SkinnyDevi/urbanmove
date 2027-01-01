@@ -2,8 +2,9 @@ package com.urbanmove.reservations.architecture.ports.in.reservation;
 
 import com.urbanmove.reservations.architecture.model.access.Caller;
 import com.urbanmove.reservations.architecture.model.reservation.CancellationReason;
-import com.urbanmove.reservations.architecture.model.reservation.Reservation;
 import com.urbanmove.reservations.architecture.model.reservation.ReservationId;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.CancelledReservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.Reservation;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -18,38 +19,23 @@ public interface CancelReservation {
             ReservationId reservationId,
             Optional<CancellationReason> reason,
             UUID idempotencyKey,
-            UUID correlationId) {
-    }
+            UUID correlationId) {}
 
     /** Resultado sellado de la cancelación de reserva. */
-    sealed interface Result
-            permits Result.Cancelled,
-                    Result.Replayed,
-                    Result.NotFound,
-                    Result.Forbidden,
-                    Result.InvalidState,
-                    Result.IdempotencyKeyReused,
-                    Result.ConcurrentConflict {
+    sealed interface Result {
 
-        record Cancelled(Reservation.Cancelled reservation) implements Result {
-        }
+        record Cancelled(CancelledReservation reservation) implements Result {}
 
-        record Replayed(Reservation reservation) implements Result {
-        }
+        record Replayed(Reservation reservation) implements Result {}
 
-        record NotFound() implements Result {
-        }
+        record NotFound() implements Result {}
 
-        record Forbidden() implements Result {
-        }
+        record Forbidden() implements Result {}
 
-        record InvalidState(Reservation current, Reservation.Action action, String reason) implements Result {
-        }
+        record InvalidState(Reservation current, Reservation.Action action, String reason) implements Result {}
 
-        record IdempotencyKeyReused() implements Result {
-        }
+        record IdempotencyKeyReused() implements Result {}
 
-        record ConcurrentConflict() implements Result {
-        }
+        record ConcurrentConflict() implements Result {}
     }
 }

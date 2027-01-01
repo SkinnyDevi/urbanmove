@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.urbanmove.reservations.architecture.model.reservation.ReservationId;
 import com.urbanmove.reservations.architecture.model.reservation.RideId;
 import com.urbanmove.reservations.architecture.model.vehicle.VehicleId;
+import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
@@ -102,8 +103,8 @@ final class EventTranslatorTest {
 
     @Test
     void throwsMalformedEventExceptionOnBrokenJsonWrongSourceOrInvalidPayload() {
-        assertThrows(EventTranslator.MalformedEventException.class, () -> translator.translate("{broken"));
-        assertThrows(EventTranslator.MalformedEventException.class, () -> translator.translate(""));
+        assertThrows(MalformedEventException.class, () -> translator.translate("{broken"));
+        assertThrows(MalformedEventException.class, () -> translator.translate(""));
         // Fuente incorrecta para RideStarted
         String badSource = """
                 {
@@ -124,18 +125,103 @@ final class EventTranslatorTest {
                   }
                 }
                 """;
-        assertThrows(EventTranslator.MalformedEventException.class, () -> translator.translate(badSource));
+        assertThrows(MalformedEventException.class, () -> translator.translate(badSource));
 
         // Falta reservationId (campo obligatorio nullable en RideStarted)
         String missingResId = badSource
                 .replace("urbanmove.other", "urbanmove.rides")
                 .replace("\"reservationId\": null,", "");
-        assertThrows(EventTranslator.MalformedEventException.class, () -> translator.translate(missingResId));
+        assertThrows(MalformedEventException.class, () -> translator.translate(missingResId));
 
         // rideId por encima de RideId.MAX_LENGTH (64) se rechaza limpiamente en la frontera anticorrupción (M3)
         String oversizedRideId = badSource
                 .replace("urbanmove.other", "urbanmove.rides")
                 .replace("ride-0456", "ride-" + "a".repeat(RideId.MAX_LENGTH));
-        assertThrows(EventTranslator.MalformedEventException.class, () -> translator.translate(oversizedRideId));
+        assertThrows(MalformedEventException.class, () -> translator.translate(oversizedRideId));
+    }
+
+    /** Un campo ausente se nombra sin prefijo; uno mal formado, con la ruta completa. */
+    @Test
+    void malformedFieldsKeepTheirMessages() {
+        String valid = """
+                {
+                  "eventId": "11111111-1111-4111-8111-111111111111",
+                  "timestamp": "2026-11-15T09:20:00.000Z",
+                  "source": "urbanmove.rides",
+                  "eventType": "RideFinished",
+                  "schemaVersion": "1.0.0",
+                  "correlationId": "22222222-2222-4222-8222-222222222222",
+                  "payload": {
+                    "rideId": "ride-0456",
+                    "vehicleId": "veh-0042",
+                    "vehicleType": "SCOOTER",
+                    "userId": "usr-0007",
+                    "originZoneId": "tafira",
+                    "destinationZoneId": "triana",
+                    "startedAt": "2026-11-15T09:05:00.000Z",
+                    "finishedAt": "2026-11-15T09:20:00.000Z"
+                  }
+                }
+                """;
+        for (String field : List.of(
+                "rideId", "vehicleId", "vehicleType", "userId", "originZoneId", "destinationZoneId", "startedAt", "finishedAt")) {
+            assertEquals(
+                    "Missing or invalid field '" + field + "'",
+                    messageFor(valid.replace("\"" + field + "\"", "\"other\"")));
+        }
+        assertEquals(
+                "Invalid field 'payload.rideId': must match ^ride-[a-z0-9-]+$", messageFor(valid.replace("ride-0456", "x")));
+        assertEquals(
+                "Invalid field 'payload.vehicleType': must be one of: BIKE, SCOOTER",
+                messageFor(valid.replace("SCOOTER", "CAR")));
+        assertEquals(
+                "Invalid field 'payload.destinationZoneId': must match ^[a-z0-9-]+$",
+                messageFor(valid.replace("triana", "TRIANA")));
+        assertEquals(
+                "Field 'payload.startedAt' must be a valid ISO-8601 instant",
+                messageFor(valid.replace("2026-11-15T09:05:00.000Z", "ayer")));
+        assertEquals(
+                "Field 'eventId' must be a valid UUID",
+                messageFor(valid.replace("11111111-1111-4111-8111-111111111111", "1-1-1-1-1")));
+        assertEquals(Optional.empty(), translator.extractCorrelationId(valid.replace("22222222-2222", "2-2")));
+    }
+
+    @Test
+    void reservationIdMustBePresentAndTextOrNull() {
+        String withReservation = """
+                {
+                  "eventId": "11111111-1111-4111-8111-111111111111",
+                  "timestamp": "2026-11-15T09:05:00.000Z",
+                  "source": "urbanmove.rides",
+                  "eventType": "RideStarted",
+                  "schemaVersion": "1.0.0",
+                  "correlationId": "22222222-2222-4222-8222-222222222222",
+                  "payload": {
+                    "rideId": "ride-0456",
+                    "vehicleId": "veh-0042",
+                    "vehicleType": "SCOOTER",
+                    "userId": "usr-0007",
+                    "reservationId": "res-0123",
+                    "originZoneId": "tafira",
+                    "startedAt": "2026-11-15T09:05:00.000Z"
+                  }
+                }
+                """;
+        assertEquals(
+                "Missing required field 'payload.reservationId'",
+                messageFor(withReservation.replace("\"reservationId\"", "\"other\"")));
+        assertEquals(
+                "Field 'payload.reservationId' must be a string or null",
+                messageFor(withReservation.replace("\"res-0123\"", "7")));
+        assertEquals(
+                "Invalid field 'payload.reservationId': must match ^res-[a-z0-9-]+$",
+                messageFor(withReservation.replace("res-0123", "x")));
+        assertEquals(
+                "Missing or invalid payload object",
+                messageFor(withReservation.replace("\"payload\"", "\"other\"")));
+    }
+
+    private String messageFor(String body) {
+        return assertThrows(MalformedEventException.class, () -> translator.translate(body)).getMessage();
     }
 }

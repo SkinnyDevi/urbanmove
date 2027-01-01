@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.urbanmove.reservations.infrastructure.config.ReservationsApplication;
+import com.urbanmove.reservations.infrastructure.config.RuntimeComponents;
 import com.urbanmove.reservations.infrastructure.config.ServiceConfig;
 import com.urbanmove.reservations.integration.ReservationsApiTestSupport;
 import com.urbanmove.reservations.unit.MutableClock;
@@ -122,7 +123,7 @@ class ReservationsContractTest extends ReservationsApiTestSupport {
                 15,
                 ServiceConfig.DEFAULT_LIST_HISTORY_DAYS,
                 TEST_JWT_SECRET);
-        try (ReservationsApplication expApp = ReservationsApplication.start(expConfig, clock)) {
+        try (RuntimeComponents expApp = ReservationsApplication.start(expConfig, clock)) {
             String vehExp = newVehicleId();
             AVAILABILITY.putVehicle(vehExp, "BIKE", "las-canteras", "AVAILABLE");
             HttpResponse<String> expCreated = requestOnPort(
