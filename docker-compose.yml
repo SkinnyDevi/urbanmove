@@ -22,7 +22,7 @@ services:
   # Corre con HOST_UID:HOST_GID (defecto 1000:1000) para no dejar target/ propiedad de root.
   # Termina en cuanto acaba; la caché de Maven se guarda en un volumen para que la segunda vez tarde segundos.
   lambda-build:
-    image: maven:3.9-eclipse-temurin-21
+    image: maven:3.9-eclipse-temurin-25
     user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
     working_dir: /build
     environment:

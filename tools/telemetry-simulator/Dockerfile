@@ -3,7 +3,7 @@
 # En docker compose va en el perfil "demo":  docker compose --profile demo up -d telemetry-simulator
 
 # --- 1. Compilación -----------------------------------------------------------
-FROM maven:3.9-eclipse-temurin-21 AS build
+FROM maven:3.9-eclipse-temurin-25 AS build
 WORKDIR /build
 COPY pom.xml ./
 COPY contract-validator/pom.xml contract-validator/
@@ -15,7 +15,7 @@ COPY telemetry-simulator/src telemetry-simulator/src
 RUN mvn -q -B -pl telemetry-simulator -am -DskipTests package
 
 # --- 2. Ejecución -------------------------------------------------------------
-FROM eclipse-temurin:21-jre-alpine
+FROM eclipse-temurin:25-jre-alpine
 RUN addgroup -S app && adduser -S app -G app
 WORKDIR /app
 COPY --from=build /build/telemetry-simulator/target/telemetry-simulator.jar app.jar
