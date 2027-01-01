@@ -1,5 +1,7 @@
-package com.urbanmove.reservations.infrastructure.health;
+package com.urbanmove.reservations.infrastructure.health.probe;
 
+import com.urbanmove.reservations.infrastructure.health.HealthCheck;
+import com.urbanmove.reservations.infrastructure.health.ProbeResult;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -45,7 +47,7 @@ public final class AvailabilityHealthCheck implements HealthCheck {
             return new ProbeResult.Down(message == null || message.isBlank()
                     ? e.getClass().getSimpleName()
                     : e.getClass().getSimpleName() + ": " + message);
-        } catch (InterruptedException e) {
+        } catch (InterruptedException _) {
             Thread.currentThread().interrupt();
             return new ProbeResult.Down("Interrupted");
         }

@@ -1,9 +1,8 @@
 package com.urbanmove.reservations.infrastructure.in.http;
 
 import com.urbanmove.reservations.architecture.model.access.Caller;
-import com.urbanmove.reservations.architecture.model.reservation.PageRequest;
-import com.urbanmove.reservations.architecture.model.reservation.ReservationFilter;
 import com.urbanmove.reservations.architecture.model.reservation.ReservationId;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.Reservation;
 import com.urbanmove.reservations.architecture.model.vehicle.VehicleId;
 import com.urbanmove.reservations.architecture.ports.in.expiration.ExpireReservations;
 import com.urbanmove.reservations.architecture.ports.in.reservation.CancelReservation;
@@ -11,6 +10,13 @@ import com.urbanmove.reservations.architecture.ports.in.reservation.CreateReserv
 import com.urbanmove.reservations.architecture.ports.in.reservation.GetReservation;
 import com.urbanmove.reservations.architecture.ports.in.reservation.GetVehicleHold;
 import com.urbanmove.reservations.architecture.ports.in.reservation.ListReservations;
+import com.urbanmove.reservations.infrastructure.in.http.answer.ApiProblem;
+import com.urbanmove.reservations.infrastructure.in.http.answer.ExpirationBatchResponse;
+import com.urbanmove.reservations.infrastructure.in.http.answer.ReservationPageResponse;
+import com.urbanmove.reservations.infrastructure.in.http.answer.ReservationResponse;
+import com.urbanmove.reservations.infrastructure.in.http.answer.VehicleHoldResponse;
+import com.urbanmove.reservations.infrastructure.in.http.parsing.QueryParser;
+import com.urbanmove.reservations.infrastructure.in.http.parsing.RequestParser;
 import io.javalin.http.Context;
 import io.javalin.http.HttpStatus;
 import java.util.Objects;
@@ -54,58 +60,17 @@ public final class ReservationHandlers {
         RequestParser.ParsedCreateReservation parsed =
                 parser.parseCreateReservation(ctx.body(), ctx.header("Idempotency-Key"));
 
-        switch (createReservation.execute(new CreateReservation.Command(
-                caller, parsed.vehicleId(), parsed.idempotencyKey(), correlationId))) {
-            case CreateReservation.Result.Created(var reservation) -> {
-                log.atInfo()
-                        .addKeyValue("reservationId", reservation.reservationId().value())
-                        .addKeyValue("vehicleId", reservation.vehicleId().value())
-                        .addKeyValue("zoneId", reservation.zoneId().value())
-                        .log("Vehicle reserved successfully");
-                ctx.status(HttpStatus.CREATED)
-                        .header("Location", "/reservations/" + reservation.reservationId().value())
-                        .json(ReservationResponse.from(reservation));
-            }
-            case CreateReservation.Result.Replayed(var reservation) -> {
-                log.atInfo()
-                        .addKeyValue("reservationId", reservation.reservationId().value())
-                        .log("Idempotent createReservation replayed");
-                ctx.status(HttpStatus.OK).json(ReservationResponse.from(reservation));
-            }
-            case CreateReservation.Result.Forbidden _ -> throw ApiProblem.forbidden();
-            case CreateReservation.Result.VehicleNotFound(var vehicleId) ->
-                    throw ApiProblem.notFound("Vehicle " + vehicleId.value() + " was not found.");
-            case CreateReservation.Result.VehicleNotAvailable(var vehicleId, var currentState) ->
-                    throw ApiProblem.vehicleNotAvailable(vehicleId, currentState);
-            case CreateReservation.Result.ActiveReservationExists(var userId, var existingId) ->
-                    throw ApiProblem.activeReservationExists(userId, existingId);
-            case CreateReservation.Result.IdempotencyKeyReused _ ->
-                    throw ApiProblem.idempotencyKeyReused();
-            case CreateReservation.Result.ConcurrentConflict _ ->
-                    throw ApiProblem.concurrentUpdate(
-                            "A concurrent operation modified the resource; retry the request.");
-            case CreateReservation.Result.DependencyUnavailable _ ->
-                    throw ApiProblem.dependencyUnavailable(
-                            "Availability service did not respond after retries; retry with the same Idempotency-Key.");
-        }
+        answerCreate(ctx, createReservation.execute(new CreateReservation.Command(
+                caller, parsed.vehicleId(), parsed.idempotencyKey(), correlationId)));
     }
 
     public void list(Context ctx) {
         Caller caller = ReservationsHttpApi.caller(ctx);
-        RequestParser.ParsedListQuery parsed = parser.parseListQuery(
-                ctx.queryParam("status"),
-                ctx.queryParam("userId"),
-                ctx.queryParam("vehicleId"),
-                ctx.queryParam("zoneId"),
-                ctx.queryParam("limit"),
-                ctx.queryParam("cursor"));
+        QueryParser.ParsedListQuery query = QueryParser.parseListQuery(ctx::queryParam);
 
-        switch (listReservations.execute(new ListReservations.Command(
-                caller,
-                new ReservationFilter(parsed.statuses(), parsed.userId(), parsed.vehicleId(), parsed.zoneId()),
-                new PageRequest(parsed.limit(), parsed.cursor())))) {
+        switch (listReservations.execute(new ListReservations.Command(caller, query.filter(), query.page()))) {
             case ListReservations.Result.Listed(var page) ->
-                    ctx.status(HttpStatus.OK).json(ReservationResponse.PageResponse.from(page));
+                    ctx.status(HttpStatus.OK).json(ReservationPageResponse.from(page));
             case ListReservations.Result.Forbidden _ -> throw ApiProblem.forbidden();
             case ListReservations.Result.InvalidCursor _ ->
                     throw ApiProblem.validation("cursor", "invalid pagination cursor");
@@ -131,37 +96,12 @@ public final class ReservationHandlers {
         RequestParser.ParsedCancelReservation parsed = parser.parseCancelReservation(
                 ctx.pathParam("reservationId"), ctx.body(), ctx.header("Idempotency-Key"));
 
-        switch (cancelReservation.execute(new CancelReservation.Command(
+        answerCancel(ctx, parsed.reservationId(), cancelReservation.execute(new CancelReservation.Command(
                 caller,
                 parsed.reservationId(),
                 parsed.reason(),
                 parsed.idempotencyKey(),
-                correlationId))) {
-            case CancelReservation.Result.Cancelled(var reservation) -> {
-                log.atInfo()
-                        .addKeyValue("reservationId", reservation.reservationId().value())
-                        .addKeyValue("vehicleId", reservation.vehicleId().value())
-                        .log("Reservation cancelled");
-                ctx.status(HttpStatus.OK).json(ReservationResponse.from(reservation));
-            }
-            case CancelReservation.Result.Replayed(var reservation) -> {
-                log.atInfo()
-                        .addKeyValue("reservationId", reservation.reservationId().value())
-                        .log("Idempotent cancelReservation replayed");
-                ctx.status(HttpStatus.OK).json(ReservationResponse.from(reservation));
-            }
-            case CancelReservation.Result.NotFound _ ->
-                    throw ApiProblem.notFound("Reservation " + parsed.reservationId().value() + " was not found.");
-            case CancelReservation.Result.Forbidden _ -> throw ApiProblem.forbidden();
-            case CancelReservation.Result.InvalidState(var current, var action, var reason) ->
-                    throw ApiProblem.invalidStateTransition(
-                            ReservationResponse.statusOf(current), action.name(), reason);
-            case CancelReservation.Result.IdempotencyKeyReused _ ->
-                    throw ApiProblem.idempotencyKeyReused();
-            case CancelReservation.Result.ConcurrentConflict _ ->
-                    throw ApiProblem.concurrentUpdate(
-                            "Reservation was modified concurrently; re-read and retry.");
-        }
+                correlationId)));
     }
 
     public void getVehicleHold(Context ctx) {
@@ -189,5 +129,73 @@ public final class ReservationHandlers {
             }
             case ExpireReservations.Result.Forbidden _ -> throw ApiProblem.forbidden();
         }
+    }
+
+    private static void answerCreate(Context ctx, CreateReservation.Result result) {
+        switch (result) {
+            case CreateReservation.Result.Created(var reservation) -> answerCreated(ctx, reservation);
+            case CreateReservation.Result.Replayed(var reservation) ->
+                    answerReplayed(ctx, reservation, "Idempotent createReservation replayed");
+            case CreateReservation.Result.Forbidden _ -> throw ApiProblem.forbidden();
+            case CreateReservation.Result.VehicleNotFound(var vehicleId) ->
+                    throw ApiProblem.notFound("Vehicle " + vehicleId.value() + " was not found.");
+            case CreateReservation.Result.VehicleNotAvailable(var vehicleId, var currentState) ->
+                    throw ApiProblem.vehicleNotAvailable(vehicleId, currentState);
+            case CreateReservation.Result.ActiveReservationExists(var userId, var existingId) ->
+                    throw ApiProblem.activeReservationExists(userId, existingId);
+            case CreateReservation.Result.IdempotencyKeyReused _ ->
+                    throw ApiProblem.idempotencyKeyReused();
+            case CreateReservation.Result.ConcurrentConflict _ ->
+                    throw ApiProblem.concurrentUpdate(
+                            "A concurrent operation modified the resource; retry the request.");
+            case CreateReservation.Result.DependencyUnavailable _ ->
+                    throw ApiProblem.dependencyUnavailable(
+                            "Availability service did not respond after retries; retry with the same Idempotency-Key.");
+        }
+    }
+
+    private static void answerCreated(Context ctx, Reservation reservation) {
+        log.atInfo()
+                .addKeyValue("reservationId", reservation.reservationId().value())
+                .addKeyValue("vehicleId", reservation.vehicleId().value())
+                .addKeyValue("zoneId", reservation.zoneId().value())
+                .log("Vehicle reserved successfully");
+        ctx.status(HttpStatus.CREATED)
+                .header("Location", "/reservations/" + reservation.reservationId().value())
+                .json(ReservationResponse.from(reservation));
+    }
+
+    private static void answerReplayed(Context ctx, Reservation reservation, String message) {
+        log.atInfo()
+                .addKeyValue("reservationId", reservation.reservationId().value())
+                .log(message);
+        ctx.status(HttpStatus.OK).json(ReservationResponse.from(reservation));
+    }
+
+    private static void answerCancel(Context ctx, ReservationId requested, CancelReservation.Result result) {
+        switch (result) {
+            case CancelReservation.Result.Cancelled(var reservation) -> answerCancelled(ctx, reservation);
+            case CancelReservation.Result.Replayed(var reservation) ->
+                    answerReplayed(ctx, reservation, "Idempotent cancelReservation replayed");
+            case CancelReservation.Result.NotFound _ ->
+                    throw ApiProblem.notFound("Reservation " + requested.value() + " was not found.");
+            case CancelReservation.Result.Forbidden _ -> throw ApiProblem.forbidden();
+            case CancelReservation.Result.InvalidState(var current, var action, var reason) ->
+                    throw ApiProblem.invalidStateTransition(
+                            ReservationResponse.statusOf(current), action.name(), reason);
+            case CancelReservation.Result.IdempotencyKeyReused _ ->
+                    throw ApiProblem.idempotencyKeyReused();
+            case CancelReservation.Result.ConcurrentConflict _ ->
+                    throw ApiProblem.concurrentUpdate(
+                            "Reservation was modified concurrently; re-read and retry.");
+        }
+    }
+
+    private static void answerCancelled(Context ctx, Reservation reservation) {
+        log.atInfo()
+                .addKeyValue("reservationId", reservation.reservationId().value())
+                .addKeyValue("vehicleId", reservation.vehicleId().value())
+                .log("Reservation cancelled");
+        ctx.status(HttpStatus.OK).json(ReservationResponse.from(reservation));
     }
 }

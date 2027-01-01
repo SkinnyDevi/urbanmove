@@ -3,6 +3,7 @@ package com.urbanmove.reservations.infrastructure.out.events;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.urbanmove.reservations.architecture.model.reservation.lifecycle.DomainEvent;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ReservationDetails;
 import com.urbanmove.reservations.architecture.ports.out.events.EventDispatcher;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -55,34 +56,27 @@ public final class EventEnvelopes {
     }
 
     private static Map<String, Object> payload(DomainEvent event) {
-        Map<String, Object> payload = new LinkedHashMap<>();
+        Map<String, Object> payload = commonFields(event.details());
         switch (event) {
-            case DomainEvent.VehicleReserved reserved -> {
-                payload.put("reservationId", reserved.details().reservationId().value());
-                payload.put("vehicleId", reserved.details().vehicleId().value());
-                payload.put("vehicleType", reserved.details().vehicleType().name());
-                payload.put("userId", reserved.details().userId().value());
-                payload.put("zoneId", reserved.details().zoneId().value());
-                payload.put("expiresAt", timestamp(reserved.details().window().expiresAt()));
-            }
-            case DomainEvent.ReservationCancelled cancelled -> {
-                payload.put("reservationId", cancelled.details().reservationId().value());
-                payload.put("vehicleId", cancelled.details().vehicleId().value());
-                payload.put("vehicleType", cancelled.details().vehicleType().name());
-                payload.put("userId", cancelled.details().userId().value());
-                payload.put("zoneId", cancelled.details().zoneId().value());
-                cancelled.reason().ifPresent(r -> payload.put("reason", r.value()));
-            }
+            case DomainEvent.VehicleReserved reserved ->
+                    payload.put("expiresAt", timestamp(reserved.details().window().expiresAt()));
+            case DomainEvent.ReservationCancelled cancelled ->
+                    cancelled.reason().ifPresent(r -> payload.put("reason", r.value()));
             case DomainEvent.ReservationExpired expired -> {
-                payload.put("reservationId", expired.details().reservationId().value());
-                payload.put("vehicleId", expired.details().vehicleId().value());
-                payload.put("vehicleType", expired.details().vehicleType().name());
-                payload.put("userId", expired.details().userId().value());
-                payload.put("zoneId", expired.details().zoneId().value());
                 payload.put("reservedAt", timestamp(expired.details().window().reservedAt()));
                 payload.put("expiredAt", timestamp(expired.expiredAt()));
             }
         }
         return payload;
+    }
+
+    private static Map<String, Object> commonFields(ReservationDetails details) {
+        Map<String, Object> fields = new LinkedHashMap<>();
+        fields.put("reservationId", details.reservationId().value());
+        fields.put("vehicleId", details.vehicleId().value());
+        fields.put("vehicleType", details.vehicleType().name());
+        fields.put("userId", details.userId().value());
+        fields.put("zoneId", details.zoneId().value());
+        return fields;
     }
 }

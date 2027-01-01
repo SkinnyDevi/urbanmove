@@ -1,4 +1,4 @@
-package com.urbanmove.reservations.infrastructure.http;
+package com.urbanmove.reservations.infrastructure.http.context;
 
 import java.util.function.Supplier;
 

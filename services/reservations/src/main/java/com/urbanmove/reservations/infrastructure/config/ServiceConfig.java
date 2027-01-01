@@ -38,43 +38,17 @@ public record ServiceConfig(
         Objects.requireNonNull(eventsQueueUrl, "eventsQueueUrl");
         Objects.requireNonNull(availabilityUrl, "availabilityUrl");
         Objects.requireNonNull(jwtSecret, "jwtSecret");
-        if (serviceName.isBlank()) {
-            throw new IllegalArgumentException("serviceName must not be blank");
-        }
-        if (port < 0 || port > 65535) {
-            throw new IllegalArgumentException("Invalid port: " + port);
-        }
-        if (awsRegion.isBlank()) {
-            throw new IllegalArgumentException("awsRegion must not be blank");
-        }
-        if (dynamoTable.isBlank()) {
-            throw new IllegalArgumentException("dynamoTable must not be blank");
-        }
-        if (eventsTopicArn.isBlank()) {
-            throw new IllegalArgumentException("eventsTopicArn must not be blank");
-        }
-        if (eventsQueueUrl.isBlank()) {
-            throw new IllegalArgumentException("eventsQueueUrl must not be blank");
-        }
-        if (sqsWaitSeconds < 0 || sqsWaitSeconds > 20) {
-            throw new IllegalArgumentException("SQS_WAIT_SECONDS must be between 0 and 20");
-        }
-        if (availabilityUrl.isBlank()) {
-            throw new IllegalArgumentException("availabilityUrl must not be blank");
-        }
-        URI parsedAvailability = URI.create(availabilityUrl);
-        String scheme = parsedAvailability.getScheme();
-        if (scheme == null
-                || (!scheme.equalsIgnoreCase("http") && !scheme.equalsIgnoreCase("https"))
-                || parsedAvailability.getHost() == null) {
-            throw new IllegalArgumentException("AVAILABILITY_URL must be an absolute HTTP(S) URI");
-        }
-        if (reservationTtlMinutes < 1) {
-            throw new IllegalArgumentException("RESERVATION_TTL_MINUTES must be >= 1");
-        }
-        if (listHistoryDays < 1) {
-            throw new IllegalArgumentException("LIST_HISTORY_DAYS must be >= 1");
-        }
+        requireNotBlank(serviceName, "serviceName");
+        requireBetween(port, 0, 65535, "Invalid port: " + port);
+        requireNotBlank(awsRegion, "awsRegion");
+        requireNotBlank(dynamoTable, "dynamoTable");
+        requireNotBlank(eventsTopicArn, "eventsTopicArn");
+        requireNotBlank(eventsQueueUrl, "eventsQueueUrl");
+        requireBetween(sqsWaitSeconds, 0, 20, "SQS_WAIT_SECONDS must be between 0 and 20");
+        requireNotBlank(availabilityUrl, "availabilityUrl");
+        requireHttpUri(availabilityUrl, "AVAILABILITY_URL");
+        requireAtLeastOne(reservationTtlMinutes, "RESERVATION_TTL_MINUTES");
+        requireAtLeastOne(listHistoryDays, "LIST_HISTORY_DAYS");
         JwtSecretPolicy.validate(jwtSecret);
         awsEndpointUrl = blankToNull(awsEndpointUrl);
     }
@@ -109,6 +83,34 @@ public record ServiceConfig(
 
     public URI availabilityUri() {
         return URI.create(availabilityUrl);
+    }
+
+    private static void requireNotBlank(String value, String name) {
+        if (value.isBlank()) {
+            throw new IllegalArgumentException(name + " must not be blank");
+        }
+    }
+
+    private static void requireBetween(int value, int min, int max, String message) {
+        if (value < min || value > max) {
+            throw new IllegalArgumentException(message);
+        }
+    }
+
+    private static void requireAtLeastOne(int value, String name) {
+        if (value < 1) {
+            throw new IllegalArgumentException(name + " must be >= 1");
+        }
+    }
+
+    private static void requireHttpUri(String raw, String name) {
+        URI parsed = URI.create(raw);
+        String scheme = parsed.getScheme();
+        if (scheme == null
+                || (!scheme.equalsIgnoreCase("http") && !scheme.equalsIgnoreCase("https"))
+                || parsed.getHost() == null) {
+            throw new IllegalArgumentException(name + " must be an absolute HTTP(S) URI");
+        }
     }
 
     private static int parseIntOrDefault(String raw, int fallback, String name) {

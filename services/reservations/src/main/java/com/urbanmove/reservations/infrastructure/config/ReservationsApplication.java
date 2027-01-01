@@ -3,6 +3,8 @@ package com.urbanmove.reservations.infrastructure.config;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.urbanmove.reservations.architecture.model.reservation.ReservationId;
+import com.urbanmove.reservations.architecture.ports.out.availability.AvailabilityCatalog;
+import com.urbanmove.reservations.architecture.ports.out.persistence.ReservationReader;
 import com.urbanmove.reservations.architecture.usecases.events.ApplyRideFinishedUseCase;
 import com.urbanmove.reservations.architecture.usecases.events.started.ApplyRideStartedUseCase;
 import com.urbanmove.reservations.architecture.usecases.events.started.rule.ActiveRideMarkerRule;
@@ -10,6 +12,7 @@ import com.urbanmove.reservations.architecture.usecases.events.started.rule.Clos
 import com.urbanmove.reservations.architecture.usecases.events.started.rule.OtherUserVehicleHoldCompensationRule;
 import com.urbanmove.reservations.architecture.usecases.events.started.rule.OtherVehicleUserHoldCompensationRule;
 import com.urbanmove.reservations.architecture.usecases.events.started.rule.OwnVehicleHoldConversionRule;
+import com.urbanmove.reservations.architecture.usecases.events.started.rule.RideStartedRule;
 import com.urbanmove.reservations.architecture.usecases.expiration.ExpireReservationsUseCase;
 import com.urbanmove.reservations.architecture.usecases.expiration.SweepBudget;
 import com.urbanmove.reservations.architecture.usecases.reservation.GetReservationUseCase;
@@ -17,32 +20,24 @@ import com.urbanmove.reservations.architecture.usecases.reservation.GetVehicleHo
 import com.urbanmove.reservations.architecture.usecases.reservation.ListReservationsUseCase;
 import com.urbanmove.reservations.architecture.usecases.reservation.cancel.CancelReservationUseCase;
 import com.urbanmove.reservations.architecture.usecases.reservation.create.CreateReservationUseCase;
-import com.urbanmove.reservations.infrastructure.aws.AwsClients;
 import com.urbanmove.reservations.infrastructure.aws.StartupWait;
-import com.urbanmove.reservations.infrastructure.health.AvailabilityHealthCheck;
-import com.urbanmove.reservations.infrastructure.health.DynamoDbHealthCheck;
 import com.urbanmove.reservations.infrastructure.health.HealthCheckHandler;
-import com.urbanmove.reservations.infrastructure.health.SnsHealthCheck;
-import com.urbanmove.reservations.infrastructure.health.SqsHealthCheck;
-import com.urbanmove.reservations.infrastructure.http.RequestContextHolder;
+import com.urbanmove.reservations.infrastructure.health.probe.AvailabilityHealthCheck;
+import com.urbanmove.reservations.infrastructure.health.probe.DynamoDbHealthCheck;
+import com.urbanmove.reservations.infrastructure.health.probe.SnsHealthCheck;
+import com.urbanmove.reservations.infrastructure.health.probe.SqsHealthCheck;
+import com.urbanmove.reservations.infrastructure.http.client.HttpClientSettings;
+import com.urbanmove.reservations.infrastructure.http.context.RequestContextHolder;
 import com.urbanmove.reservations.infrastructure.in.events.EventTranslator;
+import com.urbanmove.reservations.infrastructure.in.events.RideEventDispatcher;
 import com.urbanmove.reservations.infrastructure.in.events.SqsEventConsumer;
-import com.urbanmove.reservations.infrastructure.in.http.RequestParser;
 import com.urbanmove.reservations.infrastructure.in.http.ReservationHandlers;
 import com.urbanmove.reservations.infrastructure.in.http.ReservationsHttpApi;
-import com.urbanmove.reservations.infrastructure.in.http.TokenVerifier;
+import com.urbanmove.reservations.infrastructure.in.http.access.TokenVerifier;
+import com.urbanmove.reservations.infrastructure.in.http.parsing.RequestParser;
 import com.urbanmove.reservations.infrastructure.out.availability.HttpAvailabilityCatalog;
-import com.urbanmove.reservations.infrastructure.out.events.EventEnvelopes;
 import com.urbanmove.reservations.infrastructure.out.events.SnsOutboxPublisher;
-import com.urbanmove.reservations.infrastructure.out.persistence.DynamoExpirationCandidates;
-import com.urbanmove.reservations.infrastructure.out.persistence.DynamoExpirationWriter;
-import com.urbanmove.reservations.infrastructure.out.persistence.DynamoIdempotencyStore;
-import com.urbanmove.reservations.infrastructure.out.persistence.DynamoProcessedEvents;
-import com.urbanmove.reservations.infrastructure.out.persistence.DynamoReservationReader;
-import com.urbanmove.reservations.infrastructure.out.persistence.DynamoReservationWriter;
-import com.urbanmove.reservations.infrastructure.out.persistence.DynamoRideEventWriter;
 import com.urbanmove.reservations.infrastructure.out.persistence.ReservationsTable;
-import com.urbanmove.reservations.infrastructure.out.persistence.transaction.TransactionItems;
 import io.javalin.Javalin;
 import java.net.http.HttpClient;
 import java.time.Clock;
@@ -55,297 +50,163 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import software.amazon.awssdk.http.SdkHttpClient;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
-import software.amazon.awssdk.services.sns.SnsClient;
-import software.amazon.awssdk.services.sqs.SqsClient;
 
-/** Raíz de composición y punto de entrada del servicio reservations (ADR-003 y ADR-008). */
-public final class ReservationsApplication implements AutoCloseable {
+/** Punto de entrada y raíz de composición del servicio `reservations` (inyección manual por constructor). */
+public final class ReservationsApplication {
 
     private static final Logger log = LoggerFactory.getLogger(ReservationsApplication.class);
     private static final int OUTBOX_RELAY_INTERVAL_SECONDS = 5;
+    private static final long SHUTDOWN_WAIT_MILLIS = 2_000L;
+    private static final Duration AVAILABILITY_CONNECT_TIMEOUT = Duration.ofSeconds(2);
     private static final Duration AVAILABILITY_HTTP_TIMEOUT = Duration.ofSeconds(3);
     private static final Duration AVAILABILITY_RETRY_BASE_DELAY = Duration.ofMillis(100);
 
-    private final Javalin http;
-    private final SqsEventConsumer consumer;
-    private final Thread consumerThread;
-    private final SnsOutboxPublisher outboxPublisher;
-    private final ScheduledExecutorService outboxScheduler;
-    private final DynamoDbClient dynamo;
-    private final SnsClient sns;
-    private final SqsClient sqsHealth;
-    private final SqsClient sqsConsumer;
-    private final SdkHttpClient awsHttp;
-    private final SdkHttpClient sqsConsumerHttp;
-
-    private ReservationsApplication(
-            Javalin http,
-            SqsEventConsumer consumer,
-            Thread consumerThread,
-            SnsOutboxPublisher outboxPublisher,
-            ScheduledExecutorService outboxScheduler,
-            DynamoDbClient dynamo,
-            SnsClient sns,
-            SqsClient sqsHealth,
-            SqsClient sqsConsumer,
-            SdkHttpClient awsHttp,
-            SdkHttpClient sqsConsumerHttp) {
-        this.http = http;
-        this.consumer = consumer;
-        this.consumerThread = consumerThread;
-        this.outboxPublisher = outboxPublisher;
-        this.outboxScheduler = outboxScheduler;
-        this.dynamo = dynamo;
-        this.sns = sns;
-        this.sqsHealth = sqsHealth;
-        this.sqsConsumer = sqsConsumer;
-        this.awsHttp = awsHttp;
-        this.sqsConsumerHttp = sqsConsumerHttp;
+    private ReservationsApplication() {
     }
 
     public static void main(String[] args) {
-        ReservationsApplication app = start(ServiceConfig.fromEnvironment(System.getenv()));
-        Runtime.getRuntime().addShutdownHook(new Thread(app::close, "shutdown"));
+        RuntimeComponents components = start(ServiceConfig.fromEnvironment(System.getenv()));
+        Runtime.getRuntime().addShutdownHook(new Thread(components::close, "shutdown"));
     }
 
-    public static ReservationsApplication start(ServiceConfig config) {
+    public static RuntimeComponents start(ServiceConfig config) {
         return start(config, Clock.systemUTC());
     }
 
-    public static ReservationsApplication start(ServiceConfig config, Clock clock) {
+    public static RuntimeComponents start(ServiceConfig config, Clock clock) {
         Objects.requireNonNull(config, "config");
         Objects.requireNonNull(clock, "clock");
         log.atInfo().addKeyValue("config", config.toString()).log("Starting reservations service");
-
-        SdkHttpClient awsHttp = null;
-        SdkHttpClient sqsConsumerHttp = null;
-        DynamoDbClient dynamo = null;
-        SnsClient sns = null;
-        SqsClient sqsHealth = null;
-        SqsClient sqsConsumer = null;
-        ScheduledExecutorService outboxScheduler = null;
-        SqsEventConsumer consumer = null;
-        Thread consumerThread = null;
-        Javalin http = null;
+        OpenedResources resources = new OpenedResources();
         try {
-            ObjectMapper json = new ObjectMapper()
-                    .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
-
-            awsHttp = AwsClients.httpClient();
-            sqsConsumerHttp = AwsClients.longPollingHttpClient(config.sqsWaitSeconds());
-            dynamo = AwsClients.dynamoDb(config.awsRegion(), config.endpoint(), awsHttp);
-            StartupWait.untilDynamoDbAnswers(dynamo);
-            if (config.createTable()) {
-                ReservationsTable.createIfMissing(dynamo, config.dynamoTable());
-            }
-            sns = AwsClients.sns(config.awsRegion(), config.endpoint(), awsHttp);
-            sqsHealth = AwsClients.sqsHealth(config.awsRegion(), config.endpoint(), awsHttp);
-            sqsConsumer = AwsClients.sqsConsumer(
-                    config.awsRegion(), config.endpoint(), sqsConsumerHttp, config.sqsWaitSeconds());
-
-            HttpClient availabilityHttp = HttpClient.newBuilder()
-                    .connectTimeout(Duration.ofSeconds(2))
-                    .build();
-            RequestContextHolder requestContextHolder = new RequestContextHolder();
-
-            TransactionItems items = new TransactionItems(config.dynamoTable(), new EventEnvelopes(json));
-            SnsOutboxPublisher outboxPublisher =
-                    new SnsOutboxPublisher(dynamo, sns, config.dynamoTable(), config.eventsTopicArn());
-            DynamoReservationReader reader =
-                    new DynamoReservationReader(dynamo, config.dynamoTable(), config.listHistoryDays());
-            DynamoReservationWriter writer =
-                    new DynamoReservationWriter(dynamo, config.dynamoTable(), items);
-            DynamoExpirationWriter expirationWriter =
-                    new DynamoExpirationWriter(dynamo, config.dynamoTable(), items);
-            DynamoRideEventWriter rideEventWriter =
-                    new DynamoRideEventWriter(dynamo, config.dynamoTable(), items);
-            DynamoIdempotencyStore idempotencyStore =
-                    new DynamoIdempotencyStore(dynamo, config.dynamoTable());
-            DynamoProcessedEvents processedEvents =
-                    new DynamoProcessedEvents(dynamo, config.dynamoTable());
-            HttpAvailabilityCatalog availabilityCatalog = new HttpAvailabilityCatalog(
-                    availabilityHttp,
-                    json,
-                    config.availabilityUri(),
-                    AVAILABILITY_HTTP_TIMEOUT,
-                    AVAILABILITY_RETRY_BASE_DELAY,
-                    requestContextHolder);
-
-            CreateReservationUseCase createReservation = new CreateReservationUseCase(
-                    reader,
-                    writer,
-                    expirationWriter,
-                    idempotencyStore,
-                    availabilityCatalog,
-                    outboxPublisher,
-                    () -> new ReservationId("res-" + UUID.randomUUID()),
-                    UUID::randomUUID,
-                    clock,
-                    Duration.ofMinutes(config.reservationTtlMinutes()));
-            GetReservationUseCase getReservation = new GetReservationUseCase(reader, clock);
-            ListReservationsUseCase listReservations = new ListReservationsUseCase(reader, clock);
-            CancelReservationUseCase cancelReservation = new CancelReservationUseCase(
-                    reader, writer, expirationWriter, idempotencyStore, outboxPublisher, UUID::randomUUID, clock);
-            GetVehicleHoldUseCase getVehicleHold = new GetVehicleHoldUseCase(reader, clock);
-            ExpireReservationsUseCase expireReservations = new ExpireReservationsUseCase(
-                    new DynamoExpirationCandidates(dynamo, config.dynamoTable()),
-                    expirationWriter,
-                    outboxPublisher,
-                    UUID::randomUUID,
-                    clock,
-                    SweepBudget.standard());
-
-            ApplyRideStartedUseCase applyRideStarted = new ApplyRideStartedUseCase(
-                    reader,
-                    rideEventWriter,
-                    processedEvents,
-                    outboxPublisher,
-                    List.of(
-                            new ActiveRideMarkerRule(),
-                            new OwnVehicleHoldConversionRule(),
-                            new OtherUserVehicleHoldCompensationRule(UUID::randomUUID),
-                            new OtherVehicleUserHoldCompensationRule(UUID::randomUUID),
-                            new ClosedReservationAuditRule()),
-                    clock);
-            ApplyRideFinishedUseCase applyRideFinished =
-                    new ApplyRideFinishedUseCase(rideEventWriter, processedEvents, clock);
-
-            ReservationHandlers handlers = new ReservationHandlers(
-                    new RequestParser(json),
-                    createReservation,
-                    getReservation,
-                    listReservations,
-                    cancelReservation,
-                    getVehicleHold,
-                    expireReservations);
-
-            HealthCheckHandler healthHandler = new HealthCheckHandler(
-                    config.serviceName(),
-                    List.of(
-                            new DynamoDbHealthCheck(dynamo, config.dynamoTable()),
-                            new SnsHealthCheck(sns, config.eventsTopicArn()),
-                            new SqsHealthCheck(sqsHealth, config.eventsQueueUrl()),
-                            new AvailabilityHealthCheck(availabilityHttp, config.availabilityUri())));
-
-            http = ReservationsHttpApi.create(
-                    json,
-                    new TokenVerifier(config.jwtSecret()),
-                    healthHandler,
-                    requestContextHolder,
-                    handlers);
-            http.start(config.port());
-
-            outboxScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
-                Thread t = new Thread(r, "reservations-outbox-relay");
-                t.setDaemon(true);
-                return t;
-            });
-            outboxPublisher.start(outboxScheduler, OUTBOX_RELAY_INTERVAL_SECONDS);
-
-            consumer = new SqsEventConsumer(
-                    sqsConsumer,
-                    config.eventsQueueUrl(),
-                    config.sqsWaitSeconds(),
-                    new EventTranslator(json),
-                    applyRideStarted,
-                    applyRideFinished);
-            consumerThread = new Thread(consumer, "reservations-sqs-consumer");
-            consumerThread.setDaemon(true);
-            consumerThread.start();
-
-            log.atInfo().addKeyValue("port", http.port()).log("Reservations service started");
-            return new ReservationsApplication(
-                    http,
-                    consumer,
-                    consumerThread,
-                    outboxPublisher,
-                    outboxScheduler,
-                    dynamo,
-                    sns,
-                    sqsHealth,
-                    sqsConsumer,
-                    awsHttp,
-                    sqsConsumerHttp);
+            return assemble(config, clock, resources);
         } catch (RuntimeException | Error failure) {
-            stopConsumer(consumer, consumerThread);
-            shutdownScheduler(outboxScheduler);
-            closeQuietly(http);
-            closeQuietly(sqsConsumer);
-            closeQuietly(sqsHealth);
-            closeQuietly(sns);
-            closeQuietly(dynamo);
-            closeQuietly(sqsConsumerHttp);
-            closeQuietly(awsHttp);
+            resources.close();
             throw failure;
         }
     }
 
-    public int port() {
-        return http.port();
+    private static RuntimeComponents assemble(ServiceConfig config, Clock clock, OpenedResources resources) {
+        ObjectMapper json = new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+        AwsResources aws = AwsResources.open(config, resources);
+        prepareInfrastructure(config, aws.dynamo());
+        HttpClient availabilityHttp =
+                HttpClient.newBuilder().connectTimeout(AVAILABILITY_CONNECT_TIMEOUT).build();
+        RequestContextHolder requestContext = new RequestContextHolder();
+        Persistence persistence = Persistence.of(config, aws, json);
+        HttpClientSettings settings = new HttpClientSettings(
+                availabilityHttp, AVAILABILITY_HTTP_TIMEOUT, AVAILABILITY_RETRY_BASE_DELAY, requestContext::get);
+        AvailabilityCatalog availability = new HttpAvailabilityCatalog(settings, json, config.availabilityUri());
+        Javalin http = ReservationsHttpApi.create(
+                json,
+                new TokenVerifier(config.jwtSecret()),
+                createHealthHandler(config, aws, availabilityHttp),
+                requestContext,
+                createHandlers(config, persistence, availability, json, clock));
+        resources.register(http::stop);
+        http.start(config.port());
+        startOutboxRelay(persistence.outbox(), resources);
+        startConsumer(config, aws, persistence, json, clock, resources);
+        log.atInfo().addKeyValue("port", http.port()).log("Reservations service started");
+        return new RuntimeComponents(http, persistence.outbox(), resources);
     }
 
-    public int relayOutboxNow() {
-        return outboxPublisher.relayPending();
-    }
-
-    @Override
-    public void close() {
-        stopConsumer(consumer, consumerThread);
-        shutdownScheduler(outboxScheduler);
-        closeQuietly(http);
-        closeQuietly(sqsConsumer);
-        closeQuietly(sqsHealth);
-        closeQuietly(sns);
-        closeQuietly(dynamo);
-        closeQuietly(sqsConsumerHttp);
-        closeQuietly(awsHttp);
-        log.info("Reservations service stopped");
-    }
-
-    private static void stopConsumer(SqsEventConsumer consumer, Thread thread) {
-        if (consumer != null) {
-            consumer.stop();
-        }
-        if (thread != null) {
-            thread.interrupt();
-            try {
-                thread.join(2000L);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
+    private static void prepareInfrastructure(ServiceConfig config, DynamoDbClient dynamo) {
+        StartupWait.untilDynamoDbAnswers(dynamo);
+        if (config.createTable()) {
+            ReservationsTable.createIfMissing(dynamo, config.dynamoTable());
         }
     }
 
-    private static void shutdownScheduler(ScheduledExecutorService scheduler) {
-        if (scheduler != null) {
+    private static ReservationHandlers createHandlers(
+            ServiceConfig config,
+            Persistence persistence,
+            AvailabilityCatalog availability,
+            ObjectMapper json,
+            Clock clock) {
+        ReservationReader reader = persistence.reader();
+        return new ReservationHandlers(
+                new RequestParser(json),
+                new CreateReservationUseCase(
+                        reader, persistence.writer(), persistence.expirations(), persistence.idempotency(),
+                        availability, persistence.outbox(),
+                        () -> new ReservationId("res-" + UUID.randomUUID()), UUID::randomUUID,
+                        clock, Duration.ofMinutes(config.reservationTtlMinutes())),
+                new GetReservationUseCase(reader, clock),
+                new ListReservationsUseCase(reader, clock),
+                new CancelReservationUseCase(
+                        reader, persistence.writer(), persistence.expirations(), persistence.idempotency(),
+                        persistence.outbox(), UUID::randomUUID, clock),
+                new GetVehicleHoldUseCase(reader, clock),
+                new ExpireReservationsUseCase(
+                        persistence.candidates(), persistence.expirations(), persistence.outbox(),
+                        UUID::randomUUID, clock, SweepBudget.standard()));
+    }
+
+    private static HealthCheckHandler createHealthHandler(
+            ServiceConfig config, AwsResources aws, HttpClient availabilityHttp) {
+        return new HealthCheckHandler(
+                config.serviceName(),
+                List.of(
+                        new DynamoDbHealthCheck(aws.dynamo(), config.dynamoTable()),
+                        new SnsHealthCheck(aws.sns(), config.eventsTopicArn()),
+                        new SqsHealthCheck(aws.sqsHealth(), config.eventsQueueUrl()),
+                        new AvailabilityHealthCheck(availabilityHttp, config.availabilityUri())));
+    }
+
+    private static void startOutboxRelay(SnsOutboxPublisher outbox, OpenedResources resources) {
+        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(
+                task -> daemon(task, "reservations-outbox-relay"));
+        resources.register(() -> {
             scheduler.shutdownNow();
-            try {
-                scheduler.awaitTermination(2, TimeUnit.SECONDS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-        }
+            scheduler.awaitTermination(SHUTDOWN_WAIT_MILLIS, TimeUnit.MILLISECONDS);
+        });
+        outbox.start(scheduler, OUTBOX_RELAY_INTERVAL_SECONDS);
     }
 
-    private static void closeQuietly(Javalin server) {
-        if (server != null) {
-            try {
-                server.stop();
-            } catch (RuntimeException _) {
-                // Cierre seguro durante apagado o fallo de arranque.
-            }
-        }
+    private static void startConsumer(
+            ServiceConfig config,
+            AwsResources aws,
+            Persistence persistence,
+            ObjectMapper json,
+            Clock clock,
+            OpenedResources resources) {
+        SqsEventConsumer consumer = new SqsEventConsumer(
+                aws.sqsConsumer(),
+                config.eventsQueueUrl(),
+                config.sqsWaitSeconds(),
+                new EventTranslator(json),
+                createDispatcher(persistence, clock));
+        Thread thread = daemon(consumer, "reservations-sqs-consumer");
+        resources.register(() -> {
+            consumer.stop();
+            thread.interrupt();
+            thread.join(SHUTDOWN_WAIT_MILLIS);
+        });
+        thread.start();
     }
 
-    private static void closeQuietly(AutoCloseable closeable) {
-        if (closeable != null) {
-            try {
-                closeable.close();
-            } catch (Exception _) {
-                // Cierre seguro durante apagado o fallo de arranque.
-            }
-        }
+    private static RideEventDispatcher createDispatcher(Persistence persistence, Clock clock) {
+        return new RideEventDispatcher(
+                new ApplyRideStartedUseCase(
+                        persistence.reader(), persistence.rideEvents(), persistence.processedEvents(),
+                        persistence.outbox(), rideStartedRules(), clock),
+                new ApplyRideFinishedUseCase(persistence.rideEvents(), persistence.processedEvents(), clock));
+    }
+
+    private static List<RideStartedRule> rideStartedRules() {
+        return List.of(
+                new ActiveRideMarkerRule(),
+                new OwnVehicleHoldConversionRule(),
+                new OtherUserVehicleHoldCompensationRule(UUID::randomUUID),
+                new OtherVehicleUserHoldCompensationRule(UUID::randomUUID),
+                new ClosedReservationAuditRule());
+    }
+
+    private static Thread daemon(Runnable task, String name) {
+        Thread thread = new Thread(task, name);
+        thread.setDaemon(true);
+        return thread;
     }
 }

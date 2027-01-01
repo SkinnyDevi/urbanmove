@@ -1,4 +1,4 @@
-package com.urbanmove.reservations.infrastructure.in.http;
+package com.urbanmove.reservations.infrastructure.in.http.answer;
 
 import com.urbanmove.reservations.architecture.model.reservation.ReservationId;
 import com.urbanmove.reservations.architecture.ports.in.expiration.ExpireReservations;

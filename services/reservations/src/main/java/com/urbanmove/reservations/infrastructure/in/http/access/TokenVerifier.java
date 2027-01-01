@@ -1,4 +1,4 @@
-package com.urbanmove.reservations.infrastructure.in.http;
+package com.urbanmove.reservations.infrastructure.in.http.access;
 
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.proc.SecurityContext;
@@ -12,6 +12,7 @@ import com.urbanmove.reservations.architecture.model.access.Role;
 import com.urbanmove.reservations.architecture.model.access.RoleSet;
 import com.urbanmove.reservations.architecture.model.access.ServiceId;
 import com.urbanmove.reservations.architecture.model.reservation.UserId;
+import com.urbanmove.reservations.infrastructure.in.http.answer.ApiProblem;
 import com.urbanmove.reservations.infrastructure.security.JwtSecretPolicy;
 import java.text.ParseException;
 import java.util.EnumSet;
@@ -55,7 +56,7 @@ public final class TokenVerifier {
         }
         try {
             return processor.process(rawToken, null);
-        } catch (Exception e) {
+        } catch (Exception _) {
             throw ApiProblem.unauthorized();
         }
     }
@@ -74,7 +75,7 @@ public final class TokenVerifier {
         List<String> claimed;
         try {
             claimed = claims.getStringListClaim("roles");
-        } catch (ParseException e) {
+        } catch (ParseException _) {
             throw ApiProblem.unauthorized();
         }
         Set<Role> official = EnumSet.noneOf(Role.class);
@@ -91,11 +92,9 @@ public final class TokenVerifier {
         return new RoleSet(official);
     }
 
-    private sealed interface Subject permits Subject.Human, Subject.Service {
-        record Human(UserId userId) implements Subject {
-        }
+    private sealed interface Subject {
+        record Human(UserId userId) implements Subject {}
 
-        record Service(ServiceId serviceId) implements Subject {
-        }
+        record Service(ServiceId serviceId) implements Subject {}
     }
 }

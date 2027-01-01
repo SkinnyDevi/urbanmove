@@ -13,6 +13,8 @@ import com.urbanmove.reservations.architecture.model.access.Caller;
 import com.urbanmove.reservations.architecture.model.access.Role;
 import com.urbanmove.reservations.architecture.model.access.ServiceId;
 import com.urbanmove.reservations.architecture.model.reservation.UserId;
+import com.urbanmove.reservations.infrastructure.in.http.access.TokenVerifier;
+import com.urbanmove.reservations.infrastructure.in.http.answer.ApiProblem;
 import io.javalin.http.HttpStatus;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;

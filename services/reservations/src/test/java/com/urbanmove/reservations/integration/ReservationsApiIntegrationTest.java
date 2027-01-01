@@ -34,13 +34,15 @@ import com.urbanmove.reservations.architecture.usecases.expiration.SweepBudget;
 import com.urbanmove.reservations.architecture.usecases.reservation.create.CreateReservationUseCase;
 import com.urbanmove.reservations.infrastructure.aws.AwsClients;
 import com.urbanmove.reservations.infrastructure.config.ReservationsApplication;
+import com.urbanmove.reservations.infrastructure.config.RuntimeComponents;
 import com.urbanmove.reservations.infrastructure.config.ServiceConfig;
 import com.urbanmove.reservations.infrastructure.health.HealthCheckHandler;
-import com.urbanmove.reservations.infrastructure.http.RequestContextHolder;
-import com.urbanmove.reservations.infrastructure.in.http.RequestParser;
+import com.urbanmove.reservations.infrastructure.http.client.HttpClientSettings;
+import com.urbanmove.reservations.infrastructure.http.context.RequestContextHolder;
 import com.urbanmove.reservations.infrastructure.in.http.ReservationHandlers;
 import com.urbanmove.reservations.infrastructure.in.http.ReservationsHttpApi;
-import com.urbanmove.reservations.infrastructure.in.http.TokenVerifier;
+import com.urbanmove.reservations.infrastructure.in.http.access.TokenVerifier;
+import com.urbanmove.reservations.infrastructure.in.http.parsing.RequestParser;
 import com.urbanmove.reservations.infrastructure.out.availability.HttpAvailabilityCatalog;
 import com.urbanmove.reservations.infrastructure.out.events.EventEnvelopes;
 import com.urbanmove.reservations.infrastructure.out.persistence.DynamoExpirationCandidates;
@@ -650,7 +652,7 @@ final class ReservationsApiIntegrationTest extends ReservationsApiTestSupport {
         @Test
         void twoReplicasProcessingRideStartedAndRideFinishedConcurrentlyLeaveZeroOrphanMarkers() {
             try (IsolatedInstance inst1 = IsolatedInstance.start(BASE_TIME);
-                    ReservationsApplication replica2 = ReservationsApplication.start(inst1.config, inst1.clock)) {
+                    RuntimeComponents replica2 = ReservationsApplication.start(inst1.config, inst1.clock)) {
                 String user = newUserId();
                 String veh = newVehicleId();
                 String rideId = newRideId();
@@ -1068,12 +1070,13 @@ final class ReservationsApiIntegrationTest extends ReservationsApiTestSupport {
                 AVAILABILITY.putVehicle(veh, "SCOOTER", "tafira", "AVAILABLE");
                 RequestContextHolder contextHolder = new RequestContextHolder();
                 HttpAvailabilityCatalog catalog = new HttpAvailabilityCatalog(
-                        HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build(),
+                        new HttpClientSettings(
+                                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build(),
+                                Duration.ofSeconds(2),
+                                Duration.ofMillis(50),
+                                contextHolder),
                         mapper,
-                        AVAILABILITY.url(),
-                        Duration.ofSeconds(2),
-                        Duration.ofMillis(50),
-                        contextHolder);
+                        AVAILABILITY.url());
 
                 CreateReservationUseCase createUseCase = new CreateReservationUseCase(
                         reader,
@@ -1165,7 +1168,7 @@ final class ReservationsApiIntegrationTest extends ReservationsApiTestSupport {
         final String dlqUrl;
         final MutableClock clock;
         final ServiceConfig config;
-        final ReservationsApplication app;
+        final RuntimeComponents app;
 
         private IsolatedInstance(
                 String table,
@@ -1173,7 +1176,7 @@ final class ReservationsApiIntegrationTest extends ReservationsApiTestSupport {
                 String dlqUrl,
                 MutableClock clock,
                 ServiceConfig config,
-                ReservationsApplication app) {
+                RuntimeComponents app) {
             this.table = table;
             this.queueUrl = queueUrl;
             this.dlqUrl = dlqUrl;
@@ -1213,7 +1216,7 @@ final class ReservationsApiIntegrationTest extends ReservationsApiTestSupport {
                     15,
                     ServiceConfig.DEFAULT_LIST_HISTORY_DAYS,
                     TEST_JWT_SECRET);
-            ReservationsApplication app = ReservationsApplication.start(config, clock);
+            RuntimeComponents app = ReservationsApplication.start(config, clock);
             return new IsolatedInstance(table, queueUrl, dlqUrl, clock, config, app);
         }
 

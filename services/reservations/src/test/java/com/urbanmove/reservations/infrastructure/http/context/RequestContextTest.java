@@ -1,4 +1,4 @@
-package com.urbanmove.reservations.infrastructure.http;
+package com.urbanmove.reservations.infrastructure.http.context;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;

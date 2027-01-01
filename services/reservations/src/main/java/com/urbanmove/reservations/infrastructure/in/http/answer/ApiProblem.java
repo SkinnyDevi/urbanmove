@@ -1,4 +1,4 @@
-package com.urbanmove.reservations.infrastructure.in.http;
+package com.urbanmove.reservations.infrastructure.in.http.answer;
 
 import com.urbanmove.reservations.architecture.model.reservation.ReservationId;
 import com.urbanmove.reservations.architecture.model.reservation.UserId;
@@ -16,8 +16,7 @@ import java.util.Optional;
 public final class ApiProblem extends RuntimeException {
 
     /** Error puntual sobre un campo o cabecera de entrada en respuestas 400 /problems/validation. */
-    public record FieldError(String field, String message) {
-    }
+    public record FieldError(String field, String message) {}
 
     private final HttpStatus status;
     private final String type;
@@ -74,10 +73,6 @@ public final class ApiProblem extends RuntimeException {
 
     public static ApiProblem validation(String field, String message) {
         return validation(List.of(new FieldError(field, message)));
-    }
-
-    public static ApiProblem conflict(String type, String title, String detail) {
-        return new ApiProblem(HttpStatus.CONFLICT, type, title, detail, Map.of());
     }
 
     public static ApiProblem concurrentUpdate(String detail) {

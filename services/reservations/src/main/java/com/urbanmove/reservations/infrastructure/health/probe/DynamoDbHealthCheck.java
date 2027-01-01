@@ -1,5 +1,7 @@
-package com.urbanmove.reservations.infrastructure.health;
+package com.urbanmove.reservations.infrastructure.health.probe;
 
+import com.urbanmove.reservations.infrastructure.health.HealthCheck;
+import com.urbanmove.reservations.infrastructure.health.ProbeResult;
 import java.time.Duration;
 import java.util.Objects;
 import software.amazon.awssdk.core.exception.SdkException;
