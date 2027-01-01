@@ -154,6 +154,7 @@ architecture/
 │   │   └── pricing/      RidePricingStrategy, PerMinutePricingStrategy, PerMinuteTariff, Money
 │   ├── vehicle/          VehicleId, VehicleType, VehicleState
 │   ├── access/           Role, RoleSet, Caller (Human | Service), ServiceId
+│   ├── IdFormat.java
 │   ├── ParseResult.java
 │   └── TransitionResult.java
 ├── ports/
