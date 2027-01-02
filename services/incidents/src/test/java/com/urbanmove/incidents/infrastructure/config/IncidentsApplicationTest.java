@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.urbanmove.incidents.contract.AvailabilityReplies;
+import com.urbanmove.incidents.contract.MaintenanceReplies;
 import com.urbanmove.incidents.infrastructure.aws.StartupWait;
 import com.urbanmove.incidents.infrastructure.config.IncidentsApplication.Connections;
 import com.urbanmove.incidents.infrastructure.config.IncidentsApplication.ServiceTiming;
@@ -16,6 +18,7 @@ import com.urbanmove.incidents.infrastructure.http.StubServer.StubReply;
 import com.urbanmove.incidents.infrastructure.http.TimedHttpClient;
 import com.urbanmove.incidents.infrastructure.http.reply.NoReply;
 import com.urbanmove.incidents.infrastructure.in.http.ApiScenario;
+import com.urbanmove.incidents.infrastructure.in.http.Call;
 import com.urbanmove.incidents.infrastructure.in.http.Call.Operations;
 import com.urbanmove.incidents.infrastructure.in.http.Tokens;
 import com.urbanmove.incidents.infrastructure.in.scheduling.RelayScheduler.SweepTiming;
@@ -93,6 +96,28 @@ class IncidentsApplicationTest {
     }
 
     @Test
+    void standardStartRelaysAnIncidentAndStopsCleanly() throws Exception {
+        try (StubServer availability = new StubServer(request -> AvailabilityReplies.vehicle("IN_USE"));
+                StubServer maintenance = new StubServer(request -> MaintenanceReplies.created("mnt-1"))) {
+            ServiceConfig config = ServiceConfig.fromEnvironment(Map.of(
+                    "PORT", "0",
+                    "AWS_ENDPOINT_URL", ENDPOINT.toString(),
+                    "DYNAMODB_TABLE", "urbanmove-incidents-" + UUID.randomUUID(),
+                    "DYNAMODB_CREATE_TABLE", "true",
+                    "AVAILABILITY_URL", availability.url().base().toString(),
+                    "MAINTENANCE_URL", maintenance.url().base().toString(),
+                    "JWT_SECRET", Tokens.SECRET.value()));
+            try (IncidentsApplication application = IncidentsApplication.start(config)) {
+                var created = Operations.REPORT.as(ApiScenario.USER_TOKEN).sendTo(application.port());
+                assertEquals(201, created.statusCode(), created.body());
+                String path = "/incidents/" + ApiScenario.json(created.body()).path("incidentId").asText();
+                awaitLinked(application.port(), path);
+            }
+        }
+        assertNoServerThreads();
+    }
+
+    @Test
     void theServiceStartsOnlyWhenDynamoDbAnswers() throws IOException {
         ListeningPort port = new ListeningPort(freePort());
         AtomicInteger calls = new AtomicInteger();
@@ -115,6 +140,20 @@ class IncidentsApplicationTest {
     private void start(ServiceConfig config, ServiceTiming timing) {
         connections = Connections.open(config);
         IncidentsApplication.start(config, connections, timing).close();
+    }
+
+    private static void awaitLinked(int port, String path) throws InterruptedException {
+        long deadline = System.nanoTime() + Duration.ofSeconds(15).toNanos();
+        String status = "";
+        while (!status.equals("LINKED")) {
+            assertTrue(System.nanoTime() < deadline, "Still " + status);
+            var current = Call.get(path).as(ApiScenario.TECHNICIAN_TOKEN).sendTo(port);
+            assertEquals(200, current.statusCode(), current.body());
+            status = ApiScenario.json(current.body()).path("maintenanceRelayStatus").asText();
+            if (!status.equals("LINKED")) {
+                Thread.sleep(50);
+            }
+        }
     }
 
     private void assertClosed(int port) {
@@ -180,19 +219,28 @@ class IncidentsApplicationTest {
         }
 
         @Test
-        void aStuckRequestAndAStuckRelayShareTheSameEightSeconds() throws Exception {
-            IncidentsApplication application = startWithStuckRequest(ServiceTiming.standard());
+        void standardClosingWaitFitsInsideDockerStopTimeout() {
+            Duration closingWait = ServiceTiming.standard().sweeps().closingWait();
+            assertEquals(Duration.ofSeconds(8), closingWait);
+            assertTrue(closingWait.compareTo(DOCKER_LIMIT) < 0);
+        }
+
+        @Test
+        void aStuckRequestAndAStuckRelayShareTheSameClosingWait() throws Exception {
+            SweepTiming sweeps = new SweepTiming(Duration.ofMillis(50), Duration.ofSeconds(2));
+            IncidentsApplication application =
+                    startWithStuckRequest(new ServiceTiming(StartupWait.standard(), sweeps));
             assertTrue(dynamo.relayStuck.await(10, TimeUnit.SECONDS));
-            assertClosesWithin(Duration.ofSeconds(8), DOCKER_LIMIT, application);
+            assertClosesWithin(sweeps.closingWait(), Duration.ofMillis(3_800), application);
         }
 
         @Test
         void aStuckRequestAloneIsGivenTheWholeClosingWait() throws Exception {
             dynamo.releaseRelay();
-            SweepTiming sweeps = new SweepTiming(Duration.ofHours(1), Duration.ofSeconds(3));
+            SweepTiming sweeps = new SweepTiming(Duration.ofHours(1), Duration.ofMillis(600));
             IncidentsApplication application =
                     startWithStuckRequest(new ServiceTiming(StartupWait.standard(), sweeps));
-            assertClosesWithin(sweeps.closingWait(), Duration.ofSeconds(5), application);
+            assertClosesWithin(sweeps.closingWait(), Duration.ofMillis(2_500), application);
         }
 
         private IncidentsApplication startWithStuckRequest(ServiceTiming timing) throws InterruptedException {

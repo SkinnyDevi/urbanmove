@@ -60,7 +60,7 @@ class IncidentsHttpServerTest extends ApiScenario {
             assertTrue(received.await(10, TimeUnit.SECONDS));
             Thread closing = Thread.ofPlatform().start(server::close);
             new ObservedThread(closing).awaitTimedWait();
-            assertFalse(new ListeningPort(port).accepts());
+            new ListeningPort(port).awaitClosed();
             write(open, HEALTH + "X-Correlation-Id: " + CORRELATION_ID + "\r\nConnection: close\r\n\r\n");
             assertRejected(new String(open.getInputStream().readAllBytes(), StandardCharsets.UTF_8));
             released.countDown();

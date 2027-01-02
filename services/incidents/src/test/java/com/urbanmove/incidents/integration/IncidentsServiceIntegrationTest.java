@@ -25,6 +25,7 @@ import com.urbanmove.incidents.contract.MaintenanceReplies;
 import com.urbanmove.incidents.contract.ServiceContract;
 import com.urbanmove.incidents.infrastructure.config.IncidentsApplication;
 import com.urbanmove.incidents.infrastructure.config.ServiceConfig;
+import com.urbanmove.incidents.infrastructure.config.TestApplications;
 import com.urbanmove.incidents.infrastructure.http.ListeningPort;
 import com.urbanmove.incidents.infrastructure.http.StubServer;
 import com.urbanmove.incidents.infrastructure.http.StubServer.ReceivedRequest;
@@ -79,9 +80,9 @@ class IncidentsServiceIntegrationTest {
         JsonNode created = send(201, report);
         String path = "/incidents/" + created.path("incidentId").asText();
         assertTrue(path.matches("/incidents/inc-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"), path);
-        assertEquals(created, send(200, report));
 
         JsonNode linked = awaitRelay(path, "LINKED");
+        assertEquals(linked, send(200, report));
         assertEquals("mnt-1", linked.path("maintenanceOrderId").asText());
         Call start = Call.post(path + "/start", "").as(TECHNICIAN_TOKEN);
         assertEquals("usr-0102", send(200, start).path("technicianId").asText());
@@ -206,7 +207,7 @@ class IncidentsServiceIntegrationTest {
 
     private IncidentsApplication start() {
         AwsCredentials.useTestOnes();
-        return IncidentsApplication.start(ServiceConfig.fromEnvironment(Map.of(
+        return TestApplications.startWithFastSweeps(ServiceConfig.fromEnvironment(Map.of(
                 "PORT", "0",
                 "AWS_ENDPOINT_URL", LocalStack.ENDPOINT.toString(),
                 "DYNAMODB_TABLE", table.name(),
