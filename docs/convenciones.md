@@ -108,6 +108,16 @@ Las líneas son **solo de código**: no cuentan `package`, `import`, comentarios
 | Ficheros de `infrastructure/` | — | 200 (se extraen 1 o 2 colaboradores con sentido) |
 | Métodos de `infrastructure/` | > 20 | 35 (única excepción: un `switch` plano de correspondencia uno a uno) |
 
+Cumplir los límites no basta: una clase corta también puede hacer demasiado. En cada revisión se pregunta además:
+
+1. ¿Se puede describir la clase en una frase sin usar "y"?
+2. ¿Habla con más de un sistema externo (DynamoDB, SNS, otro servicio…)?
+3. ¿Mezcla formato con lógica, o esquema con operaciones?
+4. ¿Hay valores centinela (`-1`, `null`, cadena vacía) o ramas que nunca se ejecutan?
+5. ¿Otro caso de uso repite los mismos pasos?
+
+Son criterios para detectar responsabilidades mezcladas, no una excusa para crear envoltorios de menos de 15 líneas ni para romper las fronteras entre paquetes: a veces la respuesta correcta es dejarlo como está.
+
 `<Servicio>Application.start` se lee como un índice: la composición se reparte en métodos privados con nombre (`createPersistence`, `createUseCases`, `startHttpServer`…).
 
 **Jerarquías selladas:**

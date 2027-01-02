@@ -377,6 +377,7 @@ public record DeletedAccount(UserId userId, RoleSet roles, long version,
 
 - **Desaparecen** el `enum Status` de `model`, los `Optional` de los campos que dependen del estado, el `switch` de coherencia del constructor y las clases `UserAccountState` y `ProfileState`. `DeletedAccount` no tiene campos de datos personales (PII), así que no puede contenerlos.
 - **`Action` se mantiene** (`UPDATE_ROLES`, `DELETE_ACCOUNT`, `UPDATE_PROFILE`, `DELETE_PROFILE`), porque la respuesta 409 necesita saber qué se rechazó.
+- **Un estado que siempre admite la transición lo declara en su firma.** En `identity`, `ActiveAccount.replaceRoles` y `ActiveAccount.delete` devuelven `TransitionResult.Transitioned<…>` (retorno covariante). Quien ya sabe que la cuenta está activa no escribe una rama `Rejected` imposible; quien solo tiene un `UserAccount` sigue obligado a tratarla.
 - **Las invariantes de valor se quedan** en el constructor compacto: `version >= 1`, `!updatedAt.isBefore(createdAt)` y `!deletedAt.isBefore(createdAt)`. Son reglas de dominio, no comprobaciones defensivas.
 - **Métodos de fábrica con nombre de negocio:**
   - `ActiveAccount.register(...)` devuelve `AccountChange(ActiveAccount, List<DomainEvent>)`.
