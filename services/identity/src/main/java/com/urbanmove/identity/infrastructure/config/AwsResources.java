@@ -8,10 +8,10 @@ import software.amazon.awssdk.services.sns.SnsClient;
 /** Clientes de AWS del servicio, que comparten transporte HTTP. */
 record AwsResources(DynamoDbClient dynamo, SnsClient sns) {
 
-    static AwsResources open(ServiceConfig config, OpenedResources resources) {
+    static AwsResources open(AwsConfig config, OpenedResources resources) {
         SdkHttpClient http = resources.register(AwsClients.httpClient());
         return new AwsResources(
-                resources.register(AwsClients.dynamoDb(config.awsRegion(), config.endpoint(), http)),
-                resources.register(AwsClients.sns(config.awsRegion(), config.endpoint(), http)));
+                resources.register(AwsClients.dynamoDb(config.region(), config.endpoint(), http)),
+                resources.register(AwsClients.sns(config.region(), config.endpoint(), http)));
     }
 }

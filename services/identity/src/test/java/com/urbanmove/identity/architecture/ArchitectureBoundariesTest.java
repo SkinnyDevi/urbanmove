@@ -168,6 +168,20 @@ final class ArchitectureBoundariesTest {
     }
 
     @Test
+    void onlyOutboxStoreUsesDynamoDbWithinOutEvents() throws IOException {
+        List<String> violations = new ArrayList<>();
+        for (Path file : javaFilesUnder(INFRASTRUCTURE_ROOT.resolve("out/events"))) {
+            for (String imported : readImports(file)) {
+                if (imported.startsWith("software.amazon.awssdk.services.dynamodb.")
+                        && !file.endsWith("OutboxStore.java")) {
+                    violations.add(relative(file) + " -> " + imported);
+                }
+            }
+        }
+        assertTrue(violations.isEmpty(), "Only OutboxStore may use DynamoDB within out/events: " + violations);
+    }
+
+    @Test
     void portsInSubfoldersMirrorUsecasesSubfolders() throws IOException {
         List<String> portsInDirs = directSubfolders(ARCHITECTURE_ROOT.resolve("ports/in"));
         List<String> usecasesDirs = directSubfolders(ARCHITECTURE_ROOT.resolve("usecases"));
@@ -337,7 +351,7 @@ final class ArchitectureBoundariesTest {
                         || imported.startsWith(BASE_PACKAGE + ".infrastructure.out.events.EventEnvelopes."))) {
             return true;
         }
-        return "infrastructure/out/events/SnsOutboxPublisher.java".equals(rel)
+        return "infrastructure/out/events/OutboxStore.java".equals(rel)
                 && (imported.equals(BASE_PACKAGE + ".infrastructure.out.persistence.IdentityTable")
                         || imported.startsWith(BASE_PACKAGE + ".infrastructure.out.persistence.IdentityTable."));
     }

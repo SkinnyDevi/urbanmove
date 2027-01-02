@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.urbanmove.identity.architecture.model.ParseResult;
 import com.urbanmove.identity.architecture.model.access.ParseRolesResult;
+import com.urbanmove.identity.architecture.model.access.RoleListParser;
 import com.urbanmove.identity.architecture.model.access.RoleSet;
 import com.urbanmove.identity.architecture.model.account.FullName;
 import com.urbanmove.identity.architecture.model.account.UserId;
@@ -74,11 +75,14 @@ public final class RequestParser {
     }
 
     private static Optional<RoleSet> collectRoles(List<String> rawRoles, FieldErrors errors) {
-        return switch (RoleSet.parse(rawRoles)) {
+        return switch (RoleListParser.parse(rawRoles)) {
             case ParseRolesResult.Valid(var roles) -> Optional.of(roles);
-            case ParseRolesResult.Invalid(var itemErrors) -> {
-                itemErrors.forEach(error -> errors.add(
-                        error.index() < 0 ? "roles" : "roles[" + error.index() + "]", error.reason()));
+            case ParseRolesResult.InvalidList(var reason) -> {
+                errors.add("roles", reason);
+                yield Optional.empty();
+            }
+            case ParseRolesResult.InvalidItems(var itemErrors) -> {
+                itemErrors.forEach(error -> errors.add("roles[" + error.index() + "]", error.reason()));
                 yield Optional.empty();
             }
         };

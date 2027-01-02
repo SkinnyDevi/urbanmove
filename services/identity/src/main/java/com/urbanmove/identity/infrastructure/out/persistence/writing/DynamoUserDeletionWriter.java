@@ -7,12 +7,12 @@ import com.urbanmove.identity.architecture.model.account.UserId;
 import com.urbanmove.identity.architecture.model.account.lifecycle.DeletedAccount;
 import com.urbanmove.identity.architecture.model.credential.EmailAddress;
 import com.urbanmove.identity.architecture.ports.out.persistence.writing.UserDeletionWriter;
-import com.urbanmove.identity.infrastructure.out.persistence.IdentityTable;
 import com.urbanmove.identity.infrastructure.out.persistence.transaction.TransactionItems;
 import com.urbanmove.identity.infrastructure.out.persistence.transaction.TransactionRetrier;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Predicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
@@ -29,15 +29,14 @@ public final class DynamoUserDeletionWriter implements UserDeletionWriter {
     private static final int EMAIL_LOCK = 1;
     private static final int ADMIN_COUNT = 2;
 
-    private final DynamoDbClient dynamo;
-    private final String table;
     private final TransactionItems items;
+    private final Predicate<UserId> userExists;
     private final TransactionRetrier transactions;
 
-    public DynamoUserDeletionWriter(DynamoDbClient dynamo, String table, TransactionItems items) {
-        this.dynamo = Objects.requireNonNull(dynamo, "dynamo");
-        this.table = Objects.requireNonNull(table, "table");
+    /** {@code userExists} distingue, si falla una condición, la cuenta que no existe de la modificada a la vez. */
+    public DynamoUserDeletionWriter(DynamoDbClient dynamo, TransactionItems items, Predicate<UserId> userExists) {
         this.items = Objects.requireNonNull(items, "items");
+        this.userExists = Objects.requireNonNull(userExists, "userExists");
         this.transactions = new TransactionRetrier(
                 dynamo, TransactionRetrier.DEFAULT_MAX_RETRIES, TransactionRetrier::sleep, log);
     }
@@ -63,7 +62,7 @@ public final class DynamoUserDeletionWriter implements UserDeletionWriter {
     private DeleteAccountOutcome deletionFailure(
             TransactionCanceledException canceled, UserId userId, boolean wasAdmin) {
         if (conditionFailed(canceled, ACCOUNT) || conditionFailed(canceled, EMAIL_LOCK)) {
-            return IdentityTable.userExists(dynamo, table, userId)
+            return userExists.test(userId)
                     ? new DeleteAccountOutcome.ConcurrentUpdate()
                     : new DeleteAccountOutcome.NotFound();
         }

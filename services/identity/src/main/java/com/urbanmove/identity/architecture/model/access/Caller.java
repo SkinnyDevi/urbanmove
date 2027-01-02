@@ -12,7 +12,7 @@ public sealed interface Caller {
     }
 
     default boolean isHumanAdmin() {
-        return this instanceof Human human && human.hasRole(Role.ADMIN);
+        return isHumanWithRole(Role.ADMIN);
     }
 
     default boolean isHumanWithRole(Role role) {

@@ -1,7 +1,5 @@
 package com.urbanmove.identity.architecture.model.access;
 
-import com.urbanmove.identity.architecture.model.ParseResult;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.LinkedHashSet;
@@ -23,22 +21,6 @@ public record RoleSet(Set<Role> values) {
         return new RoleSet(roles);
     }
 
-    public static ParseRolesResult parse(List<String> rawRoles) {
-        if (rawRoles == null || rawRoles.isEmpty()) {
-            return rejectedList(rawRoles == null ? "must be a non-empty list" : "must contain at least one role");
-        }
-        List<ParseRolesResult.ItemError> errors = new ArrayList<>();
-        Set<Role> roles = EnumSet.noneOf(Role.class);
-        for (int index = 0; index < rawRoles.size(); index++) {
-            if (addTo(roles, rawRoles.get(index)) instanceof ParseResult.Invalid<Role>(String reason)) {
-                errors.add(new ParseRolesResult.ItemError(index, reason));
-            }
-        }
-        return errors.isEmpty()
-                ? new ParseRolesResult.Valid(new RoleSet(roles))
-                : new ParseRolesResult.Invalid(List.copyOf(errors));
-    }
-
     public boolean contains(Role role) {
         return values.contains(role);
     }
@@ -53,18 +35,6 @@ public record RoleSet(Set<Role> values) {
 
     public List<String> toValues() {
         return values.stream().map(Role::value).toList();
-    }
-
-    private static ParseRolesResult rejectedList(String reason) {
-        return new ParseRolesResult.Invalid(List.of(new ParseRolesResult.ItemError(-1, reason)));
-    }
-
-    private static ParseResult<Role> addTo(Set<Role> roles, String raw) {
-        ParseResult<Role> parsed = Role.parse(raw);
-        if (parsed instanceof ParseResult.Valid<Role>(Role role) && !roles.add(role)) {
-            return new ParseResult.Invalid<>("duplicate role: " + role.value());
-        }
-        return parsed;
     }
 
     private static Set<Role> normalized(Set<Role> raw) {

@@ -47,7 +47,7 @@ Reglas de dependencia:
 4. `usecases` depende de `model`, `ports/in` (los implementa) y `ports/out` (los usa).
 5. `infrastructure` puede depender de `architecture`. Nunca al revés.
 6. `infrastructure/in` no importa `infrastructure/out`, `infrastructure/health` ni `infrastructure/config`; `infrastructure/out` no importa `infrastructure/in`, `infrastructure/health` ni `infrastructure/config`; **ningún paquete fuera de `infrastructure/config` (incluidos los paquetes técnicos `aws/`, `logging/`, `security/`, `http/` y `health/`) importa `infrastructure/config`** (grafo estrictamente acíclico: solo `infrastructure/config` cablea todo). Las utilidades técnicas compartidas por `in`, `out` o `config` viven directamente bajo `infrastructure/<técnico>/` (fuera de `in/` y `out/`) para mantener tanto el aislamiento `in ↛ out` como el espejo 1-a-1 `ports/out ↔ infrastructure/out`.
-   - *Excepción explícita del patrón outbox ([ADR-005](ADR-005-dynamodb-y-outbox.md)):* la clase que arma la transacción (`out/persistence/transaction/TransactionItems` en `identity` y `reservations`, y `out/persistence/DynamoRideWriter` en `rides`) recibe `out/events/EventEnvelopes` por constructor para serializar el ítem `OUTBOX#` dentro de la misma `TransactWriteItems`, y el relé (`out/events/SnsOutboxPublisher`) usa las constantes de partición/claves de `out/persistence/<Servicio>Table` (`IdentityTable`, `ReservationsTable`, `RidesTable`) para consultar y borrar los ítems `OUTBOX#`; no sienta precedente para acoplar adaptadores de `out/` entre sí.
+   - *Excepción explícita del patrón outbox ([ADR-005](ADR-005-dynamodb-y-outbox.md)):* la clase que arma la transacción (`out/persistence/transaction/TransactionItems` en `identity` y `reservations`, y `out/persistence/DynamoRideWriter` en `rides`) recibe `out/events/EventEnvelopes` por constructor para serializar el ítem `OUTBOX#` dentro de la misma `TransactWriteItems`, y la clase que lee y borra los ítems `OUTBOX#` (`out/events/OutboxStore` en `identity`, `out/events/SnsOutboxPublisher` en `reservations` y `rides`) usa las constantes de partición/claves de `out/persistence/<Servicio>Table` (`IdentityTable`, `ReservationsTable`, `RidesTable`); no sienta precedente para acoplar adaptadores de `out/` entre sí.
    - *Punto de entrada de AWS Lambda (`reservation-expiration`):* sin ninguna excepción a la regla 6. El punto de entrada mínimo (`ReservationExpirationHandler`, `RequestHandler<ScheduledEvent, Map<String, Object>>`) vive en `infrastructure/config/` —análogo a `<Servicio>Application`—, mantiene el *lazy singleton* `Shared.INSTANCE` (`AGENTS.md` §5.1) y delega inmediatamente en el adaptador primario puro `infrastructure/in/lambda/ExpirationEventAdapter`, que no importa `infrastructure/config/`.
 
 ### D2 · Subcarpetas por concepto, no por número de ficheros
@@ -65,10 +65,10 @@ Las mismas reglas se aplican dentro de una carpeta ya creada: si reúne varios c
 ```text
 architecture/
 ├── model/
-│   ├── account/          UserId, FullName, UserFilter, PageRequest
+│   ├── account/          UserId, FullName, UserFilter, PageRequest, UserPage
 │   │   └── lifecycle/    UserAccount (ActiveAccount | DeletedAccount), AccountChange, DomainEvent (UserRegistered)
 │   ├── credential/       EmailAddress, RawPassword, NewPassword, PasswordHash
-│   ├── access/           Role, RoleSet, ParseRolesResult, Caller (Human | Service), ServiceId
+│   ├── access/           Role, RoleSet, RoleListParser, ParseRolesResult, Caller (Human | Service), ServiceId
 │   ├── IdFormat.java
 │   ├── ParseResult.java
 │   └── TransitionResult.java
@@ -85,7 +85,7 @@ architecture/
 │       ├── security/         PasswordHasher, TokenIssuer
 │       ├── events/           EventDispatcher
 │       └── seeding/          UserSeedSource
-└── usecases/             IdempotencyCheck, IdempotentRequest, OutgoingEvents
+└── usecases/             IdempotencyCheck, IdempotentRequest, OutgoingEvents, RegistrationPreparer
     └── …                 account/, authentication/, administration/, seeding/   (las mismas carpetas que ports/in)
 
 infrastructure/
@@ -96,8 +96,11 @@ infrastructure/
 │       ├── endpoint/     RegisterUserHandler, AuthenticateUserHandler, GetCurrentUserHandler,
 │       │                 DeleteCurrentUserHandler, ListUsersHandler, GetUserHandler, UpdateUserRolesHandler
 │       └── parsing/      RequestParser, QueryParser, JsonBody, FieldErrors
-├── out/                  security/, events/, seeding/                       # espejo 1-a-1 de ports/out
-│   └── persistence/      IdentityTable, DynamoUserReader, DynamoIdempotencyStore
+├── out/                  # espejo 1-a-1 de ports/out
+│   ├── events/           EventEnvelopes, OutboxStore, OutboxEntry, SnsOutboxPublisher, OutboxRelay
+│   ├── security/         Pbkdf2PasswordHasher, EncodedHash, NimbusTokenIssuer
+│   ├── seeding/          JsonUserSeedSource
+│   └── persistence/      IdentityTable, IdentityTableSetup, DynamoUserReader, DynamoIdempotencyStore
 │       ├── item/         UserItems, AttributeValues
 │       ├── listing/      UserListing, UserCursor
 │       ├── transaction/  TransactionItems, TransactionRetrier
@@ -106,10 +109,15 @@ infrastructure/
 ├── health/               HealthCheck, ProbeResult, HealthCheckHandler
 │   └── probe/            DynamoDbHealthCheck (crítico), SnsHealthCheck
 ├── aws/                  AwsClients, StartupWait
-├── logging/              JsonLogEncoder
+├── logging/              JsonLogEncoder, CorrelationScope
 ├── security/             JwtSecretPolicy
-└── config/               ServiceConfig, AwsResources, OpenedResources, Persistence, IdentityApplication
+└── config/               ServiceConfig, AwsConfig, SeedConfig, Environment, AwsResources, OpenedResources,
+                          Persistence, DemoUserSeeding, HttpAssembly, IdentityApplication
 ```
+
+El outbox se reparte por lo que puede fallar: `OutboxStore` es la única clase de `out/events` que habla con DynamoDB, `SnsOutboxPublisher` solo envía a SNS y `OutboxRelay` decide cuándo se reintenta. `IdentityTable` y `EventEnvelopes` tienen cada una su formato de fecha aunque hoy coincidan: uno es parte de las claves guardadas y el otro del contrato AsyncAPI, y cambian por motivos distintos.
+
+El registro y la siembra comparten `RegistrationPreparer`, que calcula el hash, crea la cuenta y envuelve sus eventos sin guardar nada; cada caso de uso decide después con qué puerto la guarda.
 
 Hay un puerto de escritura por operación (alta, cambio de roles, baja y siembra) porque cada una la usa un solo caso de uso y es una transacción distinta. Cada adaptador de `writing/` declara las posiciones de sus propios ítems para leer los motivos de cancelación. `TokenIssuer` devuelve el `AccessToken` de `ports/in/authentication`: es el mismo dato, con una sola redacción en `toString`.
 
@@ -395,7 +403,7 @@ Las transiciones devuelven `TransitionResult<T, A> = Transitioned(T value) | Rej
 
 - **Todos los value objects son `record`.** Una clase con constructor `private` obligaría a escribir a mano `equals`, `hashCode` y `toString` en unos 15 tipos. `RawPassword` y `NewPassword` sobrescriben `toString` para no mostrar la contraseña.
 - **Una sola función de validación por value object.** La llaman tanto el constructor compacto (que lanza una excepción si falla) como `parse` (que devuelve un resultado). Las reglas nunca se duplican.
-- **`parse(raw)` no recibe `field`.** Devuelve `ParseResult<T> = Valid(T value) | Invalid(String reason)`. Para colecciones, `RoleSet.parse(List<String>)` devuelve sus errores como `ParseRolesResult.ItemError(int index, String reason)`. El adaptador HTTP (`infrastructure/in/http/parsing/RequestParser`) construye la ruta (`"roles[" + i + "]"`) y acumula todos los errores para la respuesta RFC 7807.
+- **`parse(raw)` no recibe `field`.** Devuelve `ParseResult<T> = Valid(T value) | Invalid(String reason)`. Para colecciones, en `identity` `RoleListParser.parse(List<String>)` distingue la lista ausente o vacía (`ParseRolesResult.InvalidList`) de los errores de sus elementos (`InvalidItems`, con un `ItemError(int index, String reason)` por cada uno). `profiles` conserva `RoleSet.parse`, que devuelve los dos casos como `ItemError`, hasta que se refactorice. El adaptador HTTP (`infrastructure/in/http/parsing/RequestParser`) construye la ruta (`"roles[" + i + "]"`) y acumula todos los errores para la respuesta RFC 7807.
 - **Contraseñas: dos tipos, dos políticas**, para que el compilador garantice la política de registro:
   - `RawPassword`: 1..128 caracteres. Para el login (`AuthenticateUser`).
   - `NewPassword`: 8..128 caracteres. Para el registro y la siembra (`RegisterUser.Command`, `SeedUsers`, `PasswordHasher.hash(NewPassword)`).

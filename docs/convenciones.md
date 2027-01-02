@@ -196,7 +196,7 @@ Los límites duros y la forma de las jerarquías selladas los comprueba `StyleRu
 
 - **Una tabla por servicio** (`urbanmove-<servicio>`), `PAY_PER_REQUEST` ([ADR-005](adr/ADR-005-dynamodb-y-outbox.md)). Nunca se comparte ni se consulta la tabla de otro servicio ([ADR-001](adr/ADR-001-base-de-datos-por-servicio.md); AGENTS 1.1.2).
 - **Tabla única con prefijos** en `pk` (`ORDER#`, `IDEMPOTENCY#`, `OUTBOX#`, `PROCESSED#`, candados `…#ACTIVE`) y un índice disperso `gsi1` (`gsi1pk`, `gsi1sk`) para listados por estado y para el outbox. El TTL va en `expiresAt`.
-- **El diseño de la tabla está en una clase**: `<Servicio>Table` con las constantes, las funciones de clave (`orderKey(id)`, `outboxKey(id)`…) y `createIfMissing`.
+- **El diseño de la tabla está en una clase**: `<Servicio>Table` con las constantes, las funciones de clave (`orderKey(id)`, `outboxKey(id)`…) y `createIfMissing`. En `identity`, `createIfMissing` está aparte, en `IdentityTableSetup`, para que `IdentityTable` contenga solo el esquema.
 - **Escrituras de negocio con `TransactWriteItems`** y condiciones. El índice del elemento que falla en `TransactionCanceledException` se traduce a una excepción de aplicación concreta.
 - **Lecturas por id consistentes** (`consistentRead(true)`); las del GSI son eventuales, y eso se documenta.
 - En AWS las tablas las crea Terraform; en local, el propio servicio con `DYNAMODB_CREATE_TABLE=true`.

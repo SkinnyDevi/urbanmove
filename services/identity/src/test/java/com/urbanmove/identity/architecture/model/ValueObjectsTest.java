@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.urbanmove.identity.architecture.model.access.Caller;
 import com.urbanmove.identity.architecture.model.access.ParseRolesResult;
 import com.urbanmove.identity.architecture.model.access.Role;
+import com.urbanmove.identity.architecture.model.access.RoleListParser;
 import com.urbanmove.identity.architecture.model.access.RoleSet;
 import com.urbanmove.identity.architecture.model.access.ServiceId;
 import com.urbanmove.identity.architecture.model.account.FullName;
@@ -194,12 +195,13 @@ final class ValueObjectsTest {
             assertInstanceOf(ParseResult.Invalid.class, Role.parse(null));
             assertInstanceOf(ParseResult.Invalid.class, Role.parse("USER"));
             assertInstanceOf(ParseResult.Invalid.class, Role.parse("guest"));
-            assertThrows(IllegalArgumentException.class, () -> Role.fromValue("ADMIN"));
+            var unknownRole = assertThrows(IllegalArgumentException.class, () -> Role.fromValue("ADMIN"));
+            assertEquals("Invalid role: must be one of: user, maintenance, admin", unknownRole.getMessage());
         }
 
         @Test
-        @DisplayName("RoleSet calcula primaryRole y reporta índices de error para colección, inválidos y duplicados")
-        void roleSetValidatesAndReportsItemErrors() {
+        @DisplayName("RoleSet calcula primaryRole y rechaza conjuntos vacíos o con nulos")
+        void roleSetKeepsItsInvariants() {
             assertEquals(Role.USER, RoleSet.of(Role.USER).primaryRole());
             assertEquals(Role.MAINTENANCE, RoleSet.of(Role.USER, Role.MAINTENANCE).primaryRole());
             assertEquals(Role.ADMIN, RoleSet.of(Role.USER, Role.MAINTENANCE, Role.ADMIN).primaryRole());
@@ -209,18 +211,19 @@ final class ValueObjectsTest {
             Set<Role> withNull = new HashSet<>();
             withNull.add(null);
             assertThrows(IllegalArgumentException.class, () -> new RoleSet(withNull));
+        }
 
-            var nullList = assertInstanceOf(ParseRolesResult.Invalid.class, RoleSet.parse(null));
-            assertEquals(1, nullList.errors().size());
-            assertEquals(-1, nullList.errors().getFirst().index());
-
-            var emptyList = assertInstanceOf(ParseRolesResult.Invalid.class, RoleSet.parse(List.of()));
-            assertEquals(1, emptyList.errors().size());
-            assertEquals(-1, emptyList.errors().getFirst().index());
+        @Test
+        @DisplayName("RoleListParser distingue la lista ausente o vacía de los errores de sus elementos")
+        void roleListParserReportsListAndItemErrors() {
+            assertEquals(new ParseRolesResult.InvalidList("must be a non-empty list"), RoleListParser.parse(null));
+            assertEquals(
+                    new ParseRolesResult.InvalidList("must contain at least one role"),
+                    RoleListParser.parse(List.of()));
 
             var mixedErrors = assertInstanceOf(
-                    ParseRolesResult.Invalid.class,
-                    RoleSet.parse(Arrays.asList("user", "invalid-role", "user", null)));
+                    ParseRolesResult.InvalidItems.class,
+                    RoleListParser.parse(Arrays.asList("user", "invalid-role", "user", null)));
             assertEquals(3, mixedErrors.errors().size());
             assertEquals(1, mixedErrors.errors().get(0).index());
             assertEquals(2, mixedErrors.errors().get(1).index());
@@ -229,7 +232,7 @@ final class ValueObjectsTest {
 
             var valid = assertInstanceOf(
                     ParseRolesResult.Valid.class,
-                    RoleSet.parse(List.of("maintenance", "user")));
+                    RoleListParser.parse(List.of("maintenance", "user")));
             assertEquals(RoleSet.of(Role.USER, Role.MAINTENANCE), valid.value());
         }
 

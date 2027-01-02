@@ -42,13 +42,13 @@ public record ActiveAccount(
     }
 
     @Override
-    public TransitionResult<ActiveAccount, Action> replaceRoles(RoleSet newRoles, Instant now) {
+    public TransitionResult.Transitioned<ActiveAccount, Action> replaceRoles(RoleSet newRoles, Instant now) {
         return new TransitionResult.Transitioned<>(
                 new ActiveAccount(userId, email, passwordHash, newRoles, version + 1L, createdAt, now));
     }
 
     @Override
-    public TransitionResult<DeletedAccount, Action> delete(Instant now) {
+    public TransitionResult.Transitioned<DeletedAccount, Action> delete(Instant now) {
         return new TransitionResult.Transitioned<>(
                 new DeletedAccount(userId, roles, version + 1L, createdAt, now, now));
     }

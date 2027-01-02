@@ -10,7 +10,7 @@ import static com.urbanmove.identity.infrastructure.out.persistence.item.Attribu
 import com.urbanmove.identity.architecture.model.access.Role;
 import com.urbanmove.identity.architecture.model.account.PageRequest;
 import com.urbanmove.identity.architecture.model.account.UserFilter;
-import com.urbanmove.identity.architecture.ports.in.administration.ListUsers;
+import com.urbanmove.identity.architecture.model.account.UserPage;
 import com.urbanmove.identity.architecture.ports.out.persistence.UserReader;
 import com.urbanmove.identity.infrastructure.out.persistence.item.UserItems;
 import java.util.ArrayList;
@@ -86,10 +86,10 @@ public final class UserListing {
         return collected.size() > wanted ? collected.subList(0, wanted) : collected;
     }
 
-    private static ListUsers.Page pageOf(List<Map<String, AttributeValue>> found, int limit) {
+    private static UserPage pageOf(List<Map<String, AttributeValue>> found, int limit) {
         boolean hasMore = found.size() > limit;
         List<Map<String, AttributeValue>> items = hasMore ? found.subList(0, limit) : found;
-        return new ListUsers.Page(
+        return new UserPage(
                 items.stream().map(UserItems::fromItem).toList(),
                 hasMore ? Optional.of(UserCursor.encode(sortKey(items.getLast()))) : Optional.empty());
     }

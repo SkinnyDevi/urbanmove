@@ -1,6 +1,5 @@
 package com.urbanmove.identity.architecture.usecases.account;
 
-import com.urbanmove.identity.architecture.model.TransitionResult;
 import com.urbanmove.identity.architecture.model.access.Caller;
 import com.urbanmove.identity.architecture.model.access.Role;
 import com.urbanmove.identity.architecture.model.account.UserId;
@@ -59,16 +58,8 @@ public final class DeleteCurrentUserUseCase implements DeleteCurrentUser {
     }
 
     private Optional<Result> delete(ActiveAccount active) {
-        return switch (active.delete(clock.instant())) {
-            case TransitionResult.Rejected<DeletedAccount, UserAccount.Action> _ ->
-                    Optional.of(new Result.AlreadyDeleted());
-            case TransitionResult.Transitioned<DeletedAccount, UserAccount.Action>(var deleted) ->
-                    persist(deleted, active);
-        };
-    }
-
-    private Optional<Result> persist(DeletedAccount deleted, ActiveAccount previous) {
-        return switch (deletionWriter.deleteAccount(deleted, previous.email(), previous.version())) {
+        DeletedAccount deleted = active.delete(clock.instant()).value();
+        return switch (deletionWriter.deleteAccount(deleted, active.email(), active.version())) {
             case UserDeletionWriter.DeleteAccountOutcome.Deleted _ -> Optional.of(new Result.Deleted());
             case UserDeletionWriter.DeleteAccountOutcome.NotFound _ -> Optional.of(new Result.NotFound());
             case UserDeletionWriter.DeleteAccountOutcome.LastAdminConflict _ ->

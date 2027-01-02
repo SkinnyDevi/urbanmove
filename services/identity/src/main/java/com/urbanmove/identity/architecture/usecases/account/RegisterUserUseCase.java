@@ -3,21 +3,14 @@ package com.urbanmove.identity.architecture.usecases.account;
 import com.urbanmove.identity.architecture.model.access.Role;
 import com.urbanmove.identity.architecture.model.access.RoleSet;
 import com.urbanmove.identity.architecture.model.account.UserId;
-import com.urbanmove.identity.architecture.model.account.lifecycle.AccountChange;
-import com.urbanmove.identity.architecture.model.account.lifecycle.ActiveAccount;
 import com.urbanmove.identity.architecture.ports.in.account.RegisterUser;
 import com.urbanmove.identity.architecture.ports.out.events.EventDispatcher;
-import com.urbanmove.identity.architecture.ports.out.persistence.IdempotencyStore;
-import com.urbanmove.identity.architecture.ports.out.persistence.UserReader;
 import com.urbanmove.identity.architecture.ports.out.persistence.writing.UserRegistrationWriter;
-import com.urbanmove.identity.architecture.ports.out.security.PasswordHasher;
 import com.urbanmove.identity.architecture.usecases.IdempotencyCheck;
 import com.urbanmove.identity.architecture.usecases.IdempotentRequest;
-import com.urbanmove.identity.architecture.usecases.OutgoingEvents;
-import java.time.Clock;
+import com.urbanmove.identity.architecture.usecases.RegistrationPreparer;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.UUID;
 import java.util.function.Supplier;
 
 /** Caso de uso: registrar una cuenta nueva con idempotencia y publicación de UserRegistered. */
@@ -26,31 +19,22 @@ public final class RegisterUserUseCase implements RegisterUser {
     private static final String OPERATION = "REGISTER_USER";
 
     private final IdempotencyCheck idempotency;
+    private final RegistrationPreparer preparer;
     private final UserRegistrationWriter registrationWriter;
-    private final PasswordHasher passwordHasher;
     private final EventDispatcher eventDispatcher;
     private final Supplier<UserId> userIdGenerator;
-    private final Supplier<UUID> eventIdGenerator;
-    private final Clock clock;
 
     public RegisterUserUseCase(
-            UserReader userReader,
+            IdempotencyCheck idempotency,
+            RegistrationPreparer preparer,
             UserRegistrationWriter registrationWriter,
-            IdempotencyStore idempotencyStore,
-            PasswordHasher passwordHasher,
             EventDispatcher eventDispatcher,
-            Supplier<UserId> userIdGenerator,
-            Supplier<UUID> eventIdGenerator,
-            Clock clock) {
-        this.idempotency = new IdempotencyCheck(
-                Objects.requireNonNull(idempotencyStore, "idempotencyStore"),
-                Objects.requireNonNull(userReader, "userReader"));
+            Supplier<UserId> userIdGenerator) {
+        this.idempotency = Objects.requireNonNull(idempotency, "idempotency");
+        this.preparer = Objects.requireNonNull(preparer, "preparer");
         this.registrationWriter = Objects.requireNonNull(registrationWriter, "registrationWriter");
-        this.passwordHasher = Objects.requireNonNull(passwordHasher, "passwordHasher");
         this.eventDispatcher = Objects.requireNonNull(eventDispatcher, "eventDispatcher");
         this.userIdGenerator = Objects.requireNonNull(userIdGenerator, "userIdGenerator");
-        this.eventIdGenerator = Objects.requireNonNull(eventIdGenerator, "eventIdGenerator");
-        this.clock = Objects.requireNonNull(clock, "clock");
     }
 
     @Override
@@ -70,13 +54,12 @@ public final class RegisterUserUseCase implements RegisterUser {
     }
 
     private Result register(Command command, IdempotentRequest request) {
-        AccountChange registration = newAccount(command);
-        ActiveAccount account = registration.account();
-        var outgoing = OutgoingEvents.wrap(registration.events(), command.correlationId(), eventIdGenerator);
-        var idempotencyRecord = request.recordFor(account.userId());
-        return switch (registrationWriter.createWithRegistration(account, request.key(), idempotencyRecord, outgoing)) {
+        var prepared = prepare(command);
+        var account = prepared.account();
+        return switch (registrationWriter.createWithRegistration(
+                account, request.key(), request.recordFor(account.userId()), prepared.events())) {
             case UserRegistrationWriter.CreateRegistrationOutcome.Created _ -> {
-                eventDispatcher.dispatch(outgoing);
+                eventDispatcher.dispatch(prepared.events());
                 yield new Result.Created(account);
             }
             case UserRegistrationWriter.CreateRegistrationOutcome.IdempotencyKeyConflict _ ->
@@ -85,13 +68,13 @@ public final class RegisterUserUseCase implements RegisterUser {
         };
     }
 
-    private AccountChange newAccount(Command command) {
-        return ActiveAccount.register(
+    private RegistrationPreparer.Prepared prepare(Command command) {
+        return preparer.prepare(
                 userIdGenerator.get(),
                 command.email(),
-                passwordHasher.hash(command.password()),
                 command.fullName(),
+                command.password(),
                 RoleSet.of(Role.USER),
-                clock.instant());
+                command.correlationId());
     }
 }

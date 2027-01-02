@@ -33,8 +33,7 @@ final class DynamoUserDeletionWriterTest {
         DynamoDbClient lastAdminStub = stubDynamo(req -> {
             throw txCanceled("None", "None", "ConditionalCheckFailed");
         });
-        DynamoUserDeletionWriter writer = new DynamoUserDeletionWriter(
-                lastAdminStub, IdentityTable.TABLE_NAME, ITEMS);
+        DynamoUserDeletionWriter writer = new DynamoUserDeletionWriter(lastAdminStub, ITEMS, _ -> true);
         DeletedAccount deletedAdmin = new DeletedAccount(
                 new UserId("usr-admin-only"),
                 RoleSet.of(Role.USER, Role.ADMIN),
@@ -46,5 +45,22 @@ final class DynamoUserDeletionWriterTest {
         UserDeletionWriter.DeleteAccountOutcome outcome =
                 writer.deleteAccount(deletedAdmin, new EmailAddress("admin@example.com"), 1L);
         assertInstanceOf(UserDeletionWriter.DeleteAccountOutcome.LastAdminConflict.class, outcome);
+    }
+
+    @Test
+    void aFailedAccountConditionIsNotFoundOnlyIfTheAccountDoesNotExist() {
+        DynamoDbClient staleAccount = stubDynamo(req -> {
+            throw txCanceled("ConditionalCheckFailed", "None");
+        });
+        DeletedAccount deleted = new DeletedAccount(
+                new UserId("usr-stale"), RoleSet.of(Role.USER), 2L, NOW, NOW, NOW);
+        EmailAddress email = new EmailAddress("stale@example.com");
+
+        assertInstanceOf(
+                UserDeletionWriter.DeleteAccountOutcome.ConcurrentUpdate.class,
+                new DynamoUserDeletionWriter(staleAccount, ITEMS, _ -> true).deleteAccount(deleted, email, 1L));
+        assertInstanceOf(
+                UserDeletionWriter.DeleteAccountOutcome.NotFound.class,
+                new DynamoUserDeletionWriter(staleAccount, ITEMS, _ -> false).deleteAccount(deleted, email, 1L));
     }
 }

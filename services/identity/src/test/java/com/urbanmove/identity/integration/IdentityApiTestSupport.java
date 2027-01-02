@@ -9,7 +9,9 @@ import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.crypto.MACSigner;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
+import com.urbanmove.identity.infrastructure.config.AwsConfig;
 import com.urbanmove.identity.infrastructure.config.IdentityApplication;
+import com.urbanmove.identity.infrastructure.config.SeedConfig;
 import com.urbanmove.identity.infrastructure.config.ServiceConfig;
 import java.io.IOException;
 import java.net.URI;
@@ -24,6 +26,7 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import org.testcontainers.containers.GenericContainer;
@@ -93,20 +96,20 @@ public abstract class IdentityApiTestSupport {
                     .attributes(Map.of("RawMessageDelivery", "true")));
         }
 
-        CONFIG = new ServiceConfig(
-                "identity-service",
-                0,
-                REGION,
-                ENDPOINT,
-                TABLE,
-                true,
-                TOPIC_ARN,
-                3600,
-                TEST_JWT_SECRET,
-                "classpath:seed/users.json",
-                null);
+        CONFIG = configFor(TABLE, true, TOPIC_ARN, Optional.empty());
         APP = IdentityApplication.start(CONFIG);
         Runtime.getRuntime().addShutdownHook(new Thread(APP::close));
+    }
+
+    protected static ServiceConfig configFor(
+            String table, boolean createTable, String topicArn, Optional<String> seedPassword) {
+        return new ServiceConfig(
+                "identity-service",
+                0,
+                new AwsConfig(REGION, Optional.of(ENDPOINT), table, createTable, topicArn),
+                3600,
+                TEST_JWT_SECRET,
+                new SeedConfig("classpath:seed/users.json", seedPassword));
     }
 
     private static final HttpClient HTTP = HttpClient.newBuilder()

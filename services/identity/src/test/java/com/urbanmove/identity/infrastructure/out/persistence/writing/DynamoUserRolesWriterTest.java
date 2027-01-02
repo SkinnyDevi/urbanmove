@@ -53,7 +53,7 @@ final class DynamoUserRolesWriterTest {
         };
 
         DynamoUserRolesWriter writer = new DynamoUserRolesWriter(
-                conflictingPut, IdentityTable.TABLE_NAME, ITEMS);
+                conflictingPut, IdentityTable.TABLE_NAME, ITEMS, _ -> true);
         ActiveAccount updated = new ActiveAccount(
                 new UserId("usr-tx-002"),
                 new EmailAddress("roles@example.com"),
@@ -73,7 +73,7 @@ final class DynamoUserRolesWriterTest {
             throw txCanceled("None", "ConditionalCheckFailed");
         });
         DynamoUserRolesWriter writer = new DynamoUserRolesWriter(
-                lastAdminStub, IdentityTable.TABLE_NAME, ITEMS);
+                lastAdminStub, IdentityTable.TABLE_NAME, ITEMS, _ -> true);
         ActiveAccount demoted = new ActiveAccount(
                 new UserId("usr-admin-only"),
                 new EmailAddress("admin@example.com"),
@@ -86,5 +86,29 @@ final class DynamoUserRolesWriterTest {
         UserRolesWriter.UpdateRolesOutcome outcome =
                 writer.updateRoles(demoted, RoleSet.of(Role.USER, Role.ADMIN), 1L);
         assertInstanceOf(UserRolesWriter.UpdateRolesOutcome.LastAdminConflict.class, outcome);
+    }
+
+    @Test
+    void aFailedAccountConditionIsNotFoundOnlyIfTheAccountDoesNotExist() {
+        DynamoDbClient staleAccount = stubDynamo(req -> {
+            throw txCanceled("ConditionalCheckFailed", "None");
+        });
+        ActiveAccount promoted = new ActiveAccount(
+                new UserId("usr-stale"),
+                new EmailAddress("stale@example.com"),
+                new PasswordHash("pbkdf2_sha512$210000$salt$hash"),
+                RoleSet.of(Role.ADMIN),
+                2L,
+                NOW,
+                NOW);
+
+        assertInstanceOf(
+                UserRolesWriter.UpdateRolesOutcome.ConcurrentUpdate.class,
+                new DynamoUserRolesWriter(staleAccount, IdentityTable.TABLE_NAME, ITEMS, _ -> true)
+                        .updateRoles(promoted, RoleSet.of(Role.USER), 1L));
+        assertInstanceOf(
+                UserRolesWriter.UpdateRolesOutcome.NotFound.class,
+                new DynamoUserRolesWriter(staleAccount, IdentityTable.TABLE_NAME, ITEMS, _ -> false)
+                        .updateRoles(promoted, RoleSet.of(Role.USER), 1L));
     }
 }

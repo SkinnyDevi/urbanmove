@@ -50,6 +50,10 @@ public final class DynamoUserReader implements UserReader {
         return listing.list(filter, page);
     }
 
+    public boolean exists(UserId userId) {
+        return !load(IdentityTable.userKey(userId.value())).isEmpty();
+    }
+
     /** Vacío si la clave no existe. */
     private Map<String, AttributeValue> load(String key) {
         return dynamo.getItem(r -> r.tableName(table).consistentRead(true).key(Map.of(PK, s(key)))).item();

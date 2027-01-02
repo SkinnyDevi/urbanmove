@@ -5,6 +5,7 @@ import com.urbanmove.identity.architecture.model.account.lifecycle.UserAccount;
 import com.urbanmove.identity.architecture.ports.out.Lookup;
 import com.urbanmove.identity.architecture.ports.out.persistence.IdempotencyStore;
 import com.urbanmove.identity.architecture.ports.out.persistence.UserReader;
+import java.util.Objects;
 
 /** Decide si una petición es nueva, una repetición o una clave reutilizada. */
 public final class IdempotencyCheck {
@@ -13,8 +14,8 @@ public final class IdempotencyCheck {
     private final UserReader reader;
 
     public IdempotencyCheck(IdempotencyStore store, UserReader reader) {
-        this.store = store;
-        this.reader = reader;
+        this.store = Objects.requireNonNull(store, "store");
+        this.reader = Objects.requireNonNull(reader, "reader");
     }
 
     public Verdict verdictOn(IdempotentRequest request) {

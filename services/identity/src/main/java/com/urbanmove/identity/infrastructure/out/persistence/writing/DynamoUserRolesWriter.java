@@ -10,13 +10,13 @@ import com.urbanmove.identity.architecture.model.access.RoleSet;
 import com.urbanmove.identity.architecture.model.account.UserId;
 import com.urbanmove.identity.architecture.model.account.lifecycle.ActiveAccount;
 import com.urbanmove.identity.architecture.ports.out.persistence.writing.UserRolesWriter;
-import com.urbanmove.identity.infrastructure.out.persistence.IdentityTable;
 import com.urbanmove.identity.infrastructure.out.persistence.item.UserItems;
 import com.urbanmove.identity.infrastructure.out.persistence.transaction.TransactionItems;
 import com.urbanmove.identity.infrastructure.out.persistence.transaction.TransactionRetrier;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Predicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
@@ -36,12 +36,16 @@ public final class DynamoUserRolesWriter implements UserRolesWriter {
     private final DynamoDbClient dynamo;
     private final String table;
     private final TransactionItems items;
+    private final Predicate<UserId> userExists;
     private final TransactionRetrier transactions;
 
-    public DynamoUserRolesWriter(DynamoDbClient dynamo, String table, TransactionItems items) {
+    /** {@code userExists} distingue, si falla una condición, la cuenta que no existe de la modificada a la vez. */
+    public DynamoUserRolesWriter(
+            DynamoDbClient dynamo, String table, TransactionItems items, Predicate<UserId> userExists) {
         this.dynamo = Objects.requireNonNull(dynamo, "dynamo");
         this.table = Objects.requireNonNull(table, "table");
         this.items = Objects.requireNonNull(items, "items");
+        this.userExists = Objects.requireNonNull(userExists, "userExists");
         this.transactions = new TransactionRetrier(
                 dynamo, TransactionRetrier.DEFAULT_MAX_RETRIES, TransactionRetrier::sleep, log);
     }
@@ -89,7 +93,7 @@ public final class DynamoUserRolesWriter implements UserRolesWriter {
     }
 
     private UpdateRolesOutcome staleUpdate(UserId userId) {
-        return IdentityTable.userExists(dynamo, table, userId)
+        return userExists.test(userId)
                 ? new UpdateRolesOutcome.ConcurrentUpdate()
                 : new UpdateRolesOutcome.NotFound();
     }

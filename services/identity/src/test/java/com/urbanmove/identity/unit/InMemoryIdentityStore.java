@@ -5,11 +5,11 @@ import com.urbanmove.identity.architecture.model.access.RoleSet;
 import com.urbanmove.identity.architecture.model.account.PageRequest;
 import com.urbanmove.identity.architecture.model.account.UserFilter;
 import com.urbanmove.identity.architecture.model.account.UserId;
+import com.urbanmove.identity.architecture.model.account.UserPage;
 import com.urbanmove.identity.architecture.model.account.lifecycle.ActiveAccount;
 import com.urbanmove.identity.architecture.model.account.lifecycle.DeletedAccount;
 import com.urbanmove.identity.architecture.model.account.lifecycle.UserAccount;
 import com.urbanmove.identity.architecture.model.credential.EmailAddress;
-import com.urbanmove.identity.architecture.ports.in.administration.ListUsers;
 import com.urbanmove.identity.architecture.ports.out.Lookup;
 import com.urbanmove.identity.architecture.ports.out.events.EventDispatcher;
 import com.urbanmove.identity.architecture.ports.out.persistence.IdempotencyStore;
@@ -97,7 +97,7 @@ final class InMemoryIdentityStore
         Optional<String> nextCursor = hasMore
                 ? Optional.of(encodeCursor(sortKey(pageItems.getLast())))
                 : Optional.empty();
-        return new ListOutcome.Listed(new ListUsers.Page(pageItems, nextCursor));
+        return new ListOutcome.Listed(new UserPage(pageItems, nextCursor));
     }
 
     @Override

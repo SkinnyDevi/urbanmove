@@ -37,6 +37,8 @@ import com.urbanmove.identity.architecture.ports.out.persistence.IdempotencyStor
 import com.urbanmove.identity.architecture.ports.out.persistence.writing.UserDeletionWriter;
 import com.urbanmove.identity.architecture.ports.out.persistence.writing.UserRolesWriter;
 import com.urbanmove.identity.architecture.ports.out.seeding.UserSeedSource;
+import com.urbanmove.identity.architecture.usecases.IdempotencyCheck;
+import com.urbanmove.identity.architecture.usecases.RegistrationPreparer;
 import com.urbanmove.identity.architecture.usecases.account.DeleteCurrentUserUseCase;
 import com.urbanmove.identity.architecture.usecases.account.GetCurrentUserUseCase;
 import com.urbanmove.identity.architecture.usecases.account.RegisterUserUseCase;
@@ -81,6 +83,7 @@ final class IdentityUseCasesTest {
     private Clock clock;
     private AtomicInteger userSequence;
 
+    private RegistrationPreparer preparer;
     private RegisterUserUseCase registerUser;
     private AuthenticateUserUseCase authenticateUser;
     private GetCurrentUserUseCase getCurrentUser;
@@ -114,15 +117,13 @@ final class IdentityUseCasesTest {
         };
         userSequence = new AtomicInteger(0);
 
+        preparer = new RegistrationPreparer(passwordHasher, UUID::randomUUID, clock);
         registerUser = new RegisterUserUseCase(
+                new IdempotencyCheck(store, store),
+                preparer,
                 store,
-                store,
-                store,
-                passwordHasher,
                 eventDispatcher,
-                () -> new UserId("usr-" + String.format("%04d", userSequence.incrementAndGet())),
-                UUID::randomUUID,
-                clock);
+                () -> new UserId("usr-" + String.format("%04d", userSequence.incrementAndGet())));
         authenticateUser = new AuthenticateUserUseCase(store, passwordHasher, tokenIssuer, clock);
         getCurrentUser = new GetCurrentUserUseCase(store);
         deleteCurrentUser = new DeleteCurrentUserUseCase(store, store, clock);
@@ -308,14 +309,11 @@ final class IdentityUseCasesTest {
                 }
             };
             RegisterUserUseCase racingUseCase = new RegisterUserUseCase(
+                    new IdempotencyCheck(racingStore, store),
+                    preparer,
                     store,
-                    store,
-                    racingStore,
-                    passwordHasher,
                     eventDispatcher,
-                    () -> new UserId("usr-9999"),
-                    UUID::randomUUID,
-                    clock);
+                    () -> new UserId("usr-9999"));
 
             RegisterUser.Result samePayload = racingUseCase.execute(new RegisterUser.Command(
                     new EmailAddress("laura@example.com"),
@@ -339,14 +337,11 @@ final class IdentityUseCasesTest {
                 }
             };
             RegisterUserUseCase racingMismatchUseCase = new RegisterUserUseCase(
+                    new IdempotencyCheck(racingMismatchStore, store),
+                    preparer,
                     store,
-                    store,
-                    racingMismatchStore,
-                    passwordHasher,
                     eventDispatcher,
-                    () -> new UserId("usr-9998"),
-                    UUID::randomUUID,
-                    clock);
+                    () -> new UserId("usr-9998"));
 
             RegisterUser.Result differentPayload = racingMismatchUseCase.execute(new RegisterUser.Command(
                     new EmailAddress("other@example.com"),
@@ -793,7 +788,7 @@ final class IdentityUseCasesTest {
                             RoleSet.of(Role.USER, Role.ADMIN))));
 
             SeedUsersUseCase seedUsers = new SeedUsersUseCase(
-                    seedSource, store, store, passwordHasher, eventDispatcher, UUID::randomUUID, clock);
+                    seedSource, store, preparer, store, eventDispatcher);
 
             SeedUsers.Result firstRun = seedUsers.execute(new SeedUsers.Command(VALID_PASSWORD, CORRELATION_ID));
             assertEquals(new SeedUsers.Result(3, 0), firstRun);
@@ -828,7 +823,7 @@ final class IdentityUseCasesTest {
                             RoleSet.of(Role.USER))));
 
             SeedUsersUseCase seedUsers = new SeedUsersUseCase(
-                    seedSource, store, store, passwordHasher, eventDispatcher, UUID::randomUUID, clock);
+                    seedSource, store, preparer, store, eventDispatcher);
 
             SeedUsers.Result result = seedUsers.execute(new SeedUsers.Command(VALID_PASSWORD, CORRELATION_ID));
             assertEquals(new SeedUsers.Result(0, 1), result);
@@ -850,10 +845,12 @@ final class IdentityUseCasesTest {
             assertThrows(NullPointerException.class, () -> new UpdateUserRolesUseCase(store, null, clock));
             assertThrows(NullPointerException.class, () -> new AuthenticateUserUseCase(store, passwordHasher, null, clock));
             assertThrows(NullPointerException.class, () -> new RegisterUserUseCase(
-                    null, store, store, passwordHasher, eventDispatcher,
-                    () -> new UserId("usr-1"), UUID::randomUUID, clock));
+                    null, preparer, store, eventDispatcher, () -> new UserId("usr-1")));
             assertThrows(NullPointerException.class, () -> new SeedUsersUseCase(
-                    null, store, store, passwordHasher, eventDispatcher, UUID::randomUUID, clock));
+                    null, store, preparer, store, eventDispatcher));
+            assertThrows(NullPointerException.class, () -> new IdempotencyCheck(null, store));
+            assertThrows(NullPointerException.class, () -> new IdempotencyCheck(store, null));
+            assertThrows(NullPointerException.class, () -> new RegistrationPreparer(null, UUID::randomUUID, clock));
         }
     }
 }

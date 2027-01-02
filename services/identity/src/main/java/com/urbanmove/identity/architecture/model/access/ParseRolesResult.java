@@ -7,8 +7,10 @@ public sealed interface ParseRolesResult {
 
     record Valid(RoleSet value) implements ParseRolesResult {}
 
-    record Invalid(List<ItemError> errors) implements ParseRolesResult {}
+    /** La lista no existe o está vacía. */
+    record InvalidList(String reason) implements ParseRolesResult {}
 
-    /** Error de un elemento de la lista, o de la lista entera si el índice es -1. */
+    record InvalidItems(List<ItemError> errors) implements ParseRolesResult {}
+
     record ItemError(int index, String reason) {}
 }
