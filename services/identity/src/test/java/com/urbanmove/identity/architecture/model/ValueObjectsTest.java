@@ -1,6 +1,13 @@
 package com.urbanmove.identity.architecture.model;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import com.urbanmove.identity.architecture.model.access.Caller;
+import com.urbanmove.identity.architecture.model.access.ParseRolesResult;
 import com.urbanmove.identity.architecture.model.access.Role;
 import com.urbanmove.identity.architecture.model.access.RoleSet;
 import com.urbanmove.identity.architecture.model.access.ServiceId;
@@ -11,24 +18,17 @@ import com.urbanmove.identity.architecture.model.credential.NewPassword;
 import com.urbanmove.identity.architecture.model.credential.PasswordHash;
 import com.urbanmove.identity.architecture.model.credential.RawPassword;
 import com.urbanmove.identity.architecture.ports.in.account.RegisterUser;
+import com.urbanmove.identity.architecture.ports.in.authentication.AccessToken;
 import com.urbanmove.identity.architecture.ports.in.authentication.AuthenticateUser;
 import com.urbanmove.identity.architecture.ports.in.seeding.SeedUsers;
-import com.urbanmove.identity.architecture.ports.out.security.TokenIssuer;
-import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Nested;
-import org.junit.jupiter.api.Test;
-
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
 
 /** Pruebas unitarias de los value objects, roles, invocadores y ocultación de secretos. */
 @DisplayName("Value objects, roles y ocultación de secretos")
@@ -159,9 +159,7 @@ final class ValueObjectsTest {
             RawPassword rawPassword = new RawPassword(rawSecret);
             NewPassword newPassword = new NewPassword(rawSecret);
             PasswordHash passwordHash = new PasswordHash(hashSecret);
-            TokenIssuer.IssuedToken issuedToken = new TokenIssuer.IssuedToken(jwtSecret, "Bearer", 28800L);
-            AuthenticateUser.AccessToken accessToken =
-                    new AuthenticateUser.AccessToken(jwtSecret, "Bearer", 28800L);
+            AccessToken accessToken = new AccessToken(jwtSecret, "Bearer", 28800L);
             RegisterUser.Command registerCommand = new RegisterUser.Command(
                     new EmailAddress("laura@example.com"),
                     newPassword,
@@ -175,7 +173,6 @@ final class ValueObjectsTest {
             assertFalse(rawPassword.toString().contains(rawSecret));
             assertFalse(newPassword.toString().contains(rawSecret));
             assertFalse(passwordHash.toString().contains(hashSecret));
-            assertFalse(issuedToken.toString().contains(jwtSecret));
             assertFalse(accessToken.toString().contains(jwtSecret));
             assertFalse(registerCommand.toString().contains(rawSecret));
             assertFalse(authCommand.toString().contains(rawSecret));
@@ -213,16 +210,16 @@ final class ValueObjectsTest {
             withNull.add(null);
             assertThrows(IllegalArgumentException.class, () -> new RoleSet(withNull));
 
-            var nullList = assertInstanceOf(RoleSet.ParseRolesResult.Invalid.class, RoleSet.parse(null));
+            var nullList = assertInstanceOf(ParseRolesResult.Invalid.class, RoleSet.parse(null));
             assertEquals(1, nullList.errors().size());
             assertEquals(-1, nullList.errors().getFirst().index());
 
-            var emptyList = assertInstanceOf(RoleSet.ParseRolesResult.Invalid.class, RoleSet.parse(List.of()));
+            var emptyList = assertInstanceOf(ParseRolesResult.Invalid.class, RoleSet.parse(List.of()));
             assertEquals(1, emptyList.errors().size());
             assertEquals(-1, emptyList.errors().getFirst().index());
 
             var mixedErrors = assertInstanceOf(
-                    RoleSet.ParseRolesResult.Invalid.class,
+                    ParseRolesResult.Invalid.class,
                     RoleSet.parse(Arrays.asList("user", "invalid-role", "user", null)));
             assertEquals(3, mixedErrors.errors().size());
             assertEquals(1, mixedErrors.errors().get(0).index());
@@ -231,7 +228,7 @@ final class ValueObjectsTest {
             assertEquals(3, mixedErrors.errors().get(2).index());
 
             var valid = assertInstanceOf(
-                    RoleSet.ParseRolesResult.Valid.class,
+                    ParseRolesResult.Valid.class,
                     RoleSet.parse(List.of("maintenance", "user")));
             assertEquals(RoleSet.of(Role.USER, Role.MAINTENANCE), valid.value());
         }

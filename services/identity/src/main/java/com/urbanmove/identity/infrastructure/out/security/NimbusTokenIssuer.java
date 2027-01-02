@@ -7,7 +7,8 @@ import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.crypto.MACSigner;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
-import com.urbanmove.identity.architecture.model.account.UserAccount;
+import com.urbanmove.identity.architecture.model.account.lifecycle.ActiveAccount;
+import com.urbanmove.identity.architecture.ports.in.authentication.AccessToken;
 import com.urbanmove.identity.architecture.ports.out.security.TokenIssuer;
 import com.urbanmove.identity.infrastructure.security.JwtSecretPolicy;
 import java.time.Instant;
@@ -36,7 +37,7 @@ public final class NimbusTokenIssuer implements TokenIssuer {
     }
 
     @Override
-    public IssuedToken issue(UserAccount.Active account, Instant issuedAt) {
+    public AccessToken issue(ActiveAccount account, Instant issuedAt) {
         long iatSeconds = issuedAt.getEpochSecond();
         Date iat = Date.from(Instant.ofEpochSecond(iatSeconds));
         Date exp = Date.from(Instant.ofEpochSecond(iatSeconds + expiresInSeconds));
@@ -58,6 +59,6 @@ public final class NimbusTokenIssuer implements TokenIssuer {
         } catch (JOSEException e) {
             throw new IllegalStateException("Failed to sign JWT", e);
         }
-        return new IssuedToken(jwt.serialize(), TOKEN_TYPE, expiresInSeconds);
+        return new AccessToken(jwt.serialize(), TOKEN_TYPE, expiresInSeconds);
     }
 }

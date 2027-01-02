@@ -3,6 +3,7 @@ package com.urbanmove.identity.infrastructure.out.seeding;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.urbanmove.identity.architecture.model.ParseResult;
+import com.urbanmove.identity.architecture.model.access.ParseRolesResult;
 import com.urbanmove.identity.architecture.model.access.RoleSet;
 import com.urbanmove.identity.architecture.model.account.FullName;
 import com.urbanmove.identity.architecture.model.account.UserId;
@@ -82,8 +83,8 @@ public final class JsonUserSeedSource implements UserSeedSource {
             rawRoles.add(roleNode.isTextual() ? roleNode.asText() : null);
         }
         return switch (RoleSet.parse(rawRoles)) {
-            case RoleSet.ParseRolesResult.Valid valid -> valid.value();
-            case RoleSet.ParseRolesResult.Invalid invalid -> throw new IllegalArgumentException(
+            case ParseRolesResult.Valid valid -> valid.value();
+            case ParseRolesResult.Invalid invalid -> throw new IllegalArgumentException(
                     "Seed entry [" + index + "] invalid roles: " + invalid.errors());
         };
     }

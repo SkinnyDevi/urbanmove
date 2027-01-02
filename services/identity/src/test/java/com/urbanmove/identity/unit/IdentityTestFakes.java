@@ -1,14 +1,14 @@
 package com.urbanmove.identity.unit;
 
-import com.urbanmove.identity.architecture.model.account.UserAccount;
+import com.urbanmove.identity.architecture.model.account.lifecycle.ActiveAccount;
 import com.urbanmove.identity.architecture.model.credential.NewPassword;
 import com.urbanmove.identity.architecture.model.credential.PasswordHash;
 import com.urbanmove.identity.architecture.model.credential.RawPassword;
+import com.urbanmove.identity.architecture.ports.in.authentication.AccessToken;
 import com.urbanmove.identity.architecture.ports.out.events.EventDispatcher;
 import com.urbanmove.identity.architecture.ports.out.security.PasswordHasher;
 import com.urbanmove.identity.architecture.ports.out.security.TokenIssuer;
 import com.urbanmove.identity.architecture.ports.out.seeding.UserSeedSource;
-
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -55,8 +55,8 @@ final class IdentityTestFakes {
     static final class FakeTokenIssuer implements TokenIssuer {
 
         @Override
-        public IssuedToken issue(UserAccount.Active account, Instant issuedAt) {
-            return new IssuedToken(
+        public AccessToken issue(ActiveAccount account, Instant issuedAt) {
+            return new AccessToken(
                     "jwt:" + account.userId().value() + ":" + issuedAt.getEpochSecond(),
                     "Bearer",
                     28800L);

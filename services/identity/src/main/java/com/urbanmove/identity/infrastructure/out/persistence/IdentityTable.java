@@ -3,10 +3,14 @@ package com.urbanmove.identity.infrastructure.out.persistence;
 import com.urbanmove.identity.architecture.model.account.UserId;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeDefinition;
+import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 import software.amazon.awssdk.services.dynamodb.model.BillingMode;
 import software.amazon.awssdk.services.dynamodb.model.GlobalSecondaryIndex;
 import software.amazon.awssdk.services.dynamodb.model.KeySchemaElement;
@@ -34,9 +38,15 @@ public final class IdentityTable {
     public static final String ACTIVE_ADMIN_COUNT = "activeAdminCount";
 
     private static final Logger log = LoggerFactory.getLogger(IdentityTable.class);
+    private static final DateTimeFormatter TIMESTAMP =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC);
     private static final Duration SETUP_TIMEOUT = Duration.ofSeconds(60);
 
     private IdentityTable() {
+    }
+
+    public static String timestamp(Instant instant) {
+        return TIMESTAMP.format(instant);
     }
 
     public static String userKey(String userId) {
@@ -56,7 +66,16 @@ public final class IdentityTable {
     }
 
     public static String userSortKey(Instant createdAt, UserId userId) {
-        return UserItems.timestamp(createdAt) + "#" + userId.value();
+        return timestamp(createdAt) + "#" + userId.value();
+    }
+
+    /** Distingue, tras una condición fallida, una cuenta que no existe de una modificada a la vez. */
+    public static boolean userExists(DynamoDbClient dynamo, String tableName, UserId userId) {
+        return !dynamo.getItem(r -> r.tableName(tableName)
+                        .consistentRead(true)
+                        .key(Map.of(PK, AttributeValue.fromS(userKey(userId.value())))))
+                .item()
+                .isEmpty();
     }
 
     public static void createIfMissing(DynamoDbClient dynamo, String tableName) {
@@ -64,7 +83,7 @@ public final class IdentityTable {
             dynamo.describeTable(r -> r.tableName(tableName)
                     .overrideConfiguration(c -> c.apiCallTimeout(SETUP_TIMEOUT)));
             return;
-        } catch (ResourceNotFoundException notFound) {
+        } catch (ResourceNotFoundException _) {
             // La tabla todavía no existe; se crea a continuación.
         }
         try {
@@ -82,7 +101,7 @@ public final class IdentityTable {
                             .projection(Projection.builder().projectionType(ProjectionType.ALL).build())
                             .build())
                     .overrideConfiguration(c -> c.apiCallTimeout(SETUP_TIMEOUT)));
-        } catch (ResourceInUseException alreadyCreated) {
+        } catch (ResourceInUseException _) {
             // Otra instancia la creó concurrentemente.
         }
         dynamo.waiter().waitUntilTableExists(r -> r.tableName(tableName));

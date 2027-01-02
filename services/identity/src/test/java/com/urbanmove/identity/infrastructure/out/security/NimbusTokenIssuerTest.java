@@ -12,11 +12,11 @@ import com.nimbusds.jwt.proc.DefaultJWTClaimsVerifier;
 import com.nimbusds.jwt.proc.DefaultJWTProcessor;
 import com.urbanmove.identity.architecture.model.access.Role;
 import com.urbanmove.identity.architecture.model.access.RoleSet;
-import com.urbanmove.identity.architecture.model.account.UserAccount;
 import com.urbanmove.identity.architecture.model.account.UserId;
+import com.urbanmove.identity.architecture.model.account.lifecycle.ActiveAccount;
 import com.urbanmove.identity.architecture.model.credential.EmailAddress;
 import com.urbanmove.identity.architecture.model.credential.PasswordHash;
-import com.urbanmove.identity.architecture.ports.out.security.TokenIssuer;
+import com.urbanmove.identity.architecture.ports.in.authentication.AccessToken;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.EnumSet;
@@ -42,7 +42,7 @@ final class NimbusTokenIssuerTest {
     void issuesHs256JwtAcceptedByZonesJwtVerifierWithExactHeaderAndClaims() throws Exception {
         NimbusTokenIssuer issuer = new NimbusTokenIssuer(SECRET);
         Instant now = Instant.now();
-        UserAccount.Active account = new UserAccount.Active(
+        ActiveAccount account = new ActiveAccount(
                 new UserId("usr-0007"),
                 new EmailAddress("laura@example.com"),
                 new PasswordHash("pbkdf2_sha512$210000$salt$hash"),
@@ -51,7 +51,7 @@ final class NimbusTokenIssuerTest {
                 now,
                 now);
 
-        TokenIssuer.IssuedToken issued = issuer.issue(account, now);
+        AccessToken issued = issuer.issue(account, now);
 
         assertEquals("Bearer", issued.tokenType());
         assertEquals(28_800L, issued.expiresInSeconds());

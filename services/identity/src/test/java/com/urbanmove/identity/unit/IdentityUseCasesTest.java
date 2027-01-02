@@ -1,13 +1,24 @@
 package com.urbanmove.identity.unit;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import com.urbanmove.identity.architecture.model.access.Caller;
 import com.urbanmove.identity.architecture.model.access.Role;
 import com.urbanmove.identity.architecture.model.access.RoleSet;
 import com.urbanmove.identity.architecture.model.access.ServiceId;
-import com.urbanmove.identity.architecture.model.account.DomainEvent;
 import com.urbanmove.identity.architecture.model.account.FullName;
-import com.urbanmove.identity.architecture.model.account.UserAccount;
+import com.urbanmove.identity.architecture.model.account.PageRequest;
+import com.urbanmove.identity.architecture.model.account.UserFilter;
 import com.urbanmove.identity.architecture.model.account.UserId;
+import com.urbanmove.identity.architecture.model.account.lifecycle.ActiveAccount;
+import com.urbanmove.identity.architecture.model.account.lifecycle.DeletedAccount;
+import com.urbanmove.identity.architecture.model.account.lifecycle.DomainEvent;
+import com.urbanmove.identity.architecture.model.account.lifecycle.UserAccount;
 import com.urbanmove.identity.architecture.model.credential.EmailAddress;
 import com.urbanmove.identity.architecture.model.credential.NewPassword;
 import com.urbanmove.identity.architecture.model.credential.RawPassword;
@@ -17,12 +28,14 @@ import com.urbanmove.identity.architecture.ports.in.account.RegisterUser;
 import com.urbanmove.identity.architecture.ports.in.administration.GetUser;
 import com.urbanmove.identity.architecture.ports.in.administration.ListUsers;
 import com.urbanmove.identity.architecture.ports.in.administration.UpdateUserRoles;
+import com.urbanmove.identity.architecture.ports.in.authentication.AccessToken;
 import com.urbanmove.identity.architecture.ports.in.authentication.AuthenticateUser;
 import com.urbanmove.identity.architecture.ports.in.seeding.SeedUsers;
 import com.urbanmove.identity.architecture.ports.out.Lookup;
 import com.urbanmove.identity.architecture.ports.out.events.EventDispatcher;
 import com.urbanmove.identity.architecture.ports.out.persistence.IdempotencyStore;
-import com.urbanmove.identity.architecture.ports.out.persistence.UserWriter;
+import com.urbanmove.identity.architecture.ports.out.persistence.writing.UserDeletionWriter;
+import com.urbanmove.identity.architecture.ports.out.persistence.writing.UserRolesWriter;
 import com.urbanmove.identity.architecture.ports.out.seeding.UserSeedSource;
 import com.urbanmove.identity.architecture.usecases.account.DeleteCurrentUserUseCase;
 import com.urbanmove.identity.architecture.usecases.account.GetCurrentUserUseCase;
@@ -32,11 +45,6 @@ import com.urbanmove.identity.architecture.usecases.administration.ListUsersUseC
 import com.urbanmove.identity.architecture.usecases.administration.UpdateUserRolesUseCase;
 import com.urbanmove.identity.architecture.usecases.authentication.AuthenticateUserUseCase;
 import com.urbanmove.identity.architecture.usecases.seeding.SeedUsersUseCase;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Nested;
-import org.junit.jupiter.api.Test;
-
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -50,13 +58,10 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
 
 /** Pruebas unitarias exhaustivas de los 8 casos de uso de identity. */
 @DisplayName("Casos de uso de identity")
@@ -126,7 +131,7 @@ final class IdentityUseCasesTest {
         updateUserRoles = new UpdateUserRolesUseCase(store, store, clock);
     }
 
-    private UserAccount.Active registerActiveUser(String email, String fullName, UUID idempotencyKey) {
+    private ActiveAccount registerActiveUser(String email, String fullName, UUID idempotencyKey) {
         RegisterUser.Result result = registerUser.execute(new RegisterUser.Command(
                 new EmailAddress(email),
                 VALID_PASSWORD,
@@ -172,7 +177,7 @@ final class IdentityUseCasesTest {
         @DisplayName("Reproduce la misma cuenta ante repetición idempotente sin publicar otro evento ni incluir contraseña en la huella")
         void replaysSameAccountOnRepeatedIdempotencyKeyWithoutPasswordInFingerprint() {
             UUID key = UUID.randomUUID();
-            UserAccount.Active first = registerActiveUser("laura@example.com", "Laura Santana", key);
+            ActiveAccount first = registerActiveUser("laura@example.com", "Laura Santana", key);
 
             RegisterUser.Result replay = registerUser.execute(new RegisterUser.Command(
                     new EmailAddress("LAURA@example.com"),
@@ -184,6 +189,25 @@ final class IdentityUseCasesTest {
             var replayed = assertInstanceOf(RegisterUser.Result.Replayed.class, replay);
             assertEquals(first, replayed.account());
             assertEquals(1, eventDispatcher.dispatched().size());
+        }
+
+        /** Las claves ya guardadas en DynamoDB dejan de reconocerse si cambia un solo byte de la huella. */
+        @Test
+        @DisplayName("Guarda la huella SHA-256 con el formato persistido en DynamoDB")
+        void storesFingerprintInThePersistedFormat() {
+            UUID asciiKey = UUID.randomUUID();
+            UUID unicodeKey = UUID.randomUUID();
+            UserId first = registerActiveUser("laura@example.com", "Laura Santana", asciiKey).userId();
+            UserId second = registerActiveUser("jose@example.com", "José Núñez 🚲", unicodeKey).userId();
+
+            assertEquals(
+                    new Lookup.Found<>(new IdempotencyStore.IdempotencyRecord(
+                            "REGISTER_USER", "493e2d54ef9351b24d3a8bd91de4d185885cd2c780835c29c3b9fb78bf79c596", first)),
+                    store.find(asciiKey));
+            assertEquals(
+                    new Lookup.Found<>(new IdempotencyStore.IdempotencyRecord(
+                            "REGISTER_USER", "f92b460f8d3a7bff63e7c0d077052e7748b93dbfe989ec9c4de6e23952b924e9", second)),
+                    store.find(unicodeKey));
         }
 
         @Test
@@ -270,7 +294,7 @@ final class IdentityUseCasesTest {
         @DisplayName("Carrera de escritura con la misma Idempotency-Key resuelve como Replayed o IdempotencyKeyReused")
         void resolvesIdempotencyConflictReturnedByWriter() {
             UUID key = UUID.randomUUID();
-            UserAccount.Active existing = registerActiveUser("laura@example.com", "Laura Santana", key);
+            ActiveAccount existing = registerActiveUser("laura@example.com", "Laura Santana", key);
 
             IdempotencyStore racingStore = new IdempotencyStore() {
                 private final AtomicInteger calls = new AtomicInteger(0);
@@ -341,7 +365,7 @@ final class IdentityUseCasesTest {
         @Test
         @DisplayName("Autentica una cuenta activa y emite AccessToken sin llamar a verifyDummy")
         void authenticatesActiveAccount() {
-            UserAccount.Active account = registerActiveUser("laura@example.com", "Laura Santana", UUID.randomUUID());
+            ActiveAccount account = registerActiveUser("laura@example.com", "Laura Santana", UUID.randomUUID());
             currentInstant.set(T1);
 
             AuthenticateUser.Result result = authenticateUser.execute(new AuthenticateUser.Command(
@@ -350,7 +374,7 @@ final class IdentityUseCasesTest {
 
             var authenticated = assertInstanceOf(AuthenticateUser.Result.Authenticated.class, result);
             assertEquals(account, authenticated.account());
-            AuthenticateUser.AccessToken token = authenticated.token();
+            AccessToken token = authenticated.token();
             assertEquals("Bearer", token.tokenType());
             assertEquals(28800L, token.expiresInSeconds());
             assertTrue(token.accessToken().contains(account.userId().value()));
@@ -388,7 +412,7 @@ final class IdentityUseCasesTest {
         @Test
         @DisplayName("Cuenta dada de baja ejecuta verifyDummy y devuelve InvalidCredentials")
         void runsDummyVerificationForDeletedAccount() {
-            UserAccount.Active active = registerActiveUser("laura@example.com", "Laura Santana", UUID.randomUUID());
+            ActiveAccount active = registerActiveUser("laura@example.com", "Laura Santana", UUID.randomUUID());
             currentInstant.set(T1);
             deleteCurrentUser.execute(new DeleteCurrentUser.Command(
                     new Caller.Human(active.userId(), active.roles())));
@@ -399,7 +423,7 @@ final class IdentityUseCasesTest {
             assertInstanceOf(AuthenticateUser.Result.InvalidCredentials.class, afterNormalDelete);
             assertEquals(1, passwordHasher.verifyDummyCalls());
 
-            UserAccount.Deleted staleDeleted = new UserAccount.Deleted(
+            DeletedAccount staleDeleted = new DeletedAccount(
                     new UserId("usr-stale"), RoleSet.of(Role.USER), 2L, T0, T1, T1);
             store.putStaleEmailMapping(new EmailAddress("stale@example.com"), staleDeleted);
 
@@ -418,7 +442,7 @@ final class IdentityUseCasesTest {
         @Test
         @DisplayName("GetCurrentUser distingue cuenta activa, dada de baja, inexistente y token de servicio")
         void getCurrentUserHandlesAllOutcomes() {
-            UserAccount.Active active = registerActiveUser("laura@example.com", "Laura Santana", UUID.randomUUID());
+            ActiveAccount active = registerActiveUser("laura@example.com", "Laura Santana", UUID.randomUUID());
             Caller human = new Caller.Human(active.userId(), active.roles());
             Caller service = new Caller.Service(new ServiceId("svc-incidents"), RoleSet.of(Role.ADMIN));
 
@@ -446,7 +470,7 @@ final class IdentityUseCasesTest {
         @Test
         @DisplayName("DeleteCurrentUser es idempotente, libera el candado de correo y permite re-registro con nuevo userId")
         void softDeleteIsIdempotentAndReleasesEmailForFutureRegistration() {
-            UserAccount.Active first = registerActiveUser("laura@example.com", "Laura Santana", UUID.randomUUID());
+            ActiveAccount first = registerActiveUser("laura@example.com", "Laura Santana", UUID.randomUUID());
             Caller human = new Caller.Human(first.userId(), first.roles());
 
             currentInstant.set(T1);
@@ -461,11 +485,11 @@ final class IdentityUseCasesTest {
                     deleteCurrentUser.execute(new DeleteCurrentUser.Command(human)));
 
             var foundStored = assertInstanceOf(Lookup.Found.class, store.findById(first.userId()));
-            UserAccount.Deleted deleted = assertInstanceOf(UserAccount.Deleted.class, foundStored.value());
+            DeletedAccount deleted = assertInstanceOf(DeletedAccount.class, foundStored.value());
             assertEquals(T1, deleted.deletedAt());
             assertEquals(2L, deleted.version());
 
-            UserAccount.Active reregistered = registerActiveUser(
+            ActiveAccount reregistered = registerActiveUser(
                     "laura@example.com", "Laura Santana", UUID.randomUUID());
             assertNotEquals(first.userId(), reregistered.userId());
             assertEquals(new EmailAddress("laura@example.com"), reregistered.email());
@@ -493,35 +517,14 @@ final class IdentityUseCasesTest {
         @Test
         @DisplayName("DeleteCurrentUser reintenta ante conflicto optimista y lanza IllegalStateException tras 5 intentos")
         void deleteCurrentUserRetriesOptimisticConflictAndThrowsAfterFiveAttempts() {
-            UserAccount.Active active = registerActiveUser("laura@example.com", "Laura Santana", UUID.randomUUID());
+            ActiveAccount active = registerActiveUser("laura@example.com", "Laura Santana", UUID.randomUUID());
             Caller human = new Caller.Human(active.userId(), active.roles());
             AtomicInteger attempts = new AtomicInteger(0);
 
-            UserWriter failOnceWriter = new UserWriter() {
-                @Override
-                public CreateRegistrationOutcome createWithRegistration(
-                        UserAccount.Active account,
-                        UUID idempotencyKey,
-                        IdempotencyStore.IdempotencyRecord idempotencyRecord,
-                        List<EventDispatcher.OutgoingEvent> events) {
-                    return store.createWithRegistration(account, idempotencyKey, idempotencyRecord, events);
-                }
-
-                @Override
-                public CreateSeededOutcome createSeeded(
-                        UserAccount.Active account, List<EventDispatcher.OutgoingEvent> events) {
-                    return store.createSeeded(account, events);
-                }
-
-                @Override
-                public UpdateRolesOutcome updateRoles(
-                        UserAccount.Active updatedAccount, RoleSet previousRoles, long expectedVersion) {
-                    return store.updateRoles(updatedAccount, previousRoles, expectedVersion);
-                }
-
+            UserDeletionWriter failOnceWriter = new UserDeletionWriter() {
                 @Override
                 public DeleteAccountOutcome deleteAccount(
-                        UserAccount.Deleted deletedAccount, EmailAddress releasedEmail, long expectedVersion) {
+                        DeletedAccount deletedAccount, EmailAddress releasedEmail, long expectedVersion) {
                     if (attempts.getAndIncrement() == 0) {
                         return new DeleteAccountOutcome.ConcurrentUpdate();
                     }
@@ -535,33 +538,12 @@ final class IdentityUseCasesTest {
                     retryingDelete.execute(new DeleteCurrentUser.Command(human)));
             assertEquals(2, attempts.get());
 
-            UserAccount.Active second = registerActiveUser("second@example.com", "Second User", UUID.randomUUID());
+            ActiveAccount second = registerActiveUser("second@example.com", "Second User", UUID.randomUUID());
             AtomicInteger alwaysConflictAttempts = new AtomicInteger(0);
-            UserWriter alwaysConflictWriter = new UserWriter() {
-                @Override
-                public CreateRegistrationOutcome createWithRegistration(
-                        UserAccount.Active account,
-                        UUID idempotencyKey,
-                        IdempotencyStore.IdempotencyRecord idempotencyRecord,
-                        List<EventDispatcher.OutgoingEvent> events) {
-                    return store.createWithRegistration(account, idempotencyKey, idempotencyRecord, events);
-                }
-
-                @Override
-                public CreateSeededOutcome createSeeded(
-                        UserAccount.Active account, List<EventDispatcher.OutgoingEvent> events) {
-                    return store.createSeeded(account, events);
-                }
-
-                @Override
-                public UpdateRolesOutcome updateRoles(
-                        UserAccount.Active updatedAccount, RoleSet previousRoles, long expectedVersion) {
-                    return store.updateRoles(updatedAccount, previousRoles, expectedVersion);
-                }
-
+            UserDeletionWriter alwaysConflictWriter = new UserDeletionWriter() {
                 @Override
                 public DeleteAccountOutcome deleteAccount(
-                        UserAccount.Deleted deletedAccount, EmailAddress releasedEmail, long expectedVersion) {
+                        DeletedAccount deletedAccount, EmailAddress releasedEmail, long expectedVersion) {
                     alwaysConflictAttempts.incrementAndGet();
                     return new DeleteAccountOutcome.ConcurrentUpdate();
                 }
@@ -594,10 +576,14 @@ final class IdentityUseCasesTest {
 
             assertInstanceOf(ListUsers.Result.Forbidden.class,
                     listUsers.execute(new ListUsers.Query(
-                            serviceAdmin, Optional.empty(), Optional.empty(), 50, Optional.empty())));
+                            serviceAdmin,
+                            new UserFilter(Optional.empty(), Optional.empty()),
+                            new PageRequest(50, Optional.empty()))));
             assertInstanceOf(ListUsers.Result.Forbidden.class,
                     listUsers.execute(new ListUsers.Query(
-                            regularUser, Optional.empty(), Optional.empty(), 50, Optional.empty())));
+                            regularUser,
+                            new UserFilter(Optional.empty(), Optional.empty()),
+                            new PageRequest(50, Optional.empty()))));
 
             assertInstanceOf(GetUser.Result.Forbidden.class,
                     getUser.execute(new GetUser.Query(serviceAdmin, target)));
@@ -615,9 +601,9 @@ final class IdentityUseCasesTest {
         @Test
         @DisplayName("ListUsers filtra por rol y estado y pagina con cursor usando sus propios tipos")
         void listsUsersWithFiltersAndPagination() {
-            UserAccount.Active u1 = registerActiveUser("u1@example.com", "User One", UUID.randomUUID());
-            UserAccount.Active u2 = registerActiveUser("u2@example.com", "User Two", UUID.randomUUID());
-            UserAccount.Active u3 = registerActiveUser("u3@example.com", "User Three", UUID.randomUUID());
+            ActiveAccount u1 = registerActiveUser("u1@example.com", "User One", UUID.randomUUID());
+            ActiveAccount u2 = registerActiveUser("u2@example.com", "User Two", UUID.randomUUID());
+            ActiveAccount u3 = registerActiveUser("u3@example.com", "User Three", UUID.randomUUID());
 
             currentInstant.set(T1);
             updateUserRoles.execute(new UpdateUserRoles.Command(
@@ -626,19 +612,26 @@ final class IdentityUseCasesTest {
                     new Caller.Human(u3.userId(), u3.roles())));
 
             var page1 = assertInstanceOf(ListUsers.Result.Listed.class, listUsers.execute(
-                    new ListUsers.Query(humanAdmin, Optional.empty(), Optional.empty(), 2, Optional.empty())));
+                    new ListUsers.Query(
+                            humanAdmin,
+                            new UserFilter(Optional.empty(), Optional.empty()),
+                            new PageRequest(2, Optional.empty()))));
             assertEquals(2, page1.page().items().size());
             assertTrue(page1.page().nextCursor().isPresent());
 
             var page2 = assertInstanceOf(ListUsers.Result.Listed.class, listUsers.execute(
                     new ListUsers.Query(
-                            humanAdmin, Optional.empty(), Optional.empty(), 2, page1.page().nextCursor())));
+                            humanAdmin,
+                            new UserFilter(Optional.empty(), Optional.empty()),
+                            new PageRequest(2, page1.page().nextCursor()))));
             assertEquals(1, page2.page().items().size());
             assertTrue(page2.page().nextCursor().isEmpty());
 
             var maintenanceOnly = assertInstanceOf(ListUsers.Result.Listed.class, listUsers.execute(
                     new ListUsers.Query(
-                            humanAdmin, Optional.of(Role.MAINTENANCE), Optional.empty(), 50, Optional.empty())));
+                            humanAdmin,
+                            new UserFilter(Optional.of(Role.MAINTENANCE), Optional.empty()),
+                            new PageRequest(50, Optional.empty()))));
             assertEquals(
                     List.of(u2.userId()),
                     maintenanceOnly.page().items().stream().map(UserAccount::userId).toList());
@@ -646,10 +639,8 @@ final class IdentityUseCasesTest {
             var deletedOnly = assertInstanceOf(ListUsers.Result.Listed.class, listUsers.execute(
                     new ListUsers.Query(
                             humanAdmin,
-                            Optional.empty(),
-                            Optional.of(ListUsers.AccountStateFilter.DELETED),
-                            50,
-                            Optional.empty())));
+                            new UserFilter(Optional.empty(), Optional.of(UserFilter.State.DELETED)),
+                            new PageRequest(50, Optional.empty()))));
             assertEquals(
                     List.of(u3.userId()),
                     deletedOnly.page().items().stream().map(UserAccount::userId).toList());
@@ -657,33 +648,37 @@ final class IdentityUseCasesTest {
             var activeOnly = assertInstanceOf(ListUsers.Result.Listed.class, listUsers.execute(
                     new ListUsers.Query(
                             humanAdmin,
-                            Optional.empty(),
-                            Optional.of(ListUsers.AccountStateFilter.ACTIVE),
-                            50,
-                            Optional.empty())));
+                            new UserFilter(Optional.empty(), Optional.of(UserFilter.State.ACTIVE)),
+                            new PageRequest(50, Optional.empty()))));
             assertEquals(
                     List.of(u1.userId(), u2.userId()),
                     activeOnly.page().items().stream().map(UserAccount::userId).toList());
 
             assertInstanceOf(ListUsers.Result.InvalidCursor.class, listUsers.execute(
                     new ListUsers.Query(
-                            humanAdmin, Optional.empty(), Optional.empty(), 50, Optional.of("not-a-valid-cursor"))));
+                            humanAdmin,
+                            new UserFilter(Optional.empty(), Optional.empty()),
+                            new PageRequest(50, Optional.of("not-a-valid-cursor")))));
 
             assertThrows(IllegalArgumentException.class, () -> new ListUsers.Query(
-                    humanAdmin, Optional.empty(), Optional.empty(), 0, Optional.empty()));
+                    humanAdmin,
+                    new UserFilter(Optional.empty(), Optional.empty()),
+                    new PageRequest(0, Optional.empty())));
             assertThrows(IllegalArgumentException.class, () -> new ListUsers.Query(
-                    humanAdmin, Optional.empty(), Optional.empty(), 201, Optional.empty()));
+                    humanAdmin,
+                    new UserFilter(Optional.empty(), Optional.empty()),
+                    new PageRequest(201, Optional.empty())));
         }
 
         @Test
         @DisplayName("GetUser devuelve cuentas activas y borradas para auditoría o NotFound")
         void getUserReturnsActiveDeletedOrNotFound() {
-            UserAccount.Active active = registerActiveUser("audit@example.com", "Audit User", UUID.randomUUID());
+            ActiveAccount active = registerActiveUser("audit@example.com", "Audit User", UUID.randomUUID());
 
             var foundActive = assertInstanceOf(
                     GetUser.Result.Found.class,
                     getUser.execute(new GetUser.Query(humanAdmin, active.userId())));
-            assertInstanceOf(UserAccount.Active.class, foundActive.account());
+            assertInstanceOf(ActiveAccount.class, foundActive.account());
 
             currentInstant.set(T1);
             deleteCurrentUser.execute(new DeleteCurrentUser.Command(
@@ -692,7 +687,7 @@ final class IdentityUseCasesTest {
             var foundDeleted = assertInstanceOf(
                     GetUser.Result.Found.class,
                     getUser.execute(new GetUser.Query(humanAdmin, active.userId())));
-            assertInstanceOf(UserAccount.Deleted.class, foundDeleted.account());
+            assertInstanceOf(DeletedAccount.class, foundDeleted.account());
 
             assertInstanceOf(
                     GetUser.Result.NotFound.class,
@@ -702,7 +697,7 @@ final class IdentityUseCasesTest {
         @Test
         @DisplayName("UpdateUserRoles actualiza cuenta activa, expone current en InvalidState y detecta conflicto optimista")
         void updateUserRolesHandlesSuccessDeletedAndOptimisticLock() {
-            UserAccount.Active active = registerActiveUser("roles@example.com", "Roles User", UUID.randomUUID());
+            ActiveAccount active = registerActiveUser("roles@example.com", "Roles User", UUID.randomUUID());
 
             currentInstant.set(T1);
             var updated = assertInstanceOf(
@@ -718,32 +713,11 @@ final class IdentityUseCasesTest {
                     updateUserRoles.execute(new UpdateUserRoles.Command(
                             humanAdmin, new UserId("usr-missing"), RoleSet.of(Role.ADMIN))));
 
-            UserWriter staleWriter = new UserWriter() {
-                @Override
-                public CreateRegistrationOutcome createWithRegistration(
-                        UserAccount.Active account,
-                        UUID idempotencyKey,
-                        IdempotencyStore.IdempotencyRecord idempotencyRecord,
-                        List<EventDispatcher.OutgoingEvent> events) {
-                    return store.createWithRegistration(account, idempotencyKey, idempotencyRecord, events);
-                }
-
-                @Override
-                public CreateSeededOutcome createSeeded(
-                        UserAccount.Active account, List<EventDispatcher.OutgoingEvent> events) {
-                    return store.createSeeded(account, events);
-                }
-
+            UserRolesWriter staleWriter = new UserRolesWriter() {
                 @Override
                 public UpdateRolesOutcome updateRoles(
-                        UserAccount.Active updatedAccount, RoleSet previousRoles, long expectedVersion) {
+                        ActiveAccount updatedAccount, RoleSet previousRoles, long expectedVersion) {
                     return store.updateRoles(updatedAccount, previousRoles, expectedVersion - 1L);
-                }
-
-                @Override
-                public DeleteAccountOutcome deleteAccount(
-                        UserAccount.Deleted deletedAccount, EmailAddress releasedEmail, long expectedVersion) {
-                    return store.deleteAccount(deletedAccount, releasedEmail, expectedVersion);
                 }
             };
             UpdateUserRolesUseCase conflictingUpdate = new UpdateUserRolesUseCase(store, staleWriter, clock);
@@ -760,7 +734,7 @@ final class IdentityUseCasesTest {
                     UpdateUserRoles.Result.InvalidState.class,
                     updateUserRoles.execute(new UpdateUserRoles.Command(
                             humanAdmin, active.userId(), RoleSet.of(Role.ADMIN))));
-            UserAccount.Deleted current = assertInstanceOf(UserAccount.Deleted.class, invalidState.current());
+            DeletedAccount current = assertInstanceOf(DeletedAccount.class, invalidState.current());
             assertEquals(active.userId(), current.userId());
             assertEquals(T2, current.deletedAt());
             assertEquals(UserAccount.Action.UPDATE_ROLES, invalidState.action());
@@ -770,8 +744,8 @@ final class IdentityUseCasesTest {
         @Test
         @DisplayName("Impide degradar o eliminar al último administrador humano activo y lo permite si existe otro")
         void protectsLastActiveHumanAdminOnRoleDemotionAndSelfDelete() {
-            UserAccount.Active first = registerActiveUser("admin1@example.com", "Admin One", UUID.randomUUID());
-            UserAccount.Active second = registerActiveUser("admin2@example.com", "Admin Two", UUID.randomUUID());
+            ActiveAccount first = registerActiveUser("admin1@example.com", "Admin One", UUID.randomUUID());
+            ActiveAccount second = registerActiveUser("admin2@example.com", "Admin Two", UUID.randomUUID());
 
             assertInstanceOf(UpdateUserRoles.Result.Updated.class, updateUserRoles.execute(
                     new UpdateUserRoles.Command(humanAdmin, first.userId(), RoleSet.of(Role.USER, Role.ADMIN))));

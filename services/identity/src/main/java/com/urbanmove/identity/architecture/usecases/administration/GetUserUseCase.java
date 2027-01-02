@@ -1,10 +1,9 @@
 package com.urbanmove.identity.architecture.usecases.administration;
 
-import com.urbanmove.identity.architecture.model.account.UserAccount;
+import com.urbanmove.identity.architecture.model.account.lifecycle.UserAccount;
 import com.urbanmove.identity.architecture.ports.in.administration.GetUser;
 import com.urbanmove.identity.architecture.ports.out.Lookup;
 import com.urbanmove.identity.architecture.ports.out.persistence.UserReader;
-
 import java.util.Objects;
 
 /** Caso de uso: consultar cualquier cuenta por identificador solo para administradores humanos. */
@@ -22,8 +21,8 @@ public final class GetUserUseCase implements GetUser {
             return new Result.Forbidden();
         }
         return switch (userReader.findById(query.userId())) {
-            case Lookup.Found<UserAccount>(UserAccount account) -> new Result.Found(account);
-            case Lookup.NotFound<UserAccount> missing -> new Result.NotFound();
+            case Lookup.Found<UserAccount>(var account) -> new Result.Found(account);
+            case Lookup.NotFound<UserAccount> _ -> new Result.NotFound();
         };
     }
 }

@@ -47,7 +47,7 @@ Reglas de dependencia:
 4. `usecases` depende de `model`, `ports/in` (los implementa) y `ports/out` (los usa).
 5. `infrastructure` puede depender de `architecture`. Nunca al revés.
 6. `infrastructure/in` no importa `infrastructure/out`, `infrastructure/health` ni `infrastructure/config`; `infrastructure/out` no importa `infrastructure/in`, `infrastructure/health` ni `infrastructure/config`; **ningún paquete fuera de `infrastructure/config` (incluidos los paquetes técnicos `aws/`, `logging/`, `security/`, `http/` y `health/`) importa `infrastructure/config`** (grafo estrictamente acíclico: solo `infrastructure/config` cablea todo). Las utilidades técnicas compartidas por `in`, `out` o `config` viven directamente bajo `infrastructure/<técnico>/` (fuera de `in/` y `out/`) para mantener tanto el aislamiento `in ↛ out` como el espejo 1-a-1 `ports/out ↔ infrastructure/out`.
-   - *Excepción explícita del patrón outbox ([ADR-005](ADR-005-dynamodb-y-outbox.md)):* la clase que arma la transacción (`out/persistence/DynamoUserWriter` en `identity`, `out/persistence/transaction/TransactionItems` en `reservations` y `out/persistence/DynamoRideWriter` en `rides`) recibe `out/events/EventEnvelopes` por constructor para serializar el ítem `OUTBOX#` dentro de la misma `TransactWriteItems`, y el relé (`out/events/SnsOutboxPublisher`) usa las constantes de partición/claves de `out/persistence/<Servicio>Table` (`IdentityTable`, `ReservationsTable`, `RidesTable`) para consultar y borrar los ítems `OUTBOX#`; no sienta precedente para acoplar adaptadores de `out/` entre sí.
+   - *Excepción explícita del patrón outbox ([ADR-005](ADR-005-dynamodb-y-outbox.md)):* la clase que arma la transacción (`out/persistence/transaction/TransactionItems` en `identity` y `reservations`, y `out/persistence/DynamoRideWriter` en `rides`) recibe `out/events/EventEnvelopes` por constructor para serializar el ítem `OUTBOX#` dentro de la misma `TransactWriteItems`, y el relé (`out/events/SnsOutboxPublisher`) usa las constantes de partición/claves de `out/persistence/<Servicio>Table` (`IdentityTable`, `ReservationsTable`, `RidesTable`) para consultar y borrar los ítems `OUTBOX#`; no sienta precedente para acoplar adaptadores de `out/` entre sí.
    - *Punto de entrada de AWS Lambda (`reservation-expiration`):* sin ninguna excepción a la regla 6. El punto de entrada mínimo (`ReservationExpirationHandler`, `RequestHandler<ScheduledEvent, Map<String, Object>>`) vive en `infrastructure/config/` —análogo a `<Servicio>Application`—, mantiene el *lazy singleton* `Shared.INSTANCE` (`AGENTS.md` §5.1) y delega inmediatamente en el adaptador primario puro `infrastructure/in/lambda/ExpirationEventAdapter`, que no importa `infrastructure/config/`.
 
 ### D2 · Subcarpetas por concepto, no por número de ficheros
@@ -65,25 +65,57 @@ Las mismas reglas se aplican dentro de una carpeta ya creada: si reúne varios c
 ```text
 architecture/
 ├── model/
-│   ├── account/          UserAccount (Active | Deleted, Action, Registered), UserId, FullName, DomainEvent (UserRegistered)
+│   ├── account/          UserId, FullName, UserFilter, PageRequest
+│   │   └── lifecycle/    UserAccount (ActiveAccount | DeletedAccount), AccountChange, DomainEvent (UserRegistered)
 │   ├── credential/       EmailAddress, RawPassword, NewPassword, PasswordHash
-│   ├── access/           Role, RoleSet, Caller (Human | Service), ServiceId
+│   ├── access/           Role, RoleSet, ParseRolesResult, Caller (Human | Service), ServiceId
+│   ├── IdFormat.java
 │   ├── ParseResult.java
 │   └── TransitionResult.java
 ├── ports/
 │   ├── in/
 │   │   ├── account/          RegisterUser, GetCurrentUser, DeleteCurrentUser
-│   │   ├── authentication/   AuthenticateUser
+│   │   ├── authentication/   AuthenticateUser, AccessToken
 │   │   ├── administration/   ListUsers, GetUser, UpdateUserRoles
 │   │   └── seeding/          SeedUsers
 │   └── out/
 │       ├── Lookup.java
-│       ├── persistence/      UserReader, UserWriter, IdempotencyStore
+│       ├── persistence/      UserReader, IdempotencyStore
+│       │   └── writing/      UserRegistrationWriter, UserRolesWriter, UserDeletionWriter, SeedUserWriter
 │       ├── security/         PasswordHasher, TokenIssuer
 │       ├── events/           EventDispatcher
 │       └── seeding/          UserSeedSource
-└── usecases/             account/, authentication/, administration/, seeding/   (las mismas carpetas que ports/in)
+└── usecases/             IdempotencyCheck, IdempotentRequest, OutgoingEvents
+    └── …                 account/, authentication/, administration/, seeding/   (las mismas carpetas que ports/in)
+
+infrastructure/
+├── in/
+│   └── http/             IdentityHttpApi, IdentityRoutes
+│       ├── access/       HttpRole, TokenVerifier, RequestAttributes
+│       ├── answer/       ApiProblem, UserAccountResponse, UserAccountPageResponse, LoginResponse
+│       ├── endpoint/     RegisterUserHandler, AuthenticateUserHandler, GetCurrentUserHandler,
+│       │                 DeleteCurrentUserHandler, ListUsersHandler, GetUserHandler, UpdateUserRolesHandler
+│       └── parsing/      RequestParser, QueryParser, JsonBody, FieldErrors
+├── out/                  security/, events/, seeding/                       # espejo 1-a-1 de ports/out
+│   └── persistence/      IdentityTable, DynamoUserReader, DynamoIdempotencyStore
+│       ├── item/         UserItems, AttributeValues
+│       ├── listing/      UserListing, UserCursor
+│       ├── transaction/  TransactionItems, TransactionRetrier
+│       └── writing/      DynamoUserRegistrationWriter, DynamoUserRolesWriter, DynamoUserDeletionWriter,
+│                         DynamoSeedUserWriter
+├── health/               HealthCheck, ProbeResult, HealthCheckHandler
+│   └── probe/            DynamoDbHealthCheck (crítico), SnsHealthCheck
+├── aws/                  AwsClients, StartupWait
+├── logging/              JsonLogEncoder
+├── security/             JwtSecretPolicy
+└── config/               ServiceConfig, AwsResources, OpenedResources, Persistence, IdentityApplication
 ```
+
+Hay un puerto de escritura por operación (alta, cambio de roles, baja y siembra) porque cada una la usa un solo caso de uso y es una transacción distinta. Cada adaptador de `writing/` declara las posiciones de sus propios ítems para leer los motivos de cancelación. `TokenIssuer` devuelve el `AccessToken` de `ports/in/authentication`: es el mismo dato, con una sola redacción en `toString`.
+
+La huella de `Idempotency-Key` es el SHA-256 de `longitud:valor|longitud:valor` (correo y nombre, nunca la contraseña), a diferencia de `reservations` y `rides`. Un test fija su valor exacto para que las claves ya guardadas se sigan reconociendo.
+
+El código se parece al de `reservations`, pero tres piezas se comportan distinto a propósito: `TransactionRetrier` reintenta un `TransactionConflict` aunque además falle una condición, `TokenVerifier` no exige `iat` y `JsonBody` no es un `record`, para que su `toString` no muestre la contraseña del cuerpo.
 
 **`profiles`:**
 
@@ -176,7 +208,7 @@ infrastructure/
 
 Hay un puerto de escritura por motivo de cambio: crear y cancelar (`ReservationWriter`), caducar (`ExpirationWriter`) y aplicar eventos de viaje (`RideEventWriter`). Cada uno tiene su adaptador en `out/persistence`.
 
-En HTTP hay un handler por puerto de entrada, en lugar de un único `ReservationHandlers` con los seis casos de uso. `ReservationRoutes` solo asocia cada URL con su handler y sus roles; la autenticación y los errores siguen en `ReservationsHttpApi`, y `RequestAttributes` guarda y lee quién llama y el `correlationId`. Es una alternativa a agrupar en `*ActionHandlers` / `*QueryHandlers` para cuando un grupo sigue siendo grande; `rides` mantiene `RideHandlers`.
+En HTTP hay un handler por puerto de entrada, en lugar de un único `ReservationHandlers` con los seis casos de uso. `ReservationRoutes` solo asocia cada URL con su handler y sus roles; la autenticación y los errores siguen en `ReservationsHttpApi`, y `RequestAttributes` guarda y lee quién llama y el `correlationId`. Es una alternativa a agrupar en `*ActionHandlers` / `*QueryHandlers` para cuando un grupo sigue siendo grande; `identity` también la usa y `rides` mantiene `RideHandlers`.
 
 La huella de `Idempotency-Key` es el texto `campo:campo:…` que se guarda en DynamoDB, sin SHA-256 y con `:` en lugar del `|` de `rides`, para que las claves ya guardadas se sigan reconociendo.
 
@@ -323,33 +355,33 @@ Los nombres de carpeta son decisiones de diseño y se eligen con el mismo cuidad
 El agregado **es** su máquina de estados. Cada estado es un `record` que solo tiene los campos que le corresponden e implementa las transiciones que admite:
 
 ```java
-public sealed interface UserAccount permits UserAccount.Active, UserAccount.Deleted {
-    TransitionResult<Active, Action> replaceRoles(RoleSet newRoles, Instant now);
-    TransitionResult<Deleted, Action> delete(Instant now);
-
-    record Active(UserId userId, EmailAddress email, PasswordHash passwordHash, RoleSet roles,
-                  long version, Instant createdAt, Instant updatedAt) implements UserAccount { … }
-
-    record Deleted(UserId userId, RoleSet roles, long version,
-                   Instant createdAt, Instant updatedAt, Instant deletedAt) implements UserAccount { … }
+public sealed interface UserAccount permits ActiveAccount, DeletedAccount {
+    TransitionResult<ActiveAccount, Action> replaceRoles(RoleSet newRoles, Instant now);
+    TransitionResult<DeletedAccount, Action> delete(Instant now);
 }
+
+public record ActiveAccount(UserId userId, EmailAddress email, PasswordHash passwordHash, RoleSet roles,
+                            long version, Instant createdAt, Instant updatedAt) implements UserAccount { … }
+
+public record DeletedAccount(UserId userId, RoleSet roles, long version,
+                             Instant createdAt, Instant updatedAt, Instant deletedAt) implements UserAccount { … }
 ```
 
-- **Desaparecen** el `enum Status` de `model`, los `Optional` de los campos que dependen del estado, el `switch` de coherencia del constructor y las clases `UserAccountState` y `ProfileState`. `Deleted` no tiene campos de datos personales (PII), así que no puede contenerlos.
+- **Desaparecen** el `enum Status` de `model`, los `Optional` de los campos que dependen del estado, el `switch` de coherencia del constructor y las clases `UserAccountState` y `ProfileState`. `DeletedAccount` no tiene campos de datos personales (PII), así que no puede contenerlos.
 - **`Action` se mantiene** (`UPDATE_ROLES`, `DELETE_ACCOUNT`, `UPDATE_PROFILE`, `DELETE_PROFILE`), porque la respuesta 409 necesita saber qué se rechazó.
 - **Las invariantes de valor se quedan** en el constructor compacto: `version >= 1`, `!updatedAt.isBefore(createdAt)` y `!deletedAt.isBefore(createdAt)`. Son reglas de dominio, no comprobaciones defensivas.
 - **Métodos de fábrica con nombre de negocio:**
-  - `UserAccount.register(...)` devuelve `Registered(Active, List<DomainEvent>)`.
+  - `ActiveAccount.register(...)` devuelve `AccountChange(ActiveAccount, List<DomainEvent>)`.
   - `Profile.fromRegistration(...)` devuelve un `Profile.Active`.
   - `Profile.tombstone(userId, now)` devuelve un `Profile.Deleted` y cubre la baja que llega antes que `UserRegistered`.
 - **Bloqueo optimista unificado:** `long version`, empezando en **1**, en los dos servicios. Coincide con `profiles.yaml` (`version`, `minimum: 1`). Sustituye al `rowVersion` (que empezaba en 0) de `identity`.
-- **El estado en el contrato HTTP** (`"ACTIVE"` / `"DELETED"`) lo obtiene `infrastructure` con un `switch` exhaustivo sobre el tipo. El filtro `GET /users?status=` se expresa en el puerto como `enum StateFilter { ACTIVE, DELETED }`, anidado en `UserReader`.
+- **El estado en el contrato HTTP** (`"ACTIVE"` / `"DELETED"`) lo obtiene `infrastructure` con un `switch` exhaustivo sobre el tipo. El filtro `GET /users?status=` se expresa como `UserFilter.State { ACTIVE, DELETED }`, en `model/account`.
 
 **Dónde va cada subtipo** (sustituye, en lo que difiera, a los ejemplos anidados de D3 y D7; las reglas completas están en [`convenciones.md`](../convenciones.md) §4.1):
 
 - Si ningún subtipo tiene cuerpo (`TransitionResult`, los `Result` de los puertos), van anidados en la interfaz.
 - Si alguno tiene métodos, constantes o constructor compacto, todos van en ficheros propios y la familia en su subcarpeta. Los estados de un agregado quedan así uno por fichero.
-- Se aplica a `incidents`, `rides` y `reservations`. `identity` y `profiles` conservan los subtipos anidados hasta que se refactoricen.
+- Se aplica a `incidents`, `rides`, `reservations` e `identity`. `profiles` conserva los subtipos anidados hasta que se refactorice.
 
 ### D4 · Transición ilegal: se devuelve un resultado, no se lanza una excepción (provisional)
 
@@ -363,7 +395,7 @@ Las transiciones devuelven `TransitionResult<T, A> = Transitioned(T value) | Rej
 
 - **Todos los value objects son `record`.** Una clase con constructor `private` obligaría a escribir a mano `equals`, `hashCode` y `toString` en unos 15 tipos. `RawPassword` y `NewPassword` sobrescriben `toString` para no mostrar la contraseña.
 - **Una sola función de validación por value object.** La llaman tanto el constructor compacto (que lanza una excepción si falla) como `parse` (que devuelve un resultado). Las reglas nunca se duplican.
-- **`parse(raw)` no recibe `field`.** Devuelve `ParseResult<T> = Valid(T value) | Invalid(String reason)`. Para colecciones, `RoleSet.parse(List<String>)` devuelve sus errores como `ItemError(int index, String reason)`. El adaptador HTTP (`infrastructure/in/http/RequestParser`) construye la ruta (`"roles[" + i + "]"`) y acumula todos los errores para la respuesta RFC 7807.
+- **`parse(raw)` no recibe `field`.** Devuelve `ParseResult<T> = Valid(T value) | Invalid(String reason)`. Para colecciones, `RoleSet.parse(List<String>)` devuelve sus errores como `ParseRolesResult.ItemError(int index, String reason)`. El adaptador HTTP (`infrastructure/in/http/parsing/RequestParser`) construye la ruta (`"roles[" + i + "]"`) y acumula todos los errores para la respuesta RFC 7807.
 - **Contraseñas: dos tipos, dos políticas**, para que el compilador garantice la política de registro:
   - `RawPassword`: 1..128 caracteres. Para el login (`AuthenticateUser`).
   - `NewPassword`: 8..128 caracteres. Para el registro y la siembra (`RegisterUser.Command`, `SeedUsers`, `PasswordHasher.hash(NewPassword)`).

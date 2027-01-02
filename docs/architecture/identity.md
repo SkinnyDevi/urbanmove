@@ -13,7 +13,7 @@ Gestiona las cuentas de acceso de UrbanMove, verifica credenciales con **PBKDF2-
 ```mermaid
 sequenceDiagram
     participant C as Cliente (user-app)
-    participant API as IdentityHttpApi + AuthHandlers
+    participant API as IdentityHttpApi + RegisterUserHandler
     participant UC as RegisterUserUseCase
     participant DDB as DynamoDB urbanmove-identity
     participant PUB as SnsOutboxPublisher
@@ -32,7 +32,7 @@ sequenceDiagram
             UC-->>API: IdempotencyKeyReused -> 409 /problems/idempotency-key-reused
         end
     else Registro nuevo
-        UC->>UC: PBKDF2-HMAC-SHA512(password) + UserAccount.register()
+        UC->>UC: PBKDF2-HMAC-SHA512(password) + ActiveAccount.register()
         UC->>DDB: TransactWriteItems (USER#, EMAIL#, IDEMPOTENCY# + TTL 24h, OUTBOX#)
         alt Éxito atómico
             DDB-->>UC: OK
@@ -54,7 +54,7 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
     participant C as Cliente
-    participant API as IdentityHttpApi + AuthHandlers
+    participant API as IdentityHttpApi + AuthenticateUserHandler
     participant UC as AuthenticateUserUseCase
     participant DDB as DynamoDB urbanmove-identity
     participant SEC as Pbkdf2PasswordHasher + NimbusTokenIssuer
@@ -81,7 +81,7 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
     participant C as Cliente (user-app)
-    participant API as IdentityHttpApi + AuthHandlers
+    participant API as IdentityHttpApi + DeleteCurrentUserHandler
     participant UC as DeleteCurrentUserUseCase
     participant DDB as DynamoDB urbanmove-identity
 
@@ -104,7 +104,7 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
     participant A as Admin (humano)
-    participant API as IdentityHttpApi + UserAdminHandlers
+    participant API as IdentityHttpApi + UpdateUserRolesHandler
     participant UC as UpdateUserRolesUseCase
     participant DDB as DynamoDB urbanmove-identity
 
@@ -151,7 +151,7 @@ Todos los errores se devuelven en formato **RFC 7807** (`application/problem+jso
 
 > **Huella de idempotencia del registro:** El `fingerprint` guardado en `IDEMPOTENCY#<uuid>` se calcula como SHA-256 de `email` + `fullName` y excluye deliberadamente la contraseña en texto plano para no persistir ni derivar material dependiente de la contraseña fuera de `USER#`. Repetir el registro con la misma `Idempotency-Key`, mismo `email` y mismo `fullName` devuelve `200 OK` con la cuenta original sin modificar su hash.
 
-> **Higiene de secretos y logs:** Nunca se registran cuerpos de petición, contraseñas en claro, hashes ni tokens JWT. `ServiceConfig.toString()`, `NewPassword.toString()`, `RawPassword.toString()`, `PasswordHash.toString()` y `IssuedToken`/`LoginResponse.toString()` redactan siempre los valores sensibles.
+> **Higiene de secretos y logs:** Nunca se registran cuerpos de petición, contraseñas en claro, hashes ni tokens JWT. `ServiceConfig.toString()`, `NewPassword.toString()`, `RawPassword.toString()`, `PasswordHash.toString()` y `AccessToken`/`LoginResponse.toString()` redactan siempre los valores sensibles.
 
 ---
 
@@ -168,7 +168,7 @@ Tabla única en modo `PAY_PER_REQUEST` con clave de partición `pk` (`S`), índi
 | Outbox | `OUTBOX#<eventId>` | `OUTBOX` | `<occurredAtIsoUtcMs>#<eventId>` (p. ej. `2026-11-15T10:30:00.000Z#<uuid>`) | — | `eventId`, `eventType`, `correlationId`, `envelope` (JSON `UserRegistered`). Se borra al confirmar `sns:Publish`; el relé consulta `gsi1` cada 5 s. |
 | Contador de admins activos | `META#ACTIVE_ADMINS` | — | — | — | `activeAdminCount` (`N`). Actualizado atómicamente en `TransactWriteItems` al crear/sembrar cuentas con `admin`, añadir/retirar el rol `admin` (`ConditionExpression: activeAdminCount > :one`) o dar de baja cuentas `[user, admin]`. |
 
-> **Contención transaccional (`TransactionConflict`):** `DynamoUserWriter.executeTransaction` reintenta hasta 3 veces con *jitter* (20–100 ms) y log `WARN` cuando DynamoDB cancela una transacción por `TransactionConflict`. Si se agotan los reintentos bajo contención extrema, la excepción llega al manejador global y devuelve `500 /problems/internal`; el cliente puede reintentar de forma segura con la misma `Idempotency-Key`.
+> **Contención transaccional (`TransactionConflict`):** `TransactionRetrier` reintenta hasta 3 veces con *jitter* (20–100 ms) y log `WARN` cuando DynamoDB cancela una transacción por `TransactionConflict`. Si se agotan los reintentos bajo contención extrema, la excepción llega al manejador global y devuelve `500 /problems/internal`; el cliente puede reintentar de forma segura con la misma `Idempotency-Key`.
 
 ---
 
@@ -176,13 +176,13 @@ Tabla única en modo `PAY_PER_REQUEST` con clave de partición `pk` (`S`), índi
 
 | Zona / Paquete | Ficheros | Responsabilidad |
 |---|---|---|
-| `architecture/model/` | `account/`, `credential/`, `access/`, `ParseResult`, `TransitionResult` | Agregado sellado `UserAccount` (`Active \| Deleted`), VOs con validación única y `Caller` (`Human \| Service`). Cero dependencias técnicas. |
+| `architecture/model/` | `account/` (con `lifecycle/`), `credential/`, `access/`, `IdFormat`, `ParseResult`, `TransitionResult` | Agregado sellado `UserAccount` (`ActiveAccount \| DeletedAccount`), VOs con validación única y `Caller` (`Human \| Service`). Cero dependencias técnicas. |
 | `architecture/ports/{in,out}/` | `in/{account,authentication,administration,seeding}` y `out/{persistence,security,events,seeding}` | Contratos de entrada y puertos segregados de salida (`Lookup` sellado, sin `Optional`). |
-| `architecture/usecases/` | `account/`, `authentication/`, `administration/`, `seeding/` | Orquestación de negocio; `DeleteCurrentUserUseCase` reintenta hasta 5 veces conflictos optimistas. |
-| `infrastructure/in/http/` | `IdentityHttpApi`, `HttpRole`, `AuthHandlers`, `UserAdminHandlers`, `TokenVerifier`, `RequestParser`, `AuthResponses`, `ApiProblem` | Adaptador HTTP Javalin 7, validación acumulada, restricción `HUMAN_ADMIN`/`HUMAN_USER` en `beforeMatched` (`403` antes de `400`) y verificación JWT (sin importar `infrastructure/out`, `health` ni `config`). |
+| `architecture/usecases/` | `account/`, `authentication/`, `administration/`, `seeding/`, `IdempotencyCheck`, `IdempotentRequest`, `OutgoingEvents` | Orquestación de negocio; `DeleteCurrentUserUseCase` reintenta hasta 5 veces conflictos optimistas. |
+| `infrastructure/in/http/` | `IdentityHttpApi`, `IdentityRoutes`, `access/`, `answer/`, `endpoint/` (un handler por puerto de entrada), `parsing/` | Adaptador HTTP Javalin 7, validación acumulada, restricción `HUMAN_ADMIN`/`HUMAN_USER` en `beforeMatched` (`403` antes de `400`) y verificación JWT (sin importar `infrastructure/out`, `health` ni `config`). |
 | `infrastructure/out/` | `persistence/`, `security/`, `events/`, `seeding/` | Espejo 1-a-1 de `ports/out`: DynamoDB, `Pbkdf2PasswordHasher` (PBKDF2-HMAC-SHA512), `NimbusTokenIssuer`, `EventEnvelopes` + `SnsOutboxPublisher`, `JsonUserSeedSource`. |
-| `infrastructure/health/` | `HealthCheck`, `ProbeResult`, `DynamoDbHealthCheck`, `SnsHealthCheck`, `HealthCheckHandler` | Sondas ejecutadas en paralelo con timeout individual y total acotado ($\le 2\text{ s}$, por debajo del `HEALTHCHECK` de 3 s, ADR-008 D8). |
-| `infrastructure/{aws,logging,security,config}/` | `AwsClients`, `StartupWait`, `JsonLogEncoder`, `JwtSecretPolicy`, `ServiceConfig`, `IdentityApplication` | Clientes AWS con timeouts (`2 s`/`3 s`), backoff al arranque, logs JSON, política común `JwtSecretPolicy` ($\ge 32$ chars/bytes) y raíz de composición manual. |
+| `infrastructure/health/` | `HealthCheck`, `ProbeResult`, `HealthCheckHandler`, `probe/` (`DynamoDbHealthCheck`, `SnsHealthCheck`) | Sondas ejecutadas en paralelo con timeout individual y total acotado ($\le 2\text{ s}$, por debajo del `HEALTHCHECK` de 3 s, ADR-008 D8). |
+| `infrastructure/{aws,logging,security,config}/` | `AwsClients`, `StartupWait`, `JsonLogEncoder`, `JwtSecretPolicy`, `ServiceConfig`, `AwsResources`, `OpenedResources`, `Persistence`, `IdentityApplication` | Clientes AWS con timeouts (`2 s`/`3 s`), backoff al arranque, logs JSON, política común `JwtSecretPolicy` ($\ge 32$ chars/bytes) y raíz de composición manual. |
 | Recursos y contenedor | `Dockerfile`, `resources/logback.xml`, `resources/seed/users.json` | Imagen multi-etapa `eclipse-temurin:25-jre-alpine`, usuario no root `app`, `HEALTHCHECK` y semilla sin contraseñas. |
 
 ---

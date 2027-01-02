@@ -52,7 +52,7 @@ public final class Pbkdf2PasswordHasher implements PasswordHasher {
         int parsedIterations;
         try {
             parsedIterations = Integer.parseInt(parts[1]);
-        } catch (NumberFormatException e) {
+        } catch (NumberFormatException _) {
             return false;
         }
         if (parsedIterations < MIN_ITERATIONS) {
@@ -64,7 +64,7 @@ public final class Pbkdf2PasswordHasher implements PasswordHasher {
         try {
             salt = Base64.getDecoder().decode(parts[2]);
             expected = Base64.getDecoder().decode(parts[3]);
-        } catch (IllegalArgumentException e) {
+        } catch (IllegalArgumentException _) {
             return false;
         }
         if (salt.length == 0 || expected.length == 0) {

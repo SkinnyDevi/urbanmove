@@ -25,7 +25,8 @@ import com.urbanmove.identity.infrastructure.out.events.EventEnvelopes;
 import com.urbanmove.identity.infrastructure.out.events.SnsOutboxPublisher;
 import com.urbanmove.identity.infrastructure.out.persistence.DynamoIdempotencyStore;
 import com.urbanmove.identity.infrastructure.out.persistence.DynamoUserReader;
-import com.urbanmove.identity.infrastructure.out.persistence.DynamoUserWriter;
+import com.urbanmove.identity.infrastructure.out.persistence.transaction.TransactionItems;
+import com.urbanmove.identity.infrastructure.out.persistence.writing.DynamoUserRegistrationWriter;
 import com.urbanmove.identity.infrastructure.out.security.Pbkdf2PasswordHasher;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
@@ -504,7 +505,8 @@ class IdentityApiIntegrationTest extends IdentityApiTestSupport {
         try (DynamoDbClient dynamo = AwsClients.dynamoDb(CONFIG.awsRegion(), CONFIG.endpoint(), http);
              SnsClient sns = AwsClients.sns(CONFIG.awsRegion(), CONFIG.endpoint(), http)) {
             DynamoUserReader reader = new DynamoUserReader(dynamo, TABLE);
-            DynamoUserWriter writer = new DynamoUserWriter(dynamo, TABLE, new EventEnvelopes(JSON), Clock.systemUTC());
+            DynamoUserRegistrationWriter writer = new DynamoUserRegistrationWriter(
+                    dynamo, new TransactionItems(TABLE, new EventEnvelopes(JSON), Clock.systemUTC()));
             DynamoIdempotencyStore idempotency = new DynamoIdempotencyStore(dynamo, TABLE);
             String missingTopic = TOPIC_ARN.replace("urbanmove-domain-events", "topic-that-does-not-exist");
             SnsOutboxPublisher brokenBus = new SnsOutboxPublisher(dynamo, sns, TABLE, missingTopic);

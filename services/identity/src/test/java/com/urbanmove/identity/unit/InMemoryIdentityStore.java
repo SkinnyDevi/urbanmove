@@ -2,15 +2,22 @@ package com.urbanmove.identity.unit;
 
 import com.urbanmove.identity.architecture.model.access.Role;
 import com.urbanmove.identity.architecture.model.access.RoleSet;
-import com.urbanmove.identity.architecture.model.account.UserAccount;
+import com.urbanmove.identity.architecture.model.account.PageRequest;
+import com.urbanmove.identity.architecture.model.account.UserFilter;
 import com.urbanmove.identity.architecture.model.account.UserId;
+import com.urbanmove.identity.architecture.model.account.lifecycle.ActiveAccount;
+import com.urbanmove.identity.architecture.model.account.lifecycle.DeletedAccount;
+import com.urbanmove.identity.architecture.model.account.lifecycle.UserAccount;
 import com.urbanmove.identity.architecture.model.credential.EmailAddress;
+import com.urbanmove.identity.architecture.ports.in.administration.ListUsers;
 import com.urbanmove.identity.architecture.ports.out.Lookup;
 import com.urbanmove.identity.architecture.ports.out.events.EventDispatcher;
 import com.urbanmove.identity.architecture.ports.out.persistence.IdempotencyStore;
 import com.urbanmove.identity.architecture.ports.out.persistence.UserReader;
-import com.urbanmove.identity.architecture.ports.out.persistence.UserWriter;
-
+import com.urbanmove.identity.architecture.ports.out.persistence.writing.SeedUserWriter;
+import com.urbanmove.identity.architecture.ports.out.persistence.writing.UserDeletionWriter;
+import com.urbanmove.identity.architecture.ports.out.persistence.writing.UserRegistrationWriter;
+import com.urbanmove.identity.architecture.ports.out.persistence.writing.UserRolesWriter;
 import java.nio.charset.StandardCharsets;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
@@ -25,7 +32,9 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 
 /** Almacén en memoria seguro para hilos que reproduce las invariantes atómicas y paginación de DynamoDB. */
-final class InMemoryIdentityStore implements UserReader, UserWriter, IdempotencyStore {
+final class InMemoryIdentityStore
+        implements UserReader, UserRegistrationWriter, UserRolesWriter, UserDeletionWriter, SeedUserWriter,
+                IdempotencyStore {
 
     private static final DateTimeFormatter TIMESTAMP =
             DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC);
@@ -61,10 +70,10 @@ final class InMemoryIdentityStore implements UserReader, UserWriter, Idempotency
     }
 
     @Override
-    public synchronized ListOutcome list(SearchQuery query) {
+    public synchronized ListOutcome list(UserFilter filter, PageRequest page) {
         String after = null;
-        if (query.cursor().isPresent()) {
-            Optional<String> decoded = tryDecodeCursor(query.cursor().get());
+        if (page.cursor().isPresent()) {
+            Optional<String> decoded = tryDecodeCursor(page.cursor().get());
             if (decoded.isEmpty()) {
                 return new ListOutcome.InvalidCursor();
             }
@@ -73,22 +82,22 @@ final class InMemoryIdentityStore implements UserReader, UserWriter, Idempotency
         String exclusiveAfter = after;
 
         List<UserAccount> filtered = usersById.values().stream()
-                .filter(account -> query.role().map(r -> account.roles().contains(r)).orElse(true))
-                .filter(account -> query.state().map(state -> switch (state) {
-                    case ACTIVE -> account instanceof UserAccount.Active;
-                    case DELETED -> account instanceof UserAccount.Deleted;
+                .filter(account -> filter.role().map(r -> account.roles().contains(r)).orElse(true))
+                .filter(account -> filter.state().map(state -> switch (state) {
+                    case ACTIVE -> account instanceof ActiveAccount;
+                    case DELETED -> account instanceof DeletedAccount;
                 }).orElse(true))
                 .sorted(Comparator.comparing(InMemoryIdentityStore::sortKey))
                 .filter(account -> exclusiveAfter == null
                         || sortKey(account).compareTo(exclusiveAfter) > 0)
                 .toList();
 
-        boolean hasMore = filtered.size() > query.limit();
-        List<UserAccount> pageItems = hasMore ? filtered.subList(0, query.limit()) : filtered;
+        boolean hasMore = filtered.size() > page.limit();
+        List<UserAccount> pageItems = hasMore ? filtered.subList(0, page.limit()) : filtered;
         Optional<String> nextCursor = hasMore
                 ? Optional.of(encodeCursor(sortKey(pageItems.getLast())))
                 : Optional.empty();
-        return new ListOutcome.Listed(new UserPage(pageItems, nextCursor));
+        return new ListOutcome.Listed(new ListUsers.Page(pageItems, nextCursor));
     }
 
     @Override
@@ -102,7 +111,7 @@ final class InMemoryIdentityStore implements UserReader, UserWriter, Idempotency
 
     @Override
     public synchronized CreateRegistrationOutcome createWithRegistration(
-            UserAccount.Active account,
+            ActiveAccount account,
             UUID idempotencyKey,
             IdempotencyRecord idempotencyRecord,
             List<EventDispatcher.OutgoingEvent> events) {
@@ -124,7 +133,7 @@ final class InMemoryIdentityStore implements UserReader, UserWriter, Idempotency
 
     @Override
     public synchronized CreateSeededOutcome createSeeded(
-            UserAccount.Active account,
+            ActiveAccount account,
             List<EventDispatcher.OutgoingEvent> events) {
         if (usersById.containsKey(account.userId()) || emailLocks.containsKey(account.email())) {
             return new CreateSeededOutcome.AlreadyExists();
@@ -140,12 +149,12 @@ final class InMemoryIdentityStore implements UserReader, UserWriter, Idempotency
 
     @Override
     public synchronized UpdateRolesOutcome updateRoles(
-            UserAccount.Active updatedAccount, RoleSet previousRoles, long expectedVersion) {
+            ActiveAccount updatedAccount, RoleSet previousRoles, long expectedVersion) {
         UserAccount existing = usersById.get(updatedAccount.userId());
         if (existing == null) {
             return new UpdateRolesOutcome.NotFound();
         }
-        if (existing.version() != expectedVersion || !(existing instanceof UserAccount.Active)) {
+        if (existing.version() != expectedVersion || !(existing instanceof ActiveAccount)) {
             return new UpdateRolesOutcome.ConcurrentUpdate();
         }
         boolean hadAdmin = previousRoles.contains(Role.ADMIN);
@@ -164,14 +173,14 @@ final class InMemoryIdentityStore implements UserReader, UserWriter, Idempotency
 
     @Override
     public synchronized DeleteAccountOutcome deleteAccount(
-            UserAccount.Deleted deletedAccount,
+            DeletedAccount deletedAccount,
             EmailAddress releasedEmail,
             long expectedVersion) {
         UserAccount existing = usersById.get(deletedAccount.userId());
         if (existing == null) {
             return new DeleteAccountOutcome.NotFound();
         }
-        if (existing.version() != expectedVersion || !(existing instanceof UserAccount.Active)) {
+        if (existing.version() != expectedVersion || !(existing instanceof ActiveAccount)) {
             return new DeleteAccountOutcome.ConcurrentUpdate();
         }
         if (deletedAccount.roles().contains(Role.ADMIN)) {
@@ -185,7 +194,7 @@ final class InMemoryIdentityStore implements UserReader, UserWriter, Idempotency
         return new DeleteAccountOutcome.Deleted();
     }
 
-    synchronized void putStaleEmailMapping(EmailAddress email, UserAccount.Deleted deletedAccount) {
+    synchronized void putStaleEmailMapping(EmailAddress email, DeletedAccount deletedAccount) {
         usersById.put(deletedAccount.userId(), deletedAccount);
         emailLocks.put(email, deletedAccount.userId());
     }

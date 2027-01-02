@@ -7,36 +7,22 @@ public interface DeleteCurrentUser {
 
     Result execute(Command command);
 
-    /** Comando de baja propia con la identidad del invocador. */
-    record Command(Caller caller) {
-    }
+    record Command(Caller caller) {}
 
     /** Resultado sellado de la baja lógica idempotente de cuenta. */
-    sealed interface Result
-            permits Result.Deleted,
-                    Result.AlreadyDeleted,
-                    Result.NotFound,
-                    Result.Forbidden,
-                    Result.LastAdminCannotBeDeleted {
+    sealed interface Result {
 
-        /** Cuenta dada de baja y candado de correo liberado. */
-        record Deleted() implements Result {
-        }
+        record Deleted() implements Result {}
 
-        /** La cuenta ya estaba dada de baja previamente (operación idempotente). */
-        record AlreadyDeleted() implements Result {
-        }
+        /** Ya estaba dada de baja: la operación es idempotente. */
+        record AlreadyDeleted() implements Result {}
 
-        /** No existe ninguna cuenta para el identificador del invocador. */
-        record NotFound() implements Result {
-        }
+        record NotFound() implements Result {}
 
         /** El invocador no es un usuario humano con rol `user`. */
-        record Forbidden() implements Result {
-        }
+        record Forbidden() implements Result {}
 
-        /** No se puede dar de baja el último administrador humano activo del sistema. */
-        record LastAdminCannotBeDeleted() implements Result {
-        }
+        /** Siempre debe quedar un administrador humano activo. */
+        record LastAdminCannotBeDeleted() implements Result {}
     }
 }

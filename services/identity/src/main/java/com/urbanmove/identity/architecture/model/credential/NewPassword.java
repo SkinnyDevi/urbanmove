@@ -9,16 +9,11 @@ public record NewPassword(String value) {
     public static final int MAX_LENGTH = 128;
 
     public NewPassword {
-        if (validate(value) instanceof ParseResult.Invalid<String> invalid) {
-            throw new IllegalArgumentException("Invalid new password: " + invalid.reason());
-        }
+        validate(value).orThrow("new password");
     }
 
     public static ParseResult<NewPassword> parse(String raw) {
-        return switch (validate(raw)) {
-            case ParseResult.Valid<String> valid -> new ParseResult.Valid<>(new NewPassword(valid.value()));
-            case ParseResult.Invalid<String> invalid -> new ParseResult.Invalid<>(invalid.reason());
-        };
+        return validate(raw).map(NewPassword::new);
     }
 
     @Override
@@ -27,11 +22,7 @@ public record NewPassword(String value) {
     }
 
     private static ParseResult<String> validate(String raw) {
-        if (raw == null) {
-            return new ParseResult.Invalid<>(
-                    "must be between " + MIN_LENGTH + " and " + MAX_LENGTH + " characters");
-        }
-        int length = raw.codePointCount(0, raw.length());
+        int length = raw == null ? 0 : raw.codePointCount(0, raw.length());
         if (length < MIN_LENGTH || length > MAX_LENGTH) {
             return new ParseResult.Invalid<>(
                     "must be between " + MIN_LENGTH + " and " + MAX_LENGTH + " characters");
