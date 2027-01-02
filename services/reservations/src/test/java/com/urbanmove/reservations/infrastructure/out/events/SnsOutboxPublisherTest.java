@@ -145,10 +145,10 @@ final class SnsOutboxPublisherTest {
                 record("query", request);
                 List<Map<String, AttributeValue>> items = List.copyOf(outbox.values());
                 if (request.hasExclusiveStartKey()) {
-                    return QueryResponse.builder().items(items.getLast()).build();
+                    return QueryResponse.builder().items(List.of(items.getLast())).build();
                 }
                 return QueryResponse.builder()
-                        .items(items.getFirst())
+                        .items(List.of(items.getFirst()))
                         .lastEvaluatedKey(Map.of("pk", items.getFirst().get("pk")))
                         .build();
             }
