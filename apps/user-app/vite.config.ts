@@ -13,6 +13,12 @@ const SERVICES: Record<string, number> = {
 };
 
 const CONTRACT_TESTS = 'test/contract/**/*.test.ts';
+const NODE_TESTS = [
+  'test/domain/**/*.test.ts',
+  'test/application/**/*.test.ts',
+  'test/architectureBoundaries.test.ts',
+  'test/infrastructure/!(browser).test.ts',
+];
 
 /** Los tests de contrato leen docs/, que la imagen Docker no ve: solo se ejecutan con `npm run test:contract`. */
 export default defineConfig(({ mode }) => ({
@@ -29,5 +35,23 @@ export default defineConfig(({ mode }) => ({
   test:
     mode === 'contract'
       ? { environment: 'node', include: [CONTRACT_TESTS] }
-      : { environment: 'jsdom', include: ['test/**/*.test.ts'], exclude: [...configDefaults.exclude, CONTRACT_TESTS] },
+      : {
+          projects: [
+            {
+              test: {
+                name: 'node',
+                environment: 'node',
+                include: NODE_TESTS,
+              },
+            },
+            {
+              test: {
+                name: 'jsdom',
+                environment: 'jsdom',
+                include: ['test/**/*.test.ts'],
+                exclude: [...configDefaults.exclude, CONTRACT_TESTS, ...NODE_TESTS],
+              },
+            },
+          ],
+        },
 }));

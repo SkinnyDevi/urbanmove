@@ -1,14 +1,14 @@
 # App de usuario: se compila con Node y se sirve con nginx, que además hace de proxy hacia los servicios.
 #   docker build -t urbanmove-user-app apps/user-app
 
-# --- 1. Compilación (y tests) ---------------------------------------------------
+# --- 1. Compilación -----------------------------------------------------------
 FROM node:26-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY . .
-# Los tests de contrato no van aquí: leen docs/, que queda fuera del contexto. Los ejecuta la CI (apps.yml).
-RUN npm test && npm run build
+# Los tests (unitarios y de contrato) no se ejecutan aquí: los ejecuta la CI (apps.yml).
+RUN npm run build
 
 # --- 2. Ejecución -------------------------------------------------------------
 FROM nginx:1.30-alpine3.24

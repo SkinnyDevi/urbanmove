@@ -28,4 +28,4 @@ HEALTHCHECK --interval=15s --timeout=3s --start-period=60s --retries=3 \
   CMD wget -qO- http://localhost:8080/health > /dev/null || exit 1
 
 # 75 % de la memoria del contenedor para el heap (Fargate: 512 MB, AGENTS.md 8.3)
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "app.jar"]
+ENTRYPOINT ["java", "-XX:+UseCompactObjectHeaders", "-XX:MaxRAMPercentage=75", "-jar", "app.jar"]

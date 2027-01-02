@@ -147,7 +147,7 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 7
       matrix:
         service: ${{ fromJson(needs.detect.outputs.modules) }}
     steps:
