@@ -77,7 +77,7 @@ docker compose exec localstack awslocal logs filter-log-events --log-group-name 
 
 - `aws_s3_bucket` `urbanmove-datalake` con `force_destroy = true` (`AGENTS.md` 8.4).
 - `aws_dynamodb_table` `urbanmove-analytics-dedup` con `billing_mode = "PAY_PER_REQUEST"`, clave hash `pk` (`S`) y TTL en `expiresAt`.
-- `aws_lambda_function` con `runtime = "java21"`, `handler = "com.urbanmove.analyticsingestion.interfaces.AnalyticsIngestionHandler::handleRequest"`, `memory_size = 256`, `timeout = 30` y `role = data.aws_iam_role.lab_role.arn`.
+- `aws_lambda_function` con `runtime = "java25"`, `handler = "com.urbanmove.analyticsingestion.interfaces.AnalyticsIngestionHandler::handleRequest"`, `memory_size = 256`, `timeout = 30` y `role = data.aws_iam_role.lab_role.arn`.
 - Variables `DATALAKE_BUCKET = "urbanmove-datalake"` y `DEDUP_TABLE = "urbanmove-analytics-dedup"` (sin `AWS_ENDPOINT_URL` en AWS).
 - `aws_lambda_event_source_mapping` desde `analytics-ingestion-queue` con `batch_size = 10` y `function_response_types = ["ReportBatchItemFailures"]`.
 

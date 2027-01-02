@@ -10,6 +10,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.urbanmove.reservations.architecture.model.ParseResult;
 import com.urbanmove.reservations.architecture.model.reservation.ReservationId;
 import com.urbanmove.reservations.architecture.model.reservation.UserId;
+import com.urbanmove.reservations.architecture.model.vehicle.hold.ActiveHold;
+import com.urbanmove.reservations.architecture.model.vehicle.hold.EmptyHold;
 import java.time.Instant;
 import org.junit.jupiter.api.Test;
 
@@ -52,18 +54,18 @@ final class VehicleModelTest {
     void vehicleHoldProjectsAsEmptyAtAndAfterExpiresAt() {
         VehicleId vehicleId = new VehicleId("veh-0042");
         Instant expiresAt = Instant.parse("2026-11-15T09:15:00.000Z");
-        VehicleHold.Active hold = new VehicleHold.Active(
+        ActiveHold hold = new ActiveHold(
                 vehicleId, new ReservationId("res-0123"), new UserId("usr-0007"), expiresAt);
 
         assertFalse(hold.isExpiredAt(expiresAt.minusMillis(1)));
         assertSame(hold, hold.projectIfExpired(expiresAt.minusMillis(1)));
 
         assertTrue(hold.isExpiredAt(expiresAt));
-        VehicleHold.Empty projectedAtBoundary = assertInstanceOf(
-                VehicleHold.Empty.class, hold.projectIfExpired(expiresAt));
+        EmptyHold projectedAtBoundary = assertInstanceOf(
+                EmptyHold.class, hold.projectIfExpired(expiresAt));
         assertEquals(vehicleId, projectedAtBoundary.vehicleId());
 
-        VehicleHold.Empty empty = new VehicleHold.Empty(vehicleId);
+        EmptyHold empty = new EmptyHold(vehicleId);
         assertSame(empty, empty.projectIfExpired(expiresAt.plusSeconds(60)));
     }
 }

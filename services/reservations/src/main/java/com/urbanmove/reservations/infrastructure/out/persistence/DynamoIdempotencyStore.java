@@ -1,8 +1,8 @@
 package com.urbanmove.reservations.infrastructure.out.persistence;
 
-import static com.urbanmove.reservations.infrastructure.out.persistence.ReservationItems.requiredString;
-import static com.urbanmove.reservations.infrastructure.out.persistence.ReservationItems.s;
 import static com.urbanmove.reservations.infrastructure.out.persistence.ReservationsTable.PK;
+import static com.urbanmove.reservations.infrastructure.out.persistence.item.AttributeValues.requiredString;
+import static com.urbanmove.reservations.infrastructure.out.persistence.item.AttributeValues.s;
 
 import com.urbanmove.reservations.architecture.model.reservation.ReservationId;
 import com.urbanmove.reservations.architecture.ports.out.Lookup;

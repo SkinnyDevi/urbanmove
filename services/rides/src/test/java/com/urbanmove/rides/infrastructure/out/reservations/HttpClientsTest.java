@@ -13,7 +13,8 @@ import com.urbanmove.rides.architecture.model.vehicle.VehicleType;
 import com.urbanmove.rides.architecture.ports.out.availability.AvailabilityCatalog;
 import com.urbanmove.rides.architecture.ports.out.reservations.ReservationsCatalog;
 import com.urbanmove.rides.architecture.ports.out.zones.ZonesCatalog;
-import com.urbanmove.rides.infrastructure.http.RequestContext;
+import com.urbanmove.rides.infrastructure.http.client.HttpClientSettings;
+import com.urbanmove.rides.infrastructure.http.context.RequestContext;
 import com.urbanmove.rides.infrastructure.out.availability.HttpAvailabilityCatalog;
 import com.urbanmove.rides.infrastructure.out.zones.HttpZonesCatalog;
 import java.io.IOException;
@@ -85,7 +86,8 @@ final class HttpClientsTest {
             RequestContext ctx = new RequestContext("Bearer test-jwt", "11111111-1111-4111-8111-111111111111");
 
             HttpReservationsCatalog resClient = new HttpReservationsCatalog(
-                    HTTP, JSON, base, Duration.ofSeconds(3), Duration.ofMillis(1), () -> ctx);
+                    new HttpClientSettings(HTTP, Duration.ofSeconds(3), Duration.ofMillis(1), () -> ctx),
+                    JSON, base);
             var hold = assertInstanceOf(
                     ReservationsCatalog.VehicleHoldLookupResult.HeldByRequester.class,
                     resClient.getVehicleHold(new VehicleId("veh-0042")));
@@ -103,7 +105,8 @@ final class HttpClientsTest {
 
             // Availability devuelve RESERVED como Usable
             HttpAvailabilityCatalog avClient = new HttpAvailabilityCatalog(
-                    HTTP, JSON, base, Duration.ofSeconds(3), Duration.ofMillis(1), () -> ctx);
+                    new HttpClientSettings(HTTP, Duration.ofSeconds(3), Duration.ofMillis(1), () -> ctx),
+                    JSON, base);
             var usable = assertInstanceOf(
                     AvailabilityCatalog.VehicleCheckResult.Usable.class,
                     avClient.checkVehicle(new VehicleId("veh-0042")));
@@ -113,7 +116,8 @@ final class HttpClientsTest {
 
             // Zones: 404 sin reintentos; 503 agota los 3 intentos y devuelve Unavailable
             HttpZonesCatalog zonesClient = new HttpZonesCatalog(
-                    HTTP, base, Duration.ofSeconds(3), Duration.ofMillis(1), () -> ctx);
+                    new HttpClientSettings(HTTP, Duration.ofSeconds(3), Duration.ofMillis(1), () -> ctx),
+                    base);
             calls.set(0);
             assertInstanceOf(ZonesCatalog.ZoneLookupResult.NotFound.class, zonesClient.checkZone(new ZoneId("unknown")));
             assertEquals(1, calls.get());

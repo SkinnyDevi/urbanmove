@@ -13,7 +13,7 @@ services:
   # Al arrancar, init-aws.sh crea el tópico SNS y una cola SQS (con su DLQ) por consumidor.
   # Inicializa permisos del volumen maven-cache para el usuario HOST_UID:HOST_GID antes de compilar las Lambdas.
   lambda-build-cache-init:
-    image: alpine:3.21
+    image: alpine:3.24
     command: ["chown", "-R", "${HOST_UID:-1000}:${HOST_GID:-1000}", "/cache"]
     volumes:
       - maven-cache:/cache
@@ -22,13 +22,13 @@ services:
   # Corre con HOST_UID:HOST_GID (defecto 1000:1000) para no dejar target/ propiedad de root.
   # Termina en cuanto acaba; la caché de Maven se guarda en un volumen para que la segunda vez tarde segundos.
   lambda-build:
-    image: maven:3.9-eclipse-temurin-21
+    image: maven:3.9-eclipse-temurin-25
     user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
     working_dir: /build
     environment:
       HOME: /tmp
       MAVEN_CONFIG: /tmp/.m2
-    command: ["mvn", "-q", "-B", "-Dmaven.repo.local=/tmp/.m2/repository", "-DskipTests", "package"]
+    command: ["mvn", "-T", "1C", "-q", "-B", "-Dmaven.repo.local=/tmp/.m2/repository", "-DskipTests", "package"]
     volumes:
       - ./lambdas:/build
       - ./docs/contracts/asyncapi/schemas:/docs/contracts/asyncapi/schemas:ro
@@ -377,6 +377,33 @@ services:
         condition: service_started
     restart: unless-stopped
 
+  incidents:
+    build:
+      context: ./services
+      dockerfile: incidents/Dockerfile
+    environment:
+      AWS_REGION: us-east-1
+      AWS_ENDPOINT_URL: http://localstack:4566
+      # Credenciales ficticias que acepta LocalStack (no son secretos). En ECS se usa el rol LabRole.
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      DYNAMODB_TABLE: urbanmove-incidents
+      DYNAMODB_CREATE_TABLE: "true"      # en AWS la tabla la crea Terraform
+      AVAILABILITY_URL: http://availability:8080   # comprobar el vehículo y obtener su tipo y zona
+      MAINTENANCE_URL: http://maintenance:8080     # abrir la orden en segundo plano (relé)
+      JWT_SECRET: ${JWT_SECRET:?Define JWT_SECRET en .env}
+    ports:
+      - "8095:8080"
+    depends_on:
+      localstack:
+        condition: service_healthy
+      # availability y maintenance no son críticos para arrancar incidents (ADR-008 D8)
+      availability:
+        condition: service_started
+      maintenance:
+        condition: service_started
+    restart: unless-stopped
+
   # Simulador de telemetría para la demo: no arranca con "docker compose up", solo con
   #   docker compose --profile demo up -d telemetry-simulator      (y "docker compose logs -f telemetry-simulator")
   telemetry-simulator:
@@ -404,6 +431,8 @@ services:
     ports:
       - "8090:80"
     depends_on:
+      identity:
+        condition: service_healthy
       maintenance:
         condition: service_healthy
       relocation:
@@ -414,6 +443,34 @@ services:
         condition: service_healthy
       zones:
         condition: service_healthy
+    restart: unless-stopped
+
+  # App de usuario (bloque A): http://localhost:8096
+  # nginx sirve la app y reenvía /api/<servicio>/ a cada servicio, así el navegador no necesita CORS.
+  user-app:
+    build:
+      context: ./apps/user-app
+    ports:
+      - "8096:80"
+    depends_on:
+      # Sin estos no se puede entrar, reservar ni viajar
+      identity:
+        condition: service_healthy
+      zones:
+        condition: service_healthy
+      availability:
+        condition: service_healthy
+      reservations:
+        condition: service_healthy
+      rides:
+        condition: service_healthy
+      # profiles, history e incidents no son críticos para arrancar la app (AGENTS.md 6.4)
+      profiles:
+        condition: service_started
+      history:
+        condition: service_started
+      incidents:
+        condition: service_started
     restart: unless-stopped
 
 networks:

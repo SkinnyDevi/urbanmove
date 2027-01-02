@@ -9,15 +9,16 @@ import com.urbanmove.reservations.architecture.ports.out.events.EventDispatcher;
 import com.urbanmove.reservations.infrastructure.aws.AwsClients;
 import com.urbanmove.reservations.infrastructure.logging.JsonLogEncoder;
 import com.urbanmove.reservations.infrastructure.out.persistence.ReservationsTable;
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
+import software.amazon.awssdk.awscore.AwsRequestOverrideConfiguration;
 import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
@@ -30,6 +31,13 @@ public final class SnsOutboxPublisher implements EventDispatcher {
 
     private static final Logger log = LoggerFactory.getLogger(SnsOutboxPublisher.class);
     private static final int PAGE_SIZE = 25;
+    /** Sin plazo propio: rigen los del cliente AWS. */
+    private static final AwsRequestOverrideConfiguration CLIENT_TIMEOUTS =
+            AwsRequestOverrideConfiguration.builder().build();
+    private static final AwsRequestOverrideConfiguration SWEEP_TIMEOUTS = AwsRequestOverrideConfiguration.builder()
+            .apiCallTimeout(AwsClients.SWEEP_DISPATCH_CALL_TIMEOUT)
+            .apiCallAttemptTimeout(AwsClients.SWEEP_DISPATCH_CALL_TIMEOUT)
+            .build();
 
     private final DynamoDbClient dynamo;
     private final SnsClient sns;
@@ -45,32 +53,20 @@ public final class SnsOutboxPublisher implements EventDispatcher {
 
     @Override
     public void dispatch(List<OutgoingEvent> events) {
-        dispatchInternal(events, null);
+        dispatchInternal(events, CLIENT_TIMEOUTS);
     }
 
     @Override
     public void dispatchBestEffort(List<OutgoingEvent> events) {
-        dispatchInternal(events, AwsClients.SWEEP_DISPATCH_CALL_TIMEOUT);
+        dispatchInternal(events, SWEEP_TIMEOUTS);
     }
 
-    private void dispatchInternal(List<OutgoingEvent> events, Duration perCallTimeout) {
+    private void dispatchInternal(List<OutgoingEvent> events, AwsRequestOverrideConfiguration timeouts) {
         for (OutgoingEvent event : events) {
             try {
-                Map<String, AttributeValue> item = dynamo.getItem(r -> {
-                            r.tableName(table)
-                                    .consistentRead(true)
-                                    .key(Map.of(
-                                            PK,
-                                            AttributeValue.fromS(ReservationsTable.outboxKey(
-                                                    event.eventId().toString()))));
-                            if (perCallTimeout != null) {
-                                r.overrideConfiguration(c -> c.apiCallTimeout(perCallTimeout)
-                                        .apiCallAttemptTimeout(perCallTimeout));
-                            }
-                        })
-                        .item();
+                Map<String, AttributeValue> item = load(event.eventId(), timeouts);
                 if (item != null && !item.isEmpty()) {
-                    publish(item, perCallTimeout);
+                    publish(item, timeouts);
                 }
             } catch (SdkException e) {
                 log.atWarn()
@@ -82,30 +78,40 @@ public final class SnsOutboxPublisher implements EventDispatcher {
         }
     }
 
+    private Map<String, AttributeValue> load(UUID eventId, AwsRequestOverrideConfiguration timeouts) {
+        String key = ReservationsTable.outboxKey(eventId.toString());
+        return dynamo.getItem(r -> r.tableName(table)
+                        .consistentRead(true)
+                        .key(Map.of(PK, AttributeValue.fromS(key)))
+                        .overrideConfiguration(timeouts))
+                .item();
+    }
+
     public int relayPending() {
         int published = 0;
         Map<String, AttributeValue> startKey = null;
         do {
-            Map<String, AttributeValue> from = startKey;
-            QueryResponse response = dynamo.query(r -> r.tableName(table)
-                    .indexName(GSI1)
-                    .keyConditionExpression(GSI1_PK + " = :outbox")
-                    .expressionAttributeValues(Map.of(":outbox", AttributeValue.fromS(OUTBOX_PARTITION)))
-                    .limit(PAGE_SIZE)
-                    .exclusiveStartKey(from));
-            for (Map<String, AttributeValue> item : response.items()) {
-                if (publish(item)) {
+            QueryResponse page = pendingAfter(startKey);
+            for (Map<String, AttributeValue> item : page.items()) {
+                if (publish(item, CLIENT_TIMEOUTS)) {
                     published++;
                 }
             }
-            startKey = response.hasLastEvaluatedKey() && !response.lastEvaluatedKey().isEmpty()
-                    ? response.lastEvaluatedKey()
-                    : null;
-        } while (startKey != null);
+            startKey = page.lastEvaluatedKey();
+        } while (!startKey.isEmpty());
         if (published > 0) {
             log.atInfo().addKeyValue("published", published).log("Pending events relayed");
         }
         return published;
+    }
+
+    private QueryResponse pendingAfter(Map<String, AttributeValue> startKey) {
+        return dynamo.query(r -> r.tableName(table)
+                .indexName(GSI1)
+                .keyConditionExpression(GSI1_PK + " = :outbox")
+                .expressionAttributeValues(Map.of(":outbox", AttributeValue.fromS(OUTBOX_PARTITION)))
+                .limit(PAGE_SIZE)
+                .exclusiveStartKey(startKey));
     }
 
     public void start(ScheduledExecutorService scheduler, int intervalSeconds) {
@@ -121,42 +127,14 @@ public final class SnsOutboxPublisher implements EventDispatcher {
         }, intervalSeconds, intervalSeconds, TimeUnit.SECONDS);
     }
 
-    private boolean publish(Map<String, AttributeValue> item) {
-        return publish(item, null);
-    }
-
-    private boolean publish(Map<String, AttributeValue> item, Duration perCallTimeout) {
+    private boolean publish(Map<String, AttributeValue> item, AwsRequestOverrideConfiguration timeouts) {
         String eventId = item.get("eventId").s();
         String eventType = item.get("eventType").s();
         String envelope = item.get("envelope").s();
-        String previousCorrelation = MDC.get(JsonLogEncoder.CORRELATION_ID);
-        AttributeValue correlationAttr = item.get("correlationId");
-        if (correlationAttr != null && correlationAttr.s() != null && !correlationAttr.s().isBlank()) {
-            MDC.put(JsonLogEncoder.CORRELATION_ID, correlationAttr.s());
-        }
+        String previousCorrelation = bindCorrelation(item.get("correlationId"));
         try {
-            String messageId = sns.publish(r -> {
-                        r.topicArn(topicArn)
-                                .message(envelope)
-                                .messageAttributes(Map.of(
-                                        "eventType",
-                                        MessageAttributeValue.builder()
-                                                .dataType("String")
-                                                .stringValue(eventType)
-                                                .build()));
-                        if (perCallTimeout != null) {
-                            r.overrideConfiguration(c -> c.apiCallTimeout(perCallTimeout)
-                                    .apiCallAttemptTimeout(perCallTimeout));
-                        }
-                    })
-                    .messageId();
-            dynamo.deleteItem(r -> {
-                r.tableName(table).key(Map.of(PK, item.get(PK)));
-                if (perCallTimeout != null) {
-                    r.overrideConfiguration(c -> c.apiCallTimeout(perCallTimeout)
-                            .apiCallAttemptTimeout(perCallTimeout));
-                }
-            });
+            String messageId = send(envelope, eventType, timeouts);
+            delete(item.get(PK), timeouts);
             log.atInfo()
                     .addKeyValue("eventId", eventId)
                     .addKeyValue("eventType", eventType)
@@ -172,11 +150,40 @@ public final class SnsOutboxPublisher implements EventDispatcher {
                     .log("Event not published yet, it will be retried");
             return false;
         } finally {
-            if (previousCorrelation == null) {
-                MDC.remove(JsonLogEncoder.CORRELATION_ID);
-            } else {
-                MDC.put(JsonLogEncoder.CORRELATION_ID, previousCorrelation);
-            }
+            restoreCorrelation(previousCorrelation);
+        }
+    }
+
+    private String send(String envelope, String eventType, AwsRequestOverrideConfiguration timeouts) {
+        MessageAttributeValue type = MessageAttributeValue.builder()
+                .dataType("String")
+                .stringValue(eventType)
+                .build();
+        return sns.publish(r -> r.topicArn(topicArn)
+                        .message(envelope)
+                        .messageAttributes(Map.of("eventType", type))
+                        .overrideConfiguration(timeouts))
+                .messageId();
+    }
+
+    private void delete(AttributeValue key, AwsRequestOverrideConfiguration timeouts) {
+        dynamo.deleteItem(r -> r.tableName(table).key(Map.of(PK, key)).overrideConfiguration(timeouts));
+    }
+
+    /** Devuelve la correlación que había, para restaurarla después de publicar. */
+    private static String bindCorrelation(AttributeValue correlation) {
+        String previous = MDC.get(JsonLogEncoder.CORRELATION_ID);
+        if (correlation != null && correlation.s() != null && !correlation.s().isBlank()) {
+            MDC.put(JsonLogEncoder.CORRELATION_ID, correlation.s());
+        }
+        return previous;
+    }
+
+    private static void restoreCorrelation(String previousCorrelation) {
+        if (previousCorrelation == null) {
+            MDC.remove(JsonLogEncoder.CORRELATION_ID);
+        } else {
+            MDC.put(JsonLogEncoder.CORRELATION_ID, previousCorrelation);
         }
     }
 }

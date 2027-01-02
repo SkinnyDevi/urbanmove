@@ -9,17 +9,21 @@ import com.urbanmove.reservations.architecture.model.access.Caller;
 import com.urbanmove.reservations.architecture.model.access.Role;
 import com.urbanmove.reservations.architecture.model.access.RoleSet;
 import com.urbanmove.reservations.architecture.model.access.ServiceId;
-import com.urbanmove.reservations.architecture.model.reservation.DomainEvent;
-import com.urbanmove.reservations.architecture.model.reservation.Reservation;
 import com.urbanmove.reservations.architecture.model.reservation.ReservationId;
 import com.urbanmove.reservations.architecture.model.reservation.UserId;
 import com.urbanmove.reservations.architecture.model.reservation.ZoneId;
-import com.urbanmove.reservations.architecture.model.vehicle.VehicleHold;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ActiveReservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.DomainEvent;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ExpiredReservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ReservationDetails;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ReservationWindow;
 import com.urbanmove.reservations.architecture.model.vehicle.VehicleId;
 import com.urbanmove.reservations.architecture.model.vehicle.VehicleType;
+import com.urbanmove.reservations.architecture.model.vehicle.hold.ActiveHold;
 import com.urbanmove.reservations.architecture.ports.in.expiration.ExpireReservations;
 import com.urbanmove.reservations.architecture.ports.out.Lookup;
 import com.urbanmove.reservations.architecture.usecases.expiration.ExpireReservationsUseCase;
+import com.urbanmove.reservations.architecture.usecases.expiration.SweepBudget;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
@@ -45,7 +49,8 @@ final class ExpireReservationsUseCaseTest {
         clock = new MutableClock(T0.plus(Duration.ofMinutes(20)));
         store = new InMemoryReservationsStore();
         dispatcher = new RecordingEventDispatcher();
-        useCase = new ExpireReservationsUseCase(store, store, dispatcher, UUID::randomUUID, clock);
+        useCase = new ExpireReservationsUseCase(
+                store, store, dispatcher, UUID::randomUUID, clock, SweepBudget.standard());
     }
 
     @Test
@@ -88,7 +93,7 @@ final class ExpireReservationsUseCaseTest {
         assertEquals(expiresAt1, evt1.expiredAt());
 
         var stored1 = assertInstanceOf(Lookup.Found.class, store.findById(new ReservationId("res-1")));
-        Reservation.Expired exp1 = assertInstanceOf(Reservation.Expired.class, stored1.value());
+        ExpiredReservation exp1 = assertInstanceOf(ExpiredReservation.class, stored1.value());
         assertEquals(expiresAt1, exp1.expiredAt());
 
         // Segundo barrido cierra la tercera y devuelve hasMore = false
@@ -104,7 +109,7 @@ final class ExpireReservationsUseCaseTest {
         Instant exp = T0.plus(Duration.ofMinutes(15));
         // res-broken: su VEHICLE#HOLD apunta a otra reserva distinta -> BrokenHoldInvariant
         store.seedReservation(active("res-broken", "veh-1", "usr-1", exp, UUID.randomUUID()), false);
-        store.seedVehicleHold(new VehicleHold.Active(
+        store.seedVehicleHold(new ActiveHold(
                 new VehicleId("veh-1"), new ReservationId("res-other"), new UserId("usr-other"), exp.plusSeconds(600)));
         // res-missing-hold: no tiene HOLD -> P1 autorrepara y cierra
         store.seedReservation(active("res-missing-hold", "veh-2", "usr-2", exp.plusSeconds(1), UUID.randomUUID()), false);
@@ -116,10 +121,10 @@ final class ExpireReservationsUseCaseTest {
         assertEquals(1, summary.expiredCount());
         assertEquals(new ReservationId("res-missing-hold"), summary.reservationIds().get(0));
         assertInstanceOf(
-                Reservation.Active.class,
+                ActiveReservation.class,
                 assertInstanceOf(Lookup.Found.class, store.findById(new ReservationId("res-broken"))).value());
         assertInstanceOf(
-                Reservation.Expired.class,
+                ExpiredReservation.class,
                 assertInstanceOf(Lookup.Found.class, store.findById(new ReservationId("res-missing-hold"))).value());
     }
 
@@ -146,7 +151,7 @@ final class ExpireReservationsUseCaseTest {
         // 5 reservas con BrokenHoldInvariant (se omiten) y maxBatchSize = 1 -> examina 3 (= 1*3) y para con hasMore=true
         for (int i = 1; i <= 5; i++) {
             store.seedReservation(active("res-" + i, "veh-" + i, "usr-" + i, exp.plusSeconds(i), UUID.randomUUID()), false);
-            store.seedVehicleHold(new VehicleHold.Active(
+            store.seedVehicleHold(new ActiveHold(
                     new VehicleId("veh-" + i),
                     new ReservationId("res-other-" + i),
                     new UserId("usr-other"),
@@ -169,7 +174,7 @@ final class ExpireReservationsUseCaseTest {
             String id = String.format("res-broken-%03d", i);
             String veh = String.format("veh-broken-%03d", i);
             store.seedReservation(active(id, veh, "usr-b-" + i, exp.plusMillis(i), UUID.randomUUID()), false);
-            store.seedVehicleHold(new VehicleHold.Active(
+            store.seedVehicleHold(new ActiveHold(
                     new VehicleId(veh), new ReservationId("res-other-" + i), new UserId("usr-other"), exp.plusSeconds(600)));
         }
         // 3 reservas válidas al final de la cola, detrás de las 155 rotas
@@ -198,7 +203,7 @@ final class ExpireReservationsUseCaseTest {
             ReservationId id = new ReservationId(String.format("res-broken-%03d", i));
             assertTrue(store.isQuarantined(id), "Expected broken hold to be quarantined: " + id);
             assertInstanceOf(
-                    Reservation.Active.class,
+                    ActiveReservation.class,
                     assertInstanceOf(Lookup.Found.class, store.findById(id)).value());
         }
     }
@@ -212,8 +217,8 @@ final class ExpireReservationsUseCaseTest {
                     true);
         }
         // Simula el peor caso en cada operación: query = 400 ms, TX + dispatch = 800 ms
-        store.onEachCandidateQuery(() -> clock.advance(ExpireReservationsUseCase.DEFAULT_WORST_CASE_PER_PAGE));
-        store.onEachExpire(() -> clock.advance(ExpireReservationsUseCase.DEFAULT_WORST_CASE_PER_CANDIDATE));
+        store.onEachCandidateQuery(() -> clock.advance(SweepBudget.DEFAULT_WORST_CASE_PER_PAGE));
+        store.onEachExpire(() -> clock.advance(SweepBudget.DEFAULT_WORST_CASE_PER_CANDIDATE));
 
         Instant started = clock.instant();
         var summary = assertInstanceOf(
@@ -223,24 +228,19 @@ final class ExpireReservationsUseCaseTest {
 
         assertTrue(summary.hasMore());
         assertTrue(
-                elapsed.compareTo(ExpireReservationsUseCase.DEFAULT_TIME_BUDGET) <= 0,
-                "Elapsed " + elapsed + " exceeded server deadline " + ExpireReservationsUseCase.DEFAULT_TIME_BUDGET);
+                elapsed.compareTo(SweepBudget.DEFAULT_TIME_BUDGET) <= 0,
+                "Elapsed " + elapsed + " exceeded server deadline " + SweepBudget.DEFAULT_TIME_BUDGET);
         assertTrue(
                 elapsed.compareTo(Duration.ofMillis(3_000)) < 0,
                 "Elapsed " + elapsed + " must stay strictly below Lambda HTTP_TIMEOUT (3000 ms)");
     }
 
-    private static Reservation.Active active(
+    private static ActiveReservation active(
             String resId, String vehId, String usrId, Instant expiresAt, UUID corrId) {
-        return new Reservation.Active(
-                new ReservationId(resId),
-                new VehicleId(vehId),
-                VehicleType.BIKE,
-                new UserId(usrId),
-                new ZoneId("tafira"),
-                T0,
-                expiresAt,
-                corrId,
+        return new ActiveReservation(
+                new ReservationDetails(
+                        new ReservationId(resId), new VehicleId(vehId), VehicleType.BIKE, new UserId(usrId), new ZoneId("tafira"),
+                        new ReservationWindow(T0, expiresAt), corrId),
                 1L);
     }
 }

@@ -8,11 +8,12 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.urbanmove.rides.architecture.model.ride.DomainEvent;
 import com.urbanmove.rides.architecture.model.ride.ReservationId;
 import com.urbanmove.rides.architecture.model.ride.RideId;
 import com.urbanmove.rides.architecture.model.ride.UserId;
 import com.urbanmove.rides.architecture.model.ride.ZoneId;
+import com.urbanmove.rides.architecture.model.ride.lifecycle.DomainEvent;
+import com.urbanmove.rides.architecture.model.ride.lifecycle.RideDetails;
 import com.urbanmove.rides.architecture.model.vehicle.VehicleId;
 import com.urbanmove.rides.architecture.model.vehicle.VehicleType;
 import com.urbanmove.rides.architecture.ports.out.events.EventDispatcher;
@@ -146,6 +147,37 @@ final class RidesApiIntegrationTest extends RidesApiTestSupport {
     }
 
     @Test
+    void serviceTokensReceive403OnEveryRideRouteEvenWithAdminRole() throws Exception {
+        DEPS.putVehicle("veh-0042", "SCOOTER", "tafira", "AVAILABLE");
+        String startBody = "{\"vehicleId\":\"veh-0042\"}";
+        HttpResponse<String> started = post(
+                "/rides", jwt("usr-0007", "user"), UUID.randomUUID().toString(), startBody);
+        assertEquals(201, started.statusCode());
+        String rideId = JSON.readTree(started.body()).get("rideId").asText();
+        String serviceJwt = jwt("svc-reservation-expiration", "admin", "user");
+
+        HttpResponse<String> start = post("/rides", serviceJwt, UUID.randomUUID().toString(), startBody);
+        assertEquals(403, start.statusCode());
+        assertResponseMatchesContract("POST", "/rides", start);
+
+        HttpResponse<String> list = get("/rides", serviceJwt);
+        assertEquals(403, list.statusCode());
+        assertResponseMatchesContract("GET", "/rides", list);
+
+        HttpResponse<String> detail = get("/rides/" + rideId, serviceJwt);
+        assertEquals(403, detail.statusCode());
+        assertResponseMatchesContract("GET", "/rides/{rideId}", detail);
+
+        HttpResponse<String> finish = post(
+                "/rides/" + rideId + "/finish",
+                serviceJwt,
+                UUID.randomUUID().toString(),
+                "{\"destinationZoneId\":\"mesa-y-lopez\"}");
+        assertEquals(403, finish.statusCode());
+        assertResponseMatchesContract("POST", "/rides/{rideId}/finish", finish);
+    }
+
+    @Test
     void adminCanFinishAbandonedRideAndReleaseLocks() throws Exception {
         DEPS.putVehicle("veh-0042", "SCOOTER", "tafira", "AVAILABLE");
         String userJwt = jwt("usr-0007", "user");
@@ -203,13 +235,14 @@ final class RidesApiIntegrationTest extends RidesApiTestSupport {
         UUID eventId = UUID.randomUUID();
         UUID correlationId = UUID.randomUUID();
         DomainEvent.RideStarted pendingEvent = new DomainEvent.RideStarted(
-                new RideId("ride-outbox-1"),
-                new VehicleId("veh-0099"),
-                VehicleType.BIKE,
-                new UserId("usr-0007"),
-                Optional.of(new ReservationId("res-0099")),
-                new ZoneId("tafira"),
-                BASE_TIME,
+                new RideDetails(
+                    new RideId("ride-outbox-1"),
+                    new VehicleId("veh-0099"),
+                    VehicleType.BIKE,
+                    new UserId("usr-0007"),
+                    Optional.of(new ReservationId("res-0099")),
+                    new ZoneId("tafira"),
+                    BASE_TIME),
                 BASE_TIME);
         EventEnvelopes.SerializedEvent serialized = new EventEnvelopes(JSON)
                 .serialize(new EventDispatcher.OutgoingEvent(eventId, correlationId, pendingEvent));

@@ -10,7 +10,9 @@ import com.urbanmove.reservations.architecture.model.vehicle.VehicleId;
 import com.urbanmove.reservations.architecture.model.vehicle.VehicleState;
 import com.urbanmove.reservations.architecture.model.vehicle.VehicleType;
 import com.urbanmove.reservations.architecture.ports.out.availability.AvailabilityCatalog;
-import com.urbanmove.reservations.infrastructure.http.RequestContext;
+import com.urbanmove.reservations.infrastructure.http.client.HttpClientSettings;
+import com.urbanmove.reservations.infrastructure.http.context.RequestContext;
+import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -57,12 +59,13 @@ final class HttpAvailabilityCatalogTest {
         server.start();
         try {
             HttpAvailabilityCatalog catalog = new HttpAvailabilityCatalog(
-                    HTTP,
+                    new HttpClientSettings(
+                            HTTP,
+                            Duration.ofSeconds(3),
+                            Duration.ZERO,
+                            () -> new RequestContext("Bearer test-jwt", "11111111-1111-4111-8111-111111111111")),
                     JSON,
-                    URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/"),
-                    Duration.ofSeconds(3),
-                    Duration.ZERO,
-                    () -> new RequestContext("Bearer test-jwt", "11111111-1111-4111-8111-111111111111"));
+                    URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/"));
 
             var available = assertInstanceOf(
                     AvailabilityCatalog.VehicleCheckResult.Available.class,
@@ -99,12 +102,13 @@ final class HttpAvailabilityCatalogTest {
         server.start();
         try {
             HttpAvailabilityCatalog catalog = new HttpAvailabilityCatalog(
-                    HTTP,
+                    new HttpClientSettings(
+                            HTTP,
+                            Duration.ofSeconds(3),
+                            Duration.ZERO,
+                            () -> null),
                     JSON,
-                    URI.create("http://127.0.0.1:" + server.getAddress().getPort()),
-                    Duration.ofSeconds(3),
-                    Duration.ZERO,
-                    () -> null);
+                    URI.create("http://127.0.0.1:" + server.getAddress().getPort()));
 
             var reserved = assertInstanceOf(
                     AvailabilityCatalog.VehicleCheckResult.NotAvailable.class,
@@ -144,12 +148,13 @@ final class HttpAvailabilityCatalogTest {
         server.start();
         try {
             HttpAvailabilityCatalog catalog = new HttpAvailabilityCatalog(
-                    HTTP,
+                    new HttpClientSettings(
+                            HTTP,
+                            Duration.ofSeconds(3),
+                            Duration.ofMillis(1),
+                            () -> null),
                     JSON,
-                    URI.create("http://127.0.0.1:" + server.getAddress().getPort()),
-                    Duration.ofSeconds(3),
-                    Duration.ofMillis(1),
-                    () -> null);
+                    URI.create("http://127.0.0.1:" + server.getAddress().getPort()));
 
             // Primera llamada: 503 -> 429 -> 200 (éxito al 3er intento)
             var recovered = assertInstanceOf(
@@ -176,7 +181,7 @@ final class HttpAvailabilityCatalogTest {
             calls.incrementAndGet();
             try {
                 Thread.sleep(220);
-            } catch (InterruptedException ignored) {
+            } catch (InterruptedException _) {
                 Thread.currentThread().interrupt();
             }
             exchange.sendResponseHeaders(503, -1);
@@ -185,14 +190,15 @@ final class HttpAvailabilityCatalogTest {
         server.start();
         try {
             HttpAvailabilityCatalog catalog = new HttpAvailabilityCatalog(
-                    HTTP,
+                    new HttpClientSettings(
+                            HTTP,
+                            Duration.ofSeconds(2),
+                            Duration.ofMillis(20),
+                            () -> null),
                     JSON,
                     URI.create("http://127.0.0.1:" + server.getAddress().getPort()),
-                    Duration.ofSeconds(2),
-                    Duration.ofMillis(20),
                     Duration.ofMillis(250),
-                    java.time.Clock.systemUTC(),
-                    () -> null);
+                    java.time.Clock.systemUTC());
 
             long startedNanos = System.nanoTime();
             assertInstanceOf(
@@ -213,6 +219,53 @@ final class HttpAvailabilityCatalogTest {
     }
 
     @Test
+    void closesConnectionWhenBodyExceedsAttemptTimeout() throws Exception {
+        CountDownLatch clientDisconnected = new CountDownLatch(1);
+        ExecutorService executor = Executors.newCachedThreadPool();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.setExecutor(executor);
+        server.createContext("/", exchange -> {
+            exchange.sendResponseHeaders(200, 0);
+            OutputStream out = exchange.getResponseBody();
+            try {
+                while (true) {
+                    out.write(' ');
+                    out.flush();
+                    Thread.sleep(10);
+                }
+            } catch (IOException connectionClosed) {
+                clientDisconnected.countDown();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        server.start();
+        try {
+            HttpAvailabilityCatalog catalog = new HttpAvailabilityCatalog(
+                    new HttpClientSettings(
+                            HTTP,
+                            Duration.ofMillis(120),
+                            Duration.ofMillis(10),
+                            () -> null),
+                    JSON,
+                    URI.create("http://127.0.0.1:" + server.getAddress().getPort()),
+                    Duration.ofMillis(350),
+                    java.time.Clock.systemUTC());
+
+            assertInstanceOf(
+                    AvailabilityCatalog.VehicleCheckResult.Unavailable.class,
+                    catalog.checkVehicle(VEH_ID));
+
+            org.junit.jupiter.api.Assertions.assertTrue(
+                    clientDisconnected.await(3, TimeUnit.SECONDS),
+                    "A timed out attempt must close its connection instead of leaking it");
+        } finally {
+            server.stop(0);
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
     void timesOutAndRetriesAsTransientWhenServerSendsHeadersAndNeverFinishesBody() throws Exception {
         AtomicInteger calls = new AtomicInteger();
         CountDownLatch releaseHandlers = new CountDownLatch(1);
@@ -229,9 +282,9 @@ final class HttpAvailabilityCatalogTest {
                 out.write("{\"vehicleId\":\"veh-0042\"".getBytes(StandardCharsets.UTF_8));
                 out.flush();
                 releaseHandlers.await(5, TimeUnit.SECONDS);
-            } catch (InterruptedException ignored) {
+            } catch (InterruptedException _) {
                 Thread.currentThread().interrupt();
-            } catch (Exception ignored) {
+            } catch (Exception _) {
                 // La conexión puede haberse cancelado al vencer el plazo en el cliente.
             } finally {
                 exchange.close();
@@ -240,14 +293,15 @@ final class HttpAvailabilityCatalogTest {
         server.start();
         try {
             HttpAvailabilityCatalog catalog = new HttpAvailabilityCatalog(
-                    HTTP,
+                    new HttpClientSettings(
+                            HTTP,
+                            Duration.ofMillis(120),
+                            Duration.ofMillis(10),
+                            () -> null),
                     JSON,
                     URI.create("http://127.0.0.1:" + server.getAddress().getPort()),
-                    Duration.ofMillis(120),
-                    Duration.ofMillis(10),
                     Duration.ofMillis(350),
-                    java.time.Clock.systemUTC(),
-                    () -> null);
+                    java.time.Clock.systemUTC());
 
             long startedNanos = System.nanoTime();
             assertInstanceOf(

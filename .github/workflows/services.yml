@@ -31,7 +31,7 @@ jobs:
       modules: ${{ steps.filter.outputs.modules }}
       has_modules: ${{ steps.filter.outputs.has_modules }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -114,20 +114,22 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
+        id: setup-java
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '25'
           cache: maven
           cache-dependency-path: services/**/pom.xml
 
       - name: Resolve and compile service modules
+        if: steps.setup-java.outputs.cache-hit != 'true'
         working-directory: services
         run: |
           for attempt in 1 2 3; do
-            if mvn -B -Daether.connector.basic.threads=2 -Daether.transport.http.retryHandler.count=5 test-compile; then
+            if mvn -T 1C -B -Daether.connector.basic.threads=2 -Daether.transport.http.retryHandler.count=5 test-compile; then
               exit 0
             fi
             if [ "$attempt" -lt 3 ]; then
@@ -145,16 +147,16 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 7
       matrix:
         service: ${{ fromJson(needs.detect.outputs.modules) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '25'
           cache: maven
           cache-dependency-path: services/**/pom.xml
 
@@ -164,7 +166,7 @@ jobs:
 
       - name: Upload test reports on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: service-${{ matrix.service }}-surefire
           path: services/${{ matrix.service }}/target/surefire-reports

@@ -1,16 +1,17 @@
 # App de mantenimiento: se compila con Node y se sirve con nginx, que además hace de proxy hacia los servicios.
 #   docker build -t urbanmove-maintenance-app apps/maintenance-app
 
-# --- 1. Compilación (y tests) ---------------------------------------------------
-FROM node:22.11.0-alpine AS build
+# --- 1. Compilación -----------------------------------------------------------
+FROM node:26-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY . .
-RUN npm test && npm run build
+# Los tests no se ejecutan aquí: los ejecuta la CI (apps.yml).
+RUN npm run build
 
 # --- 2. Ejecución -------------------------------------------------------------
-FROM nginx:1.27.3-alpine
+FROM nginx:1.30-alpine3.24
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/dist /usr/share/nginx/html
 EXPOSE 80

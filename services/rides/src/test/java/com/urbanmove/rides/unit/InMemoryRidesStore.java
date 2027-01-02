@@ -1,8 +1,12 @@
 package com.urbanmove.rides.unit;
 
-import com.urbanmove.rides.architecture.model.ride.Ride;
+import com.urbanmove.rides.architecture.model.ride.PageRequest;
+import com.urbanmove.rides.architecture.model.ride.RideFilter;
 import com.urbanmove.rides.architecture.model.ride.RideId;
 import com.urbanmove.rides.architecture.model.ride.UserId;
+import com.urbanmove.rides.architecture.model.ride.lifecycle.ActiveRide;
+import com.urbanmove.rides.architecture.model.ride.lifecycle.FinishedRide;
+import com.urbanmove.rides.architecture.model.ride.lifecycle.Ride;
 import com.urbanmove.rides.architecture.model.vehicle.VehicleId;
 import com.urbanmove.rides.architecture.ports.in.ride.ListRides;
 import com.urbanmove.rides.architecture.ports.out.Lookup;
@@ -25,10 +29,21 @@ final class InMemoryRidesStore implements IdempotencyStore, RideReader, RideWrit
     private final Map<VehicleId, RideId> vehicleLocks = new HashMap<>();
     private final Map<UserId, RideId> userLocks = new HashMap<>();
     private final Map<UUID, IdempotencyRecord> idempotency = new HashMap<>();
-    private boolean forceVersionConflictOnce;
+    private Runnable concurrentWinner;
 
-    void forceVersionConflictOnce() {
-        this.forceVersionConflictOnce = true;
+    /** Simula que otra petición confirma `winner` justo antes y agota los reintentos de la siguiente escritura. */
+    void loseNextWriteTo(Runnable winner) {
+        this.concurrentWinner = winner;
+    }
+
+    private boolean losesToConcurrentWriter() {
+        if (concurrentWinner == null) {
+            return false;
+        }
+        Runnable winner = concurrentWinner;
+        concurrentWinner = null;
+        winner.run();
+        return true;
     }
 
     @Override
@@ -56,35 +71,38 @@ final class InMemoryRidesStore implements IdempotencyStore, RideReader, RideWrit
     }
 
     @Override
-    public ListOutcome list(SearchQuery query) {
-        if (query.cursor().isPresent() && "bad-cursor".equals(query.cursor().get())) {
+    public ListOutcome list(RideFilter filter, PageRequest page) {
+        if (page.cursor().isPresent() && "bad-cursor".equals(page.cursor().get())) {
             return new ListOutcome.InvalidCursor();
         }
-        String before = query.cursor().orElse(null);
+        String before = page.cursor().orElse(null);
         List<Ride> filtered = rides.values().stream()
-                .filter(r -> query.userId().isEmpty() || r.userId().equals(query.userId().get()))
-                .filter(r -> query.statuses().isEmpty() || query.statuses().contains(stateOf(r)))
-                .filter(r -> query.vehicleId().isEmpty() || r.vehicleId().equals(query.vehicleId().get()))
-                .filter(r -> query.originZoneId().isEmpty() || r.originZoneId().equals(query.originZoneId().get()))
-                .filter(r -> query.destinationZoneId().isEmpty()
-                        || (r instanceof Ride.Finished f && f.destinationZoneId().equals(query.destinationZoneId().get())))
+                .filter(r -> filter.userId().isEmpty() || r.userId().equals(filter.userId().get()))
+                .filter(r -> filter.states().isEmpty() || filter.states().contains(stateOf(r)))
+                .filter(r -> filter.vehicleId().isEmpty() || r.vehicleId().equals(filter.vehicleId().get()))
+                .filter(r -> filter.originZoneId().isEmpty() || r.originZoneId().equals(filter.originZoneId().get()))
+                .filter(r -> filter.destinationZoneId().isEmpty()
+                        || (r instanceof FinishedRide f && f.destinationZoneId().equals(filter.destinationZoneId().get())))
                 .filter(r -> before == null || sortKey(r).compareTo(before) < 0)
                 .sorted(Comparator.comparing(InMemoryRidesStore::sortKey).reversed())
                 .toList();
 
-        boolean hasMore = filtered.size() > query.limit();
-        List<Ride> page = hasMore ? filtered.subList(0, query.limit()) : filtered;
-        Optional<String> next = hasMore ? Optional.of(sortKey(page.get(page.size() - 1))) : Optional.empty();
-        return new ListOutcome.Listed(new ListRides.RidePage(page, next));
+        boolean hasMore = filtered.size() > page.limit();
+        List<Ride> items = hasMore ? filtered.subList(0, page.limit()) : filtered;
+        Optional<String> next = hasMore ? Optional.of(sortKey(items.getLast())) : Optional.empty();
+        return new ListOutcome.Listed(new ListRides.RidePage(items, next));
     }
 
     @Override
     public StartOutcome start(
-            Ride.Active ride,
+            ActiveRide ride,
             UUID idempotencyKey,
             IdempotencyRecord idempotencyRecord,
             List<EventDispatcher.OutgoingEvent> events,
             Instant now) {
+        if (losesToConcurrentWriter()) {
+            return new StartOutcome.ConcurrentConflict();
+        }
         if (idempotency.containsKey(idempotencyKey)) {
             return new StartOutcome.IdempotencyKeyConflict();
         }
@@ -103,21 +121,20 @@ final class InMemoryRidesStore implements IdempotencyStore, RideReader, RideWrit
 
     @Override
     public FinishOutcome finish(
-            Ride.Finished ride,
+            FinishedRide ride,
             long expectedVersion,
             UUID idempotencyKey,
             IdempotencyRecord idempotencyRecord,
             List<EventDispatcher.OutgoingEvent> events,
             Instant now) {
+        if (losesToConcurrentWriter()) {
+            return new FinishOutcome.ConcurrentConflict();
+        }
         if (idempotency.containsKey(idempotencyKey)) {
             return new FinishOutcome.IdempotencyKeyConflict();
         }
-        if (forceVersionConflictOnce) {
-            forceVersionConflictOnce = false;
-            return new FinishOutcome.VersionConflict();
-        }
         Ride existing = rides.get(ride.rideId());
-        if (!(existing instanceof Ride.Active) || existing.version() != expectedVersion) {
+        if (!(existing instanceof ActiveRide) || existing.version() != expectedVersion) {
             return new FinishOutcome.VersionConflict();
         }
         rides.put(ride.rideId(), ride);
@@ -127,8 +144,8 @@ final class InMemoryRidesStore implements IdempotencyStore, RideReader, RideWrit
         return new FinishOutcome.Finished();
     }
 
-    private static ListRides.StateFilter stateOf(Ride ride) {
-        return ride instanceof Ride.Active ? ListRides.StateFilter.ACTIVE : ListRides.StateFilter.FINISHED;
+    private static RideFilter.State stateOf(Ride ride) {
+        return ride instanceof ActiveRide ? RideFilter.State.ACTIVE : RideFilter.State.FINISHED;
     }
 
     private static String sortKey(Ride ride) {

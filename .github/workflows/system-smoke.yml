@@ -8,6 +8,7 @@ on:
       - 'services/**'
       - 'lambdas/**'
       - 'apps/maintenance-app/**'
+      - 'apps/user-app/**'
       - 'infra/local/**'
       - 'docs/contracts/**'
       - 'docs/datamarts/**'
@@ -29,7 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Generate ephemeral .env for LocalStack smoke test
         run: |
@@ -43,8 +44,82 @@ jobs:
           printf 'JWT_SECRET=%s\nSEED_USERS_PASSWORD=%s\nRESERVATION_TTL_MINUTES=2\nHOST_UID=%s\nHOST_GID=%s\n' \
             "$JWT_SECRET" "$SEED_USERS_PASSWORD" "$(id -u)" "$(id -g)" > .env
 
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Cache Maven repository for Lambda builds
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/lambda-m2
+          key: ${{ runner.os }}-lambda-m2-${{ hashFiles('lambdas/**/pom.xml') }}
+          restore-keys: |
+            ${{ runner.os }}-lambda-m2-
+
+      - name: Prepare CI Compose override and Buildx Bake config
+        run: |
+          mkdir -p "${RUNNER_TEMP}/lambda-m2"
+          python3 - <<'PY'
+          import json, os, subprocess
+
+          runner_temp = os.environ["RUNNER_TEMP"]
+          cfg = json.loads(subprocess.check_output(
+              ["docker", "compose", "config", "--format", "json"],
+              text=True,
+          ))
+          project = cfg["name"]
+          targets = {}
+          java_services = []
+          for name, svc in sorted(cfg["services"].items()):
+              build = svc.get("build")
+              if not build:
+                  continue
+              image = svc.get("image") or f"{project}-{name}"
+              targets[name] = {
+                  "context": build["context"],
+                  "dockerfile": build.get("dockerfile", "Dockerfile"),
+                  "tags": [image],
+                  "cache-from": [f"type=gha,scope=smoke-{name}"],
+                  "cache-to": [f"type=gha,mode=max,scope=smoke-{name}"],
+              }
+              if build["context"].rstrip("/").endswith("/services"):
+                  java_services.append(name)
+
+          ci_compose = {
+              "services": {
+                  "lambda-build-cache-init": {
+                      "volumes": [f"{runner_temp}/lambda-m2:/cache"],
+                  },
+                  "lambda-build": {
+                      "volumes": [f"{runner_temp}/lambda-m2:/tmp/.m2"],
+                  },
+              }
+          }
+          for name in java_services:
+              ci_compose["services"][name] = {
+                  "environment": {
+                      "JAVA_TOOL_OPTIONS": "-XX:TieredStopAtLevel=1",
+                  }
+              }
+          with open("/tmp/ci-compose.yml", "w", encoding="utf-8") as f:
+              json.dump(ci_compose, f, indent=2)
+
+          bake = {"group": {"default": {"targets": list(targets.keys())}}, "target": targets}
+          with open("/tmp/smoke-bake.json", "w", encoding="utf-8") as f:
+              json.dump(bake, f, indent=2)
+          print(f"Prepared Buildx Bake targets ({len(targets)}): {', '.join(targets)}")
+          print(f"Enabled TieredStopAtLevel=1 for Java services ({len(java_services)}): {', '.join(java_services)}")
+          PY
+          echo "COMPOSE_FILE=docker-compose.yml:/tmp/ci-compose.yml" >> "$GITHUB_ENV"
+
+      - name: Build Docker Compose images with GitHub Actions cache
+        uses: docker/bake-action@v7
+        with:
+          source: .
+          files: /tmp/smoke-bake.json
+          load: true
+
       - name: Boot Docker Compose stack
-        run: docker compose up -d --build --wait --wait-timeout 300
+        run: docker compose up -d --no-build --wait --wait-timeout 300
 
       - name: Verify service and app health endpoints
         run: |
@@ -62,18 +137,16 @@ jobs:
             http://localhost:8091/health \
             http://localhost:8092/health \
             http://localhost:8093/health \
-            http://localhost:8094/health; do
+            http://localhost:8094/health \
+            http://localhost:8095/health \
+            http://localhost:8096/health; do
             echo "Checking $url"
             curl -sf --max-time 5 "$url"
             echo
           done
 
-      - name: Verify nginx proxy, JWT auth, and zones seed end-to-end
-        run: |
-          TOKEN="$(python3 tools/dev-token/make_token.py maintenance usr-ci-smoke)"
-          echo "::add-mask::$TOKEN"
-          curl -sf --max-time 5 -H "Authorization: Bearer $TOKEN" http://localhost:8090/api/zones/zones > /dev/null
-          echo "Verified authenticated proxy call to /api/zones/zones"
+      - name: Verify end-to-end maintenance app flow through its nginx (login, orders, zones, rejected accounts)
+        run: bash infra/local/smoke/maintenance-app-flow.sh
 
       - name: Verify LocalStack S3 Data Lake and Lambdas
         run: |
@@ -88,8 +161,15 @@ jobs:
       - name: Verify end-to-end user flow (identity + profiles + zones)
         run: bash infra/local/smoke/user-flow.sh
 
+      # Antes que los dos siguientes: tarda segundos, mientras que ellos esperan una expiración y paran maintenance
+      - name: Verify end-to-end user app flow through its nginx (register, reserve, ride, history, incident, account deletion)
+        run: bash infra/local/smoke/user-app-flow.sh
+
       - name: Verify end-to-end reservation flow (identity + availability + reservations + expiration Lambda)
         run: bash infra/local/smoke/reservation-flow.sh
+
+      - name: Verify end-to-end incident flow (identity + availability + incidents + maintenance relay)
+        run: bash infra/local/smoke/incident-flow.sh
 
       - name: Dump compose state and logs on failure
         if: failure()
@@ -101,4 +181,4 @@ jobs:
         if: always()
         run: |
           docker compose down -v --remove-orphans || true
-          rm -f .env
+          rm -f .env /tmp/ci-compose.yml /tmp/smoke-bake.json

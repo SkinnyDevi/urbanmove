@@ -7,11 +7,13 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.urbanmove.reservations.architecture.model.reservation.CancellationReason;
-import com.urbanmove.reservations.architecture.model.reservation.DomainEvent;
 import com.urbanmove.reservations.architecture.model.reservation.ReservationId;
 import com.urbanmove.reservations.architecture.model.reservation.RideId;
 import com.urbanmove.reservations.architecture.model.reservation.UserId;
 import com.urbanmove.reservations.architecture.model.reservation.ZoneId;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.DomainEvent;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ReservationDetails;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ReservationWindow;
 import com.urbanmove.reservations.architecture.model.vehicle.VehicleId;
 import com.urbanmove.reservations.architecture.model.vehicle.VehicleType;
 import com.urbanmove.reservations.architecture.ports.out.events.EventDispatcher;
@@ -35,12 +37,9 @@ final class EventEnvelopeContractTest {
         UUID eventId = UUID.randomUUID();
         UUID correlationId = UUID.randomUUID();
         DomainEvent.VehicleReserved event = new DomainEvent.VehicleReserved(
-                new ReservationId("res-0123"),
-                new VehicleId("veh-0042"),
-                VehicleType.SCOOTER,
-                new UserId("usr-0007"),
-                new ZoneId("tafira"),
-                EXP,
+                new ReservationDetails(
+                        new ReservationId("res-0123"), new VehicleId("veh-0042"), VehicleType.SCOOTER, new UserId("usr-0007"), new ZoneId("tafira"),
+                        new ReservationWindow(T0, EXP), UUID.randomUUID()),
                 T0);
 
         JsonNode node = JSON.readTree(ENVELOPES.toJson(new EventDispatcher.OutgoingEvent(eventId, correlationId, event)));
@@ -55,11 +54,9 @@ final class EventEnvelopeContractTest {
     @Test
     void reservationCancelledEnvelopeWithAndWithoutReasonMatchesAsyncApiSchema() throws Exception {
         DomainEvent.ReservationCancelled withReason = new DomainEvent.ReservationCancelled(
-                new ReservationId("res-0123"),
-                new VehicleId("veh-0042"),
-                VehicleType.BIKE,
-                new UserId("usr-0007"),
-                new ZoneId("tafira"),
+                new ReservationDetails(
+                        new ReservationId("res-0123"), new VehicleId("veh-0042"), VehicleType.BIKE, new UserId("usr-0007"), new ZoneId("tafira"),
+                        new ReservationWindow(T0, EXP), UUID.randomUUID()),
                 Optional.of(CancellationReason.systemCompensationVehicleTaken(new RideId("ride-0456"))),
                 T0.plusSeconds(120));
 
@@ -71,11 +68,9 @@ final class EventEnvelopeContractTest {
                 withReasonNode.get("payload").get("reason").asText());
 
         DomainEvent.ReservationCancelled withoutReason = new DomainEvent.ReservationCancelled(
-                new ReservationId("res-0124"),
-                new VehicleId("veh-0042"),
-                VehicleType.BIKE,
-                new UserId("usr-0007"),
-                new ZoneId("tafira"),
+                new ReservationDetails(
+                        new ReservationId("res-0124"), new VehicleId("veh-0042"), VehicleType.BIKE, new UserId("usr-0007"), new ZoneId("tafira"),
+                        new ReservationWindow(T0, EXP), UUID.randomUUID()),
                 Optional.empty(),
                 T0.plusSeconds(120));
 
@@ -88,12 +83,9 @@ final class EventEnvelopeContractTest {
     @Test
     void reservationExpiredEnvelopeMatchesAsyncApiSchema() throws Exception {
         DomainEvent.ReservationExpired event = new DomainEvent.ReservationExpired(
-                new ReservationId("res-0125"),
-                new VehicleId("veh-0042"),
-                VehicleType.SCOOTER,
-                new UserId("usr-0007"),
-                new ZoneId("triana"),
-                T0,
+                new ReservationDetails(
+                        new ReservationId("res-0125"), new VehicleId("veh-0042"), VehicleType.SCOOTER, new UserId("usr-0007"), new ZoneId("triana"),
+                        new ReservationWindow(T0, EXP), UUID.randomUUID()),
                 EXP,
                 EXP);
 

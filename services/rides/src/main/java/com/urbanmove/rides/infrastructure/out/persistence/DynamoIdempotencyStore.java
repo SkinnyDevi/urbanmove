@@ -1,8 +1,8 @@
 package com.urbanmove.rides.infrastructure.out.persistence;
 
-import static com.urbanmove.rides.infrastructure.out.persistence.RideItems.requiredString;
-import static com.urbanmove.rides.infrastructure.out.persistence.RideItems.s;
 import static com.urbanmove.rides.infrastructure.out.persistence.RidesTable.PK;
+import static com.urbanmove.rides.infrastructure.out.persistence.item.RideItems.requiredString;
+import static com.urbanmove.rides.infrastructure.out.persistence.item.RideItems.s;
 
 import com.urbanmove.rides.architecture.model.ride.RideId;
 import com.urbanmove.rides.architecture.ports.out.Lookup;

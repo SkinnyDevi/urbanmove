@@ -10,6 +10,7 @@ import com.nimbusds.jose.crypto.MACSigner;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import com.urbanmove.rides.infrastructure.config.RidesApplication;
+import com.urbanmove.rides.infrastructure.config.RuntimeComponents;
 import com.urbanmove.rides.infrastructure.config.ServiceConfig;
 import com.urbanmove.rides.infrastructure.out.persistence.RidesTable;
 import com.urbanmove.rides.unit.MutableClock;
@@ -50,6 +51,8 @@ public abstract class RidesApiTestSupport {
     protected static final HttpClient HTTP = HttpClient.newHttpClient();
     protected static final Instant BASE_TIME = Instant.parse("2026-11-15T09:05:00.000Z");
 
+    // Un solo contenedor para toda la JVM de pruebas: lo elimina Ryuk al terminar.
+    @SuppressWarnings("resource")
     protected static final GenericContainer<?> LOCALSTACK =
             new GenericContainer<>("localstack/localstack:4.14.0")
                     .withEnv("SERVICES", "dynamodb,sns,sqs")
@@ -64,7 +67,7 @@ public abstract class RidesApiTestSupport {
     protected static final String TOPIC_ARN;
     protected static final String OBSERVER_QUEUE_URL;
     protected static final MutableClock CLOCK;
-    protected static final RidesApplication.RuntimeComponents APP;
+    protected static final RuntimeComponents APP;
     protected static final String BASE_URL;
 
     private static final Map<String, List<JsonNode>> EVENTS_BY_RIDE = new ConcurrentHashMap<>();
@@ -203,7 +206,7 @@ public abstract class RidesApiTestSupport {
         for (Message msg : messages) {
             JsonNode node = JSON.readTree(msg.body());
             String rideId = node.path("payload").path("rideId").asText("");
-            EVENTS_BY_RIDE.computeIfAbsent(rideId, k -> new ArrayList<>()).add(node);
+            EVENTS_BY_RIDE.computeIfAbsent(rideId, _ -> new ArrayList<>()).add(node);
             SQS.deleteMessage(r -> r.queueUrl(OBSERVER_QUEUE_URL).receiptHandle(msg.receiptHandle()));
         }
     }

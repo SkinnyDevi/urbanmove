@@ -26,8 +26,7 @@ public interface ApplyRideStarted {
             Optional<ReservationId> reservationId,
             ZoneId originZoneId,
             Instant startedAt,
-            UUID correlationId) {
-    }
+            UUID correlationId) {}
 
     /** Resumen de efectos aplicados y avisos de auditoría al procesar `RideStarted`. */
     record AppliedSummary(
@@ -45,15 +44,12 @@ public interface ApplyRideStarted {
     }
 
     /** Resultado sellado del procesamiento de `RideStarted`. */
-    sealed interface Result permits Result.Applied, Result.Duplicate, Result.StaleIgnored {
+    sealed interface Result {
 
-        record Applied(AppliedSummary summary) implements Result {
-        }
+        record Applied(AppliedSummary summary) implements Result {}
 
-        record Duplicate() implements Result {
-        }
+        record Duplicate() implements Result {}
 
-        record StaleIgnored(String reason) implements Result {
-        }
+        record StaleIgnored(String reason) implements Result {}
     }
 }

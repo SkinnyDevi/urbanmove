@@ -6,7 +6,7 @@ import com.amazonaws.services.lambda.runtime.RequestHandler;
 import java.util.Map;
 import java.util.Objects;
 
-/** AWS Lambda entrypoint (java21) reusing initialized infrastructure clients across warm starts (AGENTS.md §5.1). */
+/** AWS Lambda entrypoint (java25) reusing initialized infrastructure clients across warm starts (AGENTS.md §5.1). */
 public final class RelocationEngineEntrypoint
         implements RequestHandler<Map<String, Object>, Map<String, Object>> {
 

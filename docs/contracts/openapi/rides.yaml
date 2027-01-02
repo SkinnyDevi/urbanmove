@@ -48,7 +48,8 @@ paths:
       operationId: startRide
       summary: Inicia un viaje (estado ACTIVE) y publica RideStarted
       description: >
-        Roles: user. El `userId` se obtiene del claim `sub` del JWT.
+        Roles: user. El `userId` se obtiene del claim `sub` del JWT. Solo tokens de usuario; los tokens
+        de servicio (`sub` con prefijo `svc-`) reciben 403.
 
         Paso 0 (idempotencia antes de llamadas externas): consulta `IDEMPOTENCY#<key>` con lectura
         consistente. Si la clave ya se usó para esta misma petición, devuelve `200 OK` con el viaje
@@ -173,7 +174,8 @@ paths:
       description: >
         Roles: user (solo sus propios viajes, filtrados por su `sub`; indicar un `userId` distinto
         de su `sub` devuelve 403), maintenance, admin (pueden consultar y filtrar los viajes de
-        cualquier usuario).
+        cualquier usuario). Solo tokens de usuario; los tokens de servicio (`sub` con prefijo `svc-`)
+        reciben 403.
       parameters:
         - $ref: './common.yaml#/components/parameters/CorrelationId'
         - name: status
@@ -257,7 +259,8 @@ paths:
       summary: Obtiene el detalle de un viaje
       description: >
         Roles: user (solo su propio viaje, `sub == ride.userId`; consultar el viaje de otro usuario
-        devuelve 403), maintenance, admin.
+        devuelve 403), maintenance, admin. Solo tokens de usuario; los tokens de servicio (`sub` con
+        prefijo `svc-`) reciben 403.
       parameters:
         - $ref: './common.yaml#/components/parameters/CorrelationId'
         - $ref: '#/components/parameters/RideIdPath'
@@ -316,7 +319,8 @@ paths:
       description: >
         Roles: user (solo el dueño del viaje, `sub == ride.userId`; otro usuario con rol `user` o un
         rol no permitido devuelve `403`), admin (cierre administrativo de un viaje abandonado para
-        liberar el vehículo y el candado `USER#<id>#RIDE`).
+        liberar el vehículo y el candado `USER#<id>#RIDE`). Solo tokens de usuario; los tokens de
+        servicio (`sub` con prefijo `svc-`) reciben 403.
 
         Primero comprueba `IDEMPOTENCY#<key>` (lectura consistente) para responder `200 OK` si la
         petición ya fue aplicada o `409 /problems/idempotency-key-reused` si la clave se usó en otra

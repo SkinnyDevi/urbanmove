@@ -42,7 +42,7 @@ Estilo Java (el de `zones` y `maintenance`):
 La propiedad por bloques está en [`AGENTS.md` §2](../AGENTS.md) y en el [README](../README.md#reparto-por-bloques). Reglas prácticas:
 
 - **No se toca el código de otro bloque** sin avisar a su dueño. Para un cambio fuera de tu bloque (`init-aws.sh`, `docker-compose.yml`, contratos, CI), se indica claramente en la revisión y se aprueba antes del *merge* en `develop`.
-- **Puertos locales**: la tabla de [`docs/contracts/openapi/README.md`](contracts/openapi/README.md) es la fuente de verdad. Hoy están ocupados 8081–8088 (servicios), 8090 (`maintenance-app`) y 4566 (LocalStack).
+- **Puertos locales**: la tabla de [`docs/contracts/openapi/README.md`](contracts/openapi/README.md) es la fuente de verdad. Hoy están ocupados 8081–8089 y 8091–8095 (servicios), 8090 (`maintenance-app`), 8096 (`user-app`) y 4566 (LocalStack).
 
 ---
 
@@ -50,10 +50,10 @@ La propiedad por bloques está en [`AGENTS.md` §2](../AGENTS.md) y en el [READM
 
 | Parte | Tecnología | Dónde se fijan las versiones |
 |---|---|---|
-| Microservicios | Java 21, Javalin 7, Jackson, Nimbus JOSE (JWT), AWS SDK v2 (DynamoDB, SNS, SQS) con `url-connection-client`, SLF4J + Logback | [`services/pom.xml`](../services/pom.xml) |
-| Lambdas | Java 21, `aws-lambda-java-core/events`, mismas librerías | [`lambdas/pom.xml`](../lambdas/pom.xml) |
-| Herramientas | Java 21 (Maven); `map-viewer` y `dev-token` en JS y Python | [`tools/pom.xml`](../tools/pom.xml) |
-| Apps | TypeScript sin framework, Vite, Vitest, jsdom, Node 22, nginx | `package.json` de cada app (versiones exactas, sin `^`) |
+| Microservicios | Java 25, Javalin 7, Jackson, Nimbus JOSE (JWT), AWS SDK v2 (DynamoDB, SNS, SQS) con `url-connection-client`, SLF4J + Logback | [`services/pom.xml`](../services/pom.xml) |
+| Lambdas | Java 25, `aws-lambda-java-core/events`, mismas librerías | [`lambdas/pom.xml`](../lambdas/pom.xml) |
+| Herramientas | Java 25 (Maven); `map-viewer` y `dev-token` en JS y Python | [`tools/pom.xml`](../tools/pom.xml) |
+| Apps | TypeScript sin framework, Vite, Vitest, jsdom, Node 26, nginx | `package.json` de cada app (versiones exactas, sin `^`) |
 | Local | Docker Compose + **LocalStack 4.14.0** (las 2026.x piden cuenta) | [`docker-compose.yml`](../docker-compose.yml) |
 | Tests | JUnit (Jupiter), Testcontainers, swagger-parser, networknt json-schema-validator | POM padre |
 
@@ -92,9 +92,44 @@ Reglas que se cumplen en todos los servicios (y se comprueban en cada revisión)
 2. **El handler HTTP solo traduce.** Lee y valida la petición (`RequestParser`), llama a `useCase.execute(command)` y convierte el resultado en respuesta (`*Response.from`). No contiene reglas de negocio ni accede a la base de datos.
 3. **Un caso de uso es una clase `final`** con dependencias por constructor y un único método público, `execute`.
 4. **Puertos pequeños y separados por cliente (ISP).** Lectura y escritura van por separado (`MaintenanceOrderReader` / `MaintenanceOrderWriter`), y la idempotencia y la publicación tienen su propio puerto. Los servicios nuevos ponen los puertos en `application/port/`.
-5. **Un adaptador por puerto.** Si un adaptador crece o implementa varios puertos, se divide como en el refactor de `maintenance` y `availability` (rama `dev/joel`): `DynamoOrderReader`, `DynamoOrderWriter`, `DynamoIdempotencyStore`, `OrderItems` (traducción entre ítem y snapshot) y `OrderCursor` (paginación); y en HTTP, `OrderActionHandlers` / `OrderQueryHandlers`.
+5. **Un adaptador por puerto.** Si un adaptador crece o implementa varios puertos, se divide como en el refactor de `maintenance` y `availability` (rama `dev/joel`): `DynamoOrderReader`, `DynamoOrderWriter`, `DynamoIdempotencyStore`, `OrderItems` (traducción entre ítem y snapshot) y `OrderCursor` (paginación); y en HTTP, `OrderActionHandlers` / `OrderQueryHandlers`. Si aun así un grupo queda grande, la alternativa es un handler por puerto de entrada (`CreateReservationHandler`…) y una clase `<Recurso>Routes` que solo registra rutas y roles, como en `reservations`: no envuelve lógica común, para que cada endpoint se lea entero en su fichero.
 6. **`<Servicio>Application.start(ServiceConfig)`** crea los clientes, espera a DynamoDB (`StartupWait`), crea la tabla solo si `DYNAMODB_CREATE_TABLE=true`, conecta las piezas, arranca Javalin y devuelve un objeto `AutoCloseable`. Si algo falla durante el arranque, cierra los clientes ya creados.
 7. **El código transversal se copia tal cual** (`ApiProblem`, `JwtVerifier`, `Role`, `HealthCheckHandler`, `JsonLogEncoder`, `AwsClients`, `StartupWait`): no hay librería compartida y está prohibido importar código de otro servicio (AGENTS 4.1). Lo único que se adapta es el nombre del paquete.
+
+### 4.1 Tamaño y forma (Bloque A)
+
+Las líneas son **solo de código**: no cuentan `package`, `import`, comentarios, Javadoc ni líneas en blanco.
+
+| Ámbito | Aviso en revisión | Límite duro |
+|---|---|---|
+| Interfaz, sellada o no | > 35 | 50 |
+| Clases y records de `architecture/` | > 70 | 120 |
+| Métodos de `architecture/` (sin contar constructores que solo inyectan) | > 12 | 30 |
+| Ficheros de `infrastructure/` | — | 200 (se extraen 1 o 2 colaboradores con sentido) |
+| Métodos de `infrastructure/` | > 20 | 35 (única excepción: un `switch` plano de correspondencia uno a uno) |
+
+`<Servicio>Application.start` se lee como un índice: la composición se reparte en métodos privados con nombre (`createPersistence`, `createUseCases`, `startHttpServer`…).
+
+**Jerarquías selladas:**
+
+- Si **todos** los subtipos son datos sin cuerpo, van anidados en el fichero de la interfaz, sin `permits`.
+- Si **alguno** tiene métodos, constantes o constructor compacto, **todos** van en ficheros hermanos, con `permits` explícito.
+- Las subcarpetas por concepto se aplican en todos los niveles, también dentro de una carpeta ya creada (`usecases/ride/start/`).
+- Cada familia repartida en ficheros tiene **su propia subcarpeta** (`model/relay/lifecycle/`, `model/access/caller/`, `in/http/answer/`…), para no llenar el directorio que la contiene. Java exige que la familia entera esté en un mismo paquete; si usa métodos visibles solo en el paquete, la clase que los define se mueve con ella (`IncidentReport`, `RetryPolicy`).
+- Un subtipo que se importa desde fuera lleva un nombre que se entienda solo (`StartAction`, `HumanCaller`).
+- Los records vacíos se escriben `record Nombre() implements X {}`, en una línea.
+
+**Puertos y objetos:**
+
+- Un `Reader` o `Writer` que supere 50 líneas por juntar 4 o más operaciones, cada una con su resultado sellado, se divide por capacidad.
+- No se declaran clases internas (`class`) ni `record` anidados con métodos, campos estáticos o validaciones en su constructor: cada tipo con comportamiento va en su propio fichero. Los `record` anidados quedan reservados a datos puros (`{}` en una línea o, en DTOs de puerto, copia defensiva de colecciones).
+- No se crean ficheros de menos de 15 líneas en `infrastructure/` cuyo único fin sea reenviar una llamada o envolver un primitivo.
+- Un record o evento de dominio con más de 7 campos agrupa los que van juntos en un value object. Varios adaptadores HTTP no repiten los mismos argumentos: reciben un record de configuración.
+- Los casos de uso se construyen con su constructor, sin *builders*. Los *builders* quedan para los tests y para filtros con muchos campos opcionales.
+
+**Tests:** las cinco carpetas `architecture/`, `contract/`, `infrastructure/`, `integration/` y `unit/`, con *suites* cohesivas (orientativamente 20–30 ficheros), sin borrar casos límite, de concurrencia ni de contrato.
+
+Los límites duros y la forma de las jerarquías selladas los comprueba `StyleRulesTest`. Cada servicio lo incorpora cuando se limpia; hoy lo tienen `incidents`, `rides` y `reservations`.
 
 ---
 
@@ -225,7 +260,7 @@ cd apps/<app> && npm test && npm run typecheck && npm run build
 
 - **Dockerfile en dos etapas** (como [`zones/Dockerfile`](../services/zones/Dockerfile)):
   - Contexto `services/`. Primero se copian solo los `pom.xml` y se ejecuta `dependency:go-offline`, para que Docker reutilice esa capa; luego `package -DskipTests`.
-  - La imagen final es `eclipse-temurin:21-jre-alpine`, con usuario sin privilegios, `HEALTHCHECK` con `wget /health` y `-XX:MaxRAMPercentage=75`.
+  - La imagen final es `eclipse-temurin:25-jre-alpine`, con usuario sin privilegios, `HEALTHCHECK` con `wget /health` y `-XX:MaxRAMPercentage=75`.
 - **docker-compose**: cada servicio repite el mismo bloque (`AWS_*`, `DYNAMODB_TABLE`, `DYNAMODB_CREATE_TABLE: "true"`, `JWT_SECRET: ${JWT_SECRET:?…}`, `depends_on: localstack: service_healthy` y `restart: unless-stopped`) con un comentario por variable no evidente.
 - **Lambdas en local**: las compila el servicio `lambda-build` y las despliega `init-aws.sh` (función `deploy_<lambda>`, `--role …/LabRole`, `memory 256`, `timeout 30`). Las conectadas a SQS usan `ReportBatchItemFailures`. Si el `.jar` no existe, se avisa y el bus sigue funcionando.
 - Los `*.sh` y `Dockerfile` usan finales de línea LF (`.gitattributes`).
@@ -246,16 +281,22 @@ Referencia: [`lambdas/maintenance-detection`](../lambdas/maintenance-detection) 
 
 ## 14. Apps cliente (TypeScript)
 
-Referencia: [`apps/maintenance-app`](../apps/maintenance-app/README.md).
+Referencias: [`apps/maintenance-app`](../apps/maintenance-app/README.md) para una app pequeña y [`apps/user-app`](../apps/user-app/README.md) para una con varias áreas.
 
 - Carpetas hexagonales: `domain/` (modelos, máquinas de estados, sesión), `application/` (flujos de trabajo y `ports.ts`), `infrastructure/` (`httpClient.ts`, `httpApis.ts`, `sessionStore.ts`, `ids.ts`) e `interfaces/ui/` (vistas). `main.ts` conecta todo por constructor.
+- **Cuando la app crece**, dos cambios sobre esa base, como en `user-app`:
+  - `composition/` conecta las piezas en lugar de `main.ts`: un núcleo común (`core.ts`) y una función por *feature*, que recibe el núcleo y devuelve sus pantallas. Añadir una pantalla no toca el arranque.
+  - Los puertos se reparten en `application/ports/`, un fichero por grupo de servicios, para que cada flujo dependa solo de lo que usa.
+- Un test comprueba qué puede importar cada carpeta (`test/architectureBoundaries.test.ts`).
+- **Cada pantalla tiene su `AbortSignal`**, que se aborta al salir y se pasa a todas sus peticiones y esperas.
 - **TypeScript estricto** (`strict`, `noUnusedLocals`, `noImplicitReturns`…) y sin framework.
 - **`HttpClient`**: JWT, `X-Correlation-Id` nuevo en cada petición, timeout de 3 s y 3 intentos con *backoff* y *jitter*, solo en fallos transitorios. Los errores RFC 7807 se leen enteros y se muestra el `correlationId`.
-- **`Idempotency-Key` en cada POST**, reutilizada si el usuario repite la misma acción tras un fallo (`idempotentActions.ts`).
+- **`Idempotency-Key` en cada POST**, salvo los que el contrato declara `x-naturally-idempotent` (como el login), y reutilizada si el usuario repite la misma acción tras un fallo (`idempotentActions.ts`).
 - **Sin XSS**: el DOM se construye con el helper `h()` y `textContent`, nunca con `innerHTML`. nginx envía una CSP estricta y cabeceras de seguridad.
 - **Sin CORS**: nginx (o Vite en desarrollo) reenvía `/api/<servicio>/` a cada microservicio. El token se guarda en `sessionStorage`.
 - La app solo muestra las acciones que la máquina de estados permite, pero quien decide es el servicio: un 409 se muestra al usuario.
 - Tests con Vitest por capa: `test/domain`, `test/application`, `test/infrastructure` y `test/interfaces` (jsdom).
+- **Tests de contrato** (`npm run test:contract`): comprueban contra `docs/contracts/openapi` lo que la app envía y las respuestas de ejemplo que usan sus tests. Van en un comando aparte, porque la imagen Docker no ve `docs/`.
 
 ---
 
@@ -270,10 +311,10 @@ Referencia: [`apps/maintenance-app`](../apps/maintenance-app/README.md).
   |---|---|
   | `services.yml` | Detecta los módulos de `services/pom.xml` afectados (todos si cambian el POM padre, el workflow o los contratos) y ejecuta sus tests |
   | `lambdas.yml` | Lo mismo con las Lambdas: tests y `package` |
-  | `apps.yml` | Cada app con `package.json`: `npm ci`, `typecheck`, `test` y `build` |
+  | `apps.yml` | Cada app con `package.json`: `npm ci`, `typecheck`, `test`, `test:contract` si lo tiene y `build`. Si hay `Dockerfile`, construye la imagen y valida su nginx. Un cambio en los contratos ejecuta las apps con tests de contrato |
   | `contracts.yml` | `contract-validator` sobre todos los contratos OpenAPI y AsyncAPI |
   | `tools.yml` | Herramientas Java y `map-viewer` |
-  | `system-smoke.yml` | Arranca `docker compose` completo con un `JWT_SECRET` efímero, comprueba los `/health`, una llamada autenticada a través de nginx, el bucket del Data Lake y las Lambdas |
+  | `system-smoke.yml` | Arranca `docker compose` completo con un `JWT_SECRET` efímero, comprueba los `/health`, una llamada autenticada a través de nginx, los flujos de `infra/local/smoke/`, el bucket del Data Lake y las Lambdas |
 
   Un servicio nuevo entra en la CI al añadirlo a `<modules>` del POM padre. Hay que añadir también su `/health` a `system-smoke.yml`.
 

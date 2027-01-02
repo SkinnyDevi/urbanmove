@@ -41,6 +41,8 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
@@ -327,6 +329,46 @@ final class HttpReservationsExpirationClientTest {
             assertTrue(elapsedMs < 1_800, "Slow body timeout must fire per attempt, elapsed=" + elapsedMs + " ms");
         } finally {
             slowBodyServer.stop(0);
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void closesConnectionWhenBodyExceedsTimeout() throws Exception {
+        CountDownLatch clientDisconnected = new CountDownLatch(1);
+        var executor = java.util.concurrent.Executors.newCachedThreadPool();
+        HttpServer endlessBodyServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        endlessBodyServer.setExecutor(executor);
+        endlessBodyServer.createContext("/reservations/expirations", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            exchange.sendResponseHeaders(200, 0);
+            OutputStream out = exchange.getResponseBody();
+            try {
+                while (true) {
+                    out.write(' ');
+                    out.flush();
+                    Thread.sleep(10);
+                }
+            } catch (IOException connectionClosed) {
+                clientDisconnected.countDown();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        endlessBodyServer.start();
+        try {
+            URI url = URI.create("http://127.0.0.1:" + endlessBodyServer.getAddress().getPort());
+            HttpReservationsExpirationClient client = client(url, Duration.ofMillis(250), Clock.systemUTC(), 1);
+
+            CallOutcome.Failed failed = assertInstanceOf(
+                    CallOutcome.Failed.class, client.expireBatch(CORRELATION_ID, BatchSize.DEFAULT));
+
+            assertInstanceOf(HttpTimeoutException.class, failed.cause());
+            assertTrue(
+                    clientDisconnected.await(3, TimeUnit.SECONDS),
+                    "A timed out attempt must close its connection instead of leaking it");
+        } finally {
+            endlessBodyServer.stop(0);
             executor.shutdownNow();
         }
     }

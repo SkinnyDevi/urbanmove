@@ -44,7 +44,7 @@ sequenceDiagram
 
 | Capa / Paquete | Responsabilidad | Restricción |
 |---|---|---|
-| `architecture/model/{common,state,marts}/` | Value Objects (`ParseResult`, `ZoneRef`), máquina de 9 estados `VehicleTracker`, registros auxiliares y modelos de los 7 marts + `SummarySnapshot` | Java 21 puro (`java.*` + `architecture.*`) |
+| `architecture/model/{common,state,marts}/` | Value Objects (`ParseResult`, `ZoneRef`), máquina de 9 estados `VehicleTracker`, registros auxiliares y modelos de los 7 marts + `SummarySnapshot` | Java 25 puro (`java.*` + `architecture.*`) |
 | `architecture/ports/in/build/` | Comando sellado `BuildDataMarts` (`IncrementalFromKeys` \| `RebuildFromPrefix`) y `Result` | Sin dependencias de `ports/out` |
 | `architecture/ports/out/{datalake,projection}/` | Puertos `TrustedEventSource`, `CuratedMartWriter`, `AnalyticsMartStore`, `BuilderStateStore`, `ProcessedEventStore` | `Lookup<T>` sin `null` |
 | `architecture/usecases/build/` | `BuildDataMartsUseCase`, `EventOrdering`, `FleetStateReplayer`, `DemandMartAggregator`, `FleetMartAggregator`, `MaintenanceMartAggregator`, `OperationsMartAggregator`, `RidesMartAggregator`, `ReservationsMartAggregator`, `UsersMartAggregator`, `SummarySnapshotBuilder` | `Objects.requireNonNull` solo en constructor DI |
@@ -121,4 +121,4 @@ docker compose exec localstack awslocal sqs receive-message \
 | `CALL_TIMEOUT_MS` | No | `3000` | Timeout total por llamada SDK (`1..3000` ms) |
 | `SAFETY_MARGIN_MS` | No | `15000` | Margen de aviso antes del timeout de Lambda |
 
-**AWS Academy / LocalStack:** `runtime = java21`, `memory-size = 256`, `timeout = 60`, `role = LabRole`, disparada por EventBridge (`rate(5 minutes)`) con `OnFailure` conectado a `datamarts-builder-dlq`.
+**AWS Academy / LocalStack:** `runtime = java25`, `memory-size = 256`, `timeout = 60`, `role = LabRole`, disparada por EventBridge (`rate(5 minutes)`) con `OnFailure` conectado a `datamarts-builder-dlq`.

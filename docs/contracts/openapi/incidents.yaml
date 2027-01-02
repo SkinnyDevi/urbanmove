@@ -14,6 +14,10 @@ info:
     Eventos publicados: ninguno (el catálogo de eventos de dominio es cerrado).
     Eventos consumidos: ninguno.
 
+    Autorización: solo tokens de usuario (`sub = usr-...`). Los tokens de servicio (`sub` con prefijo
+    `svc-`) reciben `403` en todas las operaciones de `/incidents`, aunque lleven el rol `admin`:
+    ningún servicio llama a esta API y `technicianId` debe ser un `userId`.
+
     Integración síncrona con `availability`: al crear una incidencia (`POST /incidents`), el
     servicio consulta `GET /availability/vehicles/{vehicleId}` (con el mismo JWT de la petición,
     timeout de 3 s y reintentos con espera exponencial y jitter) para verificar que el vehículo
@@ -33,12 +37,24 @@ info:
     orden activa (`maintenanceOrderId = existingOrderId`, `maintenanceRelayStatus = LINKED`); si la
     respuesta `409` omitiera `existingOrderId`, el relé consulta
     `GET /maintenance-orders?vehicleId={vehicleId}&status=PENDING,WITHDRAWN,CHARGING,REPAIRING,READY_FOR_SERVICE`
-    para resolver el identificador.
+    para resolver el identificador. Si esa consulta no devuelve ninguna orden activa (se cerró entre
+    las dos llamadas), el intento cuenta como fallo transitorio y se repite el `POST` dentro del mismo
+    presupuesto de 5 intentos.
     Ante errores `4xx` no transitorios (distintos de `409 /problems/active-order-exists`) o al agotar
     los 5 intentos transitorios, el relé pasa al estado terminal `FAILED`, deja log `ERROR` con
     `correlationId`, registra `maintenanceRelayAttempts` y `maintenanceRelayLastError`, y borra el
     ítem activo de la cola de relé para evitar bucles infinitos. Un administrador puede relanzar un
     relé fallido mediante `POST /incidents/{incidentId}/retry-relay` (`FAILED → PENDING`).
+
+    Cierre de la incidencia con el relé en `PENDING` (`/resolve` o `/reject`): depende de si el relé
+    se ha enviado alguna vez. Cada intento se registra antes de llamar a `maintenance`.
+    Si nunca se ha enviado, se cancela en la misma transacción que cierra la incidencia: se borra
+    `RELAY#<incidentId>` y `maintenanceRelayStatus` pasa a `NOT_APPLICABLE`.
+    Si ya se ha enviado alguna vez (también si está en `PENDING` tras `/retry-relay`, aunque
+    `maintenanceRelayAttempts` sea `0`), la orden puede existir en `maintenance`, así que el relé
+    continúa con la incidencia cerrada hasta `LINKED` o `FAILED`.
+    Los estados `LINKED` y `FAILED` no cambian al cerrar, y cerrar la incidencia nunca cancela la
+    orden enlazada: eso se hace en `maintenance` (`POST /maintenance-orders/{orderId}/cancel`).
 
     Salud (`GET /health`): `dynamodb` es crítico (`503 DOWN` si falla); `availability` y `maintenance`
     se reportan en `checks` como no críticos para evitar reinicios en cascada.
@@ -69,12 +85,17 @@ paths:
       summary: Reporta una nueva incidencia sobre un vehículo (estado OPEN)
       description: >
         Roles: user. El usuario que reporta (`userId`) se toma del claim `sub` del JWT.
+        Solo tokens de usuario; los tokens de servicio (`sub` con
+        prefijo `svc-`) reciben 403.
         Consulta síncronamente `GET /availability/vehicles/{vehicleId}` (timeout 3 s, reintentos)
         para comprobar que el vehículo existe y obtener su `vehicleType` y `zoneId`.
         Para `BREAKDOWN`, `LOCK_ISSUE` y `VANDALISM` guarda el ítem `RELAY#<incidentId>` en la
         misma transacción DynamoDB (`maintenanceRelayStatus: PENDING`) para abrir o enlazar una
         orden en `maintenance` en segundo plano; para `MISSING_VEHICLE` no se abre orden
         (`maintenanceRelayStatus: NOT_APPLICABLE`, `maintenanceOrderId: null`).
+        Si otras escrituras simultáneas impiden guardar la incidencia tras varios intentos, no se crea
+        nada y se devuelve `503` con `Retry-After`; no es un `409` porque el conflicto es temporal y no
+        depende de lo que pide el usuario.
       parameters:
         - $ref: './common.yaml#/components/parameters/CorrelationId'
         - $ref: './common.yaml#/components/parameters/IdempotencyKey'
@@ -170,6 +191,12 @@ paths:
         Roles: user (solo sus propias incidencias, filtradas por el `sub` del JWT; si indica un
         parámetro `userId` distinto de su `sub`, devuelve 403), maintenance, admin (pueden
         consultar todas las incidencias aplicando cualquiera de los filtros).
+        Cualquier parámetro de consulta distinto de los definidos (`status`, `type`, `vehicleId`,
+        `zoneId`, `userId`, `technicianId`, `limit`, `cursor`) se rechaza con `400`
+        (`/problems/validation`), para evitar que un nombre mal escrito deje el listado sin filtrar
+        en silencio.
+        Solo tokens de usuario; los tokens de servicio (`sub` con
+        prefijo `svc-`) reciben 403.
       parameters:
         - $ref: './common.yaml#/components/parameters/CorrelationId'
         - name: status
@@ -268,6 +295,8 @@ paths:
       description: >
         Roles: user (solo si es quien la reportó, es decir `sub == incident.userId`; consultar
         la incidencia de otro usuario devuelve 403), maintenance, admin.
+        Solo tokens de usuario; los tokens de servicio (`sub` con
+        prefijo `svc-`) reciben 403.
       parameters:
         - $ref: './common.yaml#/components/parameters/CorrelationId'
         - $ref: '#/components/parameters/IncidentIdPath'
@@ -314,6 +343,8 @@ paths:
       description: >
         Roles: maintenance, admin. Inicia la atención o investigación de una incidencia abierta.
         El técnico asignado (`technicianId`) es el `sub` del JWT y se registra `startedAt`.
+        Solo tokens de usuario; los tokens de servicio (`sub` con
+        prefijo `svc-`) reciben 403.
       parameters:
         - $ref: './common.yaml#/components/parameters/CorrelationId'
         - $ref: './common.yaml#/components/parameters/IdempotencyKey'
@@ -362,6 +393,11 @@ paths:
       description: >
         Roles: maintenance, admin. Cierra una incidencia en curso como resuelta, registrando el
         detalle de la resolución (`resolution`) y la fecha de cierre (`closedAt`).
+        Si el relé sigue en `PENDING` y nunca se ha enviado, se cancela en la misma transacción
+        (`maintenanceRelayStatus: NOT_APPLICABLE`); si ya se ha enviado alguna vez, continúa hasta
+        `LINKED` o `FAILED`.
+        Solo tokens de usuario; los tokens de servicio (`sub` con
+        prefijo `svc-`) reciben 403.
       parameters:
         - $ref: './common.yaml#/components/parameters/CorrelationId'
         - $ref: './common.yaml#/components/parameters/IdempotencyKey'
@@ -418,6 +454,11 @@ paths:
         Roles: maintenance, admin. Rechaza una incidencia abierta o en curso (por ejemplo, reporte
         duplicado o falsa alarma) sin obligar a abrir investigación previa. Registra el motivo en
         `rejectionReason` y la fecha de cierre en `closedAt`.
+        Si el relé sigue en `PENDING` y nunca se ha enviado, se cancela en la misma transacción
+        (`maintenanceRelayStatus: NOT_APPLICABLE`); si ya se ha enviado alguna vez, continúa hasta
+        `LINKED` o `FAILED`.
+        Solo tokens de usuario; los tokens de servicio (`sub` con
+        prefijo `svc-`) reciben 403.
       parameters:
         - $ref: './common.yaml#/components/parameters/CorrelationId'
         - $ref: './common.yaml#/components/parameters/IdempotencyKey'
@@ -479,6 +520,8 @@ paths:
         con `action: RETRY_RELAY` y `currentState` igual al estado de la incidencia (`RESOLVED` o
         `REJECTED`) cuando está cerrada, o al valor de `maintenanceRelayStatus` (`PENDING`, `LINKED`
         o `NOT_APPLICABLE`) cuando el relé no está en `FAILED`.
+        Solo tokens de usuario; los tokens de servicio (`sub` con
+        prefijo `svc-`) reciben 403.
       parameters:
         - $ref: './common.yaml#/components/parameters/CorrelationId'
         - $ref: './common.yaml#/components/parameters/IdempotencyKey'
@@ -670,20 +713,42 @@ components:
 
     DependencyUnavailable:
       description: >
-        El servicio `availability` no respondió a tiempo tras los reintentos configurados;
-        se puede repetir la petición con la misma `Idempotency-Key`.
+        La incidencia no se ha creado por un fallo temporal: `availability` no respondió a tiempo tras
+        los reintentos configurados, u otras escrituras simultáneas impidieron guardarla.
+        Se puede repetir la petición con la misma `Idempotency-Key`.
       headers:
         X-Correlation-Id: { $ref: './common.yaml#/components/headers/CorrelationId' }
+        Retry-After:
+          required: false
+          description: >
+            Segundos que conviene esperar antes de repetir la petición. Siempre presente cuando el fallo
+            se debe a escrituras simultáneas.
+          schema:
+            type: integer
+            minimum: 1
+            examples: [1]
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/DependencyUnavailableProblem' }
-          example:
-            type: /problems/dependency-unavailable
-            title: Dependency unavailable
-            status: 503
-            detail: Dependency availability did not respond after retries; retry with the same Idempotency-Key.
-            instance: /incidents
-            correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+          examples:
+            availabilityUnavailable:
+              summary: El servicio availability no responde
+              value:
+                type: /problems/dependency-unavailable
+                title: Dependency unavailable
+                status: 503
+                detail: Dependency availability did not respond after retries; retry with the same Idempotency-Key.
+                instance: /incidents
+                correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
+            concurrentWrites:
+              summary: Otras escrituras simultáneas impidieron guardar la incidencia (con Retry-After)
+              value:
+                type: /problems/dependency-unavailable
+                title: Dependency unavailable
+                status: 503
+                detail: The incident could not be stored because of concurrent writes; retry with the same Idempotency-Key.
+                instance: /incidents
+                correlationId: 7f3c2a10-4b5e-4c8d-9a1f-2e6b7c8d9e01
 
   schemas:
     IncidentId:
@@ -713,8 +778,10 @@ components:
       enum: [NOT_APPLICABLE, PENDING, LINKED, FAILED]
       description: >
         Estado del relé asíncrono hacia `maintenance` (ítem `RELAY#<incidentId>` en DynamoDB):
-        `NOT_APPLICABLE` (incidencias `MISSING_VEHICLE`, que no abren orden de mantenimiento),
-        `PENDING` (pendiente de envío o reintento acotado hacia `POST /maintenance-orders`),
+        `NOT_APPLICABLE` (no hay orden que abrir: incidencias `MISSING_VEHICLE` o incidencias
+        cerradas antes del primer envío del relé),
+        `PENDING` (pendiente de envío o reintento acotado hacia `POST /maintenance-orders`; puede
+        darse en una incidencia ya cerrada si el relé se había enviado antes del cierre),
         `LINKED` (orden creada o enlazada a la orden activa existente tras recibir
         `409 /problems/active-order-exists`), `FAILED` (error `4xx` no reintentable o agotados
         los 5 intentos transitorios; el motivo queda en `maintenanceRelayLastError`).
@@ -855,7 +922,8 @@ components:
 
     DependencyUnavailableProblem:
       description: >
-        503 cuando `availability` no respondió tras los reintentos configurados.
+        503 cuando `availability` no respondió tras los reintentos configurados o cuando otras
+        escrituras simultáneas impidieron guardar la incidencia.
         Se puede repetir la petición con la misma `Idempotency-Key`.
       allOf:
         - $ref: './common.yaml#/components/schemas/Problem'

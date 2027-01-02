@@ -1,6 +1,7 @@
 /** Datos de prueba: órdenes, tokens y un fetch falso para los tests. */
 import type { MaintenanceOrder } from '../src/domain/maintenanceOrder';
 import type { RelocationOrder } from '../src/domain/relocationOrder';
+import type { Session } from '../src/domain/session';
 
 export function maintenanceOrder(overrides: Partial<MaintenanceOrder> = {}): MaintenanceOrder {
   return {
@@ -30,6 +31,10 @@ export function relocationOrder(overrides: Partial<RelocationOrder> = {}): Reloc
     dueAt: '2026-11-29T11:00:00.000Z',
     ...overrides,
   };
+}
+
+export function technicianSession(overrides: Partial<Session> = {}): Session {
+  return { token: 'the-token', technicianId: 'usr-tecnico-01', roles: ['maintenance'], expiresAt: null, ...overrides };
 }
 
 export function jwt(claims: Record<string, unknown>): string {

@@ -1,0 +1,25 @@
+{
+  "name": "urbanmove-user-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "UrbanMove · app de usuario: reservar, viajar, historial e incidencias (bloque A)",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "build:bundle": "vite build",
+    "test": "vitest run",
+    "test:contract": "vitest run --mode contract",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "ajv": "8.21.0",
+    "ajv-formats": "3.0.1",
+    "jsdom": "31.3.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.6",
+    "vitest": "5.1.2",
+    "yaml": "2.9.1"
+  }
+}

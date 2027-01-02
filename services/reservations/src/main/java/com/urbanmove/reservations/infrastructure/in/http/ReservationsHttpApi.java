@@ -2,10 +2,13 @@ package com.urbanmove.reservations.infrastructure.in.http;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.urbanmove.reservations.architecture.model.access.Caller;
-import com.urbanmove.reservations.infrastructure.http.RequestContext;
-import com.urbanmove.reservations.infrastructure.http.RequestContextHolder;
-import com.urbanmove.reservations.infrastructure.logging.JsonLogEncoder;
+import com.urbanmove.reservations.infrastructure.http.context.RequestContextHolder;
+import com.urbanmove.reservations.infrastructure.in.http.access.HttpRole;
+import com.urbanmove.reservations.infrastructure.in.http.access.RequestAttributes;
+import com.urbanmove.reservations.infrastructure.in.http.access.TokenVerifier;
+import com.urbanmove.reservations.infrastructure.in.http.answer.ApiProblem;
 import io.javalin.Javalin;
+import io.javalin.config.JavalinConfig;
 import io.javalin.http.Context;
 import io.javalin.http.Handler;
 import io.javalin.http.HttpResponseException;
@@ -17,23 +20,15 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.UUID;
-import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.slf4j.MDC;
 
 /** Adaptador primario HTTP (Javalin 7) del servicio `reservations` conforme a RFC 7807. */
 public final class ReservationsHttpApi {
 
-    public static final String CORRELATION_HEADER = "X-Correlation-Id";
     public static final String PROBLEM_JSON = "application/problem+json";
 
     private static final Logger log = LoggerFactory.getLogger(ReservationsHttpApi.class);
-    private static final String CALLER_ATTR = "caller";
-    private static final String CORRELATION_ATTR = "correlationId";
-    private static final Pattern CANONICAL_UUID = Pattern.compile(
-            "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
 
     private ReservationsHttpApi() {
     }
@@ -51,7 +46,7 @@ public final class ReservationsHttpApi {
             TokenVerifier tokenVerifier,
             Handler healthHandler,
             RequestContextHolder requestContextHolder,
-            ReservationHandlers handlers) {
+            ReservationRoutes routes) {
         Objects.requireNonNull(json, "json");
         Objects.requireNonNull(tokenVerifier, "tokenVerifier");
         Objects.requireNonNull(healthHandler, "healthHandler");
@@ -62,82 +57,35 @@ public final class ReservationsHttpApi {
             config.http.prefer405over404 = true;
             config.startup.showJavalinBanner = false;
 
-            config.routes.before(ctx -> bindRequestContext(ctx, requestContextHolder));
-            config.routes.beforeMatched(ctx -> authorize(ctx, tokenVerifier));
-            config.routes.after(ctx -> clearRequestContext(requestContextHolder));
-
+            registerFilters(config, tokenVerifier, requestContextHolder);
             config.routes.get("/health", healthHandler);
-
-            if (handlers != null) {
-                config.routes.post("/reservations", handlers::create, HttpRole.HUMAN_USER);
-                config.routes.get("/reservations", handlers::list, HttpRole.USER, HttpRole.ADMIN);
-                config.routes.post("/reservations/expirations", handlers::expire, HttpRole.ADMIN);
-                config.routes.get(
-                        "/reservations/vehicles/{vehicleId}/hold",
-                        handlers::getVehicleHold,
-                        HttpRole.USER,
-                        HttpRole.MAINTENANCE,
-                        HttpRole.ADMIN);
-                config.routes.get(
-                        "/reservations/{reservationId}",
-                        handlers::getById,
-                        HttpRole.USER,
-                        HttpRole.MAINTENANCE,
-                        HttpRole.ADMIN);
-                config.routes.post(
-                        "/reservations/{reservationId}/cancel", handlers::cancel, HttpRole.HUMAN_USER);
+            if (routes != null) {
+                routes.register(config);
             }
-
-            config.routes.exception(ApiProblem.class, (e, ctx) ->
-                    problem(ctx, e.status(), e.type(), e.title(), e.getMessage(), e.extensions()));
-            config.routes.exception(HttpResponseException.class, (e, ctx) -> {
-                HttpStatus status = HttpStatus.forStatus(e.getStatus());
-                String type = "/problems/" + status.name().toLowerCase(Locale.ROOT).replace('_', '-');
-                problem(ctx, status, type, status.getMessage(), e.getMessage(), Map.of());
-            });
-            config.routes.exception(Exception.class, (e, ctx) -> {
-                log.error("Unexpected error handling request", e);
-                problem(
-                        ctx,
-                        HttpStatus.INTERNAL_SERVER_ERROR,
-                        "/problems/internal",
-                        HttpStatus.INTERNAL_SERVER_ERROR.getMessage(),
-                        "Unexpected error.",
-                        Map.of());
-            });
+            registerErrorHandlers(config);
         });
     }
 
-    static Caller caller(Context ctx) {
-        return Objects.requireNonNull(ctx.attribute(CALLER_ATTR), "Authenticated caller missing");
+    private static void registerFilters(
+            JavalinConfig config, TokenVerifier tokenVerifier, RequestContextHolder requestContextHolder) {
+        config.routes.before(ctx -> RequestAttributes.bindRequestContext(ctx, requestContextHolder));
+        config.routes.beforeMatched(ctx -> authorize(ctx, tokenVerifier));
+        config.routes.after(_ -> RequestAttributes.clearRequestContext(requestContextHolder));
     }
 
-    static String correlationId(Context ctx) {
-        String id = ctx.attribute(CORRELATION_ATTR);
-        return id != null ? id : UUID.randomUUID().toString();
-    }
-
-    private static void bindRequestContext(Context ctx, RequestContextHolder requestContextHolder) {
-        String correlationId = validOrNew(ctx.header(CORRELATION_HEADER));
-        MDC.put(JsonLogEncoder.CORRELATION_ID, correlationId);
-        ctx.attribute(CORRELATION_ATTR, correlationId);
-        ctx.header(CORRELATION_HEADER, correlationId);
-        requestContextHolder.set(new RequestContext(ctx.header("Authorization"), correlationId));
-    }
-
-    private static void clearRequestContext(RequestContextHolder requestContextHolder) {
-        MDC.remove(JsonLogEncoder.CORRELATION_ID);
-        requestContextHolder.clear();
-    }
-
-    private static String validOrNew(String header) {
-        if (header != null) {
-            String trimmed = header.trim();
-            if (CANONICAL_UUID.matcher(trimmed).matches()) {
-                return UUID.fromString(trimmed).toString();
-            }
-        }
-        return UUID.randomUUID().toString();
+    private static void registerErrorHandlers(JavalinConfig config) {
+        config.routes.exception(ApiProblem.class, (e, ctx) ->
+                problem(ctx, e.status(), e.type(), e.title(), e.getMessage(), e.extensions()));
+        config.routes.exception(HttpResponseException.class, (e, ctx) -> {
+            HttpStatus status = HttpStatus.forStatus(e.getStatus());
+            String type = "/problems/" + status.name().toLowerCase(Locale.ROOT).replace('_', '-');
+            problem(ctx, status, type, status.getMessage(), e.getMessage(), Map.of());
+        });
+        config.routes.exception(Exception.class, (e, ctx) -> {
+            log.error("Unexpected error handling request", e);
+            HttpStatus status = HttpStatus.INTERNAL_SERVER_ERROR;
+            problem(ctx, status, "/problems/internal", status.getMessage(), "Unexpected error.", Map.of());
+        });
     }
 
     private static void authorize(Context ctx, TokenVerifier tokenVerifier) {
@@ -153,7 +101,7 @@ public final class ReservationsHttpApi {
         if (!permitted) {
             throw ApiProblem.forbidden();
         }
-        ctx.attribute(CALLER_ATTR, caller);
+        RequestAttributes.setCaller(ctx, caller);
     }
 
     private static void problem(
@@ -171,7 +119,7 @@ public final class ReservationsHttpApi {
             body.put("detail", detail);
         }
         body.put("instance", ctx.path());
-        body.put("correlationId", correlationId(ctx));
+        body.put("correlationId", RequestAttributes.correlationId(ctx));
         body.putAll(extra);
         ctx.status(status).json(body).contentType(PROBLEM_JSON);
     }

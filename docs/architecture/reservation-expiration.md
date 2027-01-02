@@ -92,7 +92,7 @@ sequenceDiagram
 | `200 OK` con `hasMore: false` | No aplica | Éxito (`status: "COMPLETED"`) | `INFO` | Fin del barrido; siguiente disparo en 1 min. |
 | `200 OK` con `hasMore: true` y `remainingTime <= safetyMargin` | No aplica | Éxito (`status: "STOPPED_EARLY"`, `stopReason: "SAFETY_MARGIN_REACHED"`) | `WARN` | No va a DLQ; la siguiente invocación programada continúa. |
 | `200 OK` con `hasMore: true` y `expiredCount == 0` (M4) | No aplica | Éxito (`status: "STOPPED_EARLY"`, `stopReason: "ZERO_PROGRESS_WITH_HAS_MORE"`) | **`ERROR`** (`alert=EXPIRATION_ZERO_PROGRESS`) | Detiene el bucle sin agotar el timeout y alerta a operaciones; investigar logs de `reservations` (`BrokenHoldInvariant` / `BROKEN_HOLDS`). |
-| `5xx`, `429`, `408`, timeout total de petición/cuerpo (`HttpTimeoutException` vía `sendAsync().orTimeout`) o fallo de red (`IOException`) | Sí, hasta `MAX_ATTEMPTS` (3) con *backoff* exponencial + *jitter* | Si se recupera: éxito. Si agota intentos: lanza `ExpirationSweepFailedException` | `WARN` por intento; `ERROR` al agotar | AWS Lambda reintenta 2 veces más; si persiste, envía payload con `condition: "RetriesExhausted"` a `reservation-expiration-dlq`. |
+| `5xx`, `429`, `408`, timeout total de petición/cuerpo (`HttpTimeoutException` vía `sendAsync().get(timeout)`, que al vencer cancela la petición y cierra la conexión) o fallo de red (`IOException`) | Sí, hasta `MAX_ATTEMPTS` (3) con *backoff* exponencial + *jitter* | Si se recupera: éxito. Si agota intentos: lanza `ExpirationSweepFailedException` | `WARN` por intento; `ERROR` al agotar | AWS Lambda reintenta 2 veces más; si persiste, envía payload con `condition: "RetriesExhausted"` a `reservation-expiration-dlq`. |
 | `401` o `403` (secreto JWT erróneo o rol rechazado) | **No** (fallo inmediato en intento 1) | Lanza `ExpirationSweepFailedException` | `ERROR` | AWS Lambda reintenta 2 veces y envía a `reservation-expiration-dlq`. Corregir `JWT_SECRET`. |
 | Otros `4xx` (`400`, `404`) o cuerpo `200` mal formado | **No** (fallo inmediato en intento 1) | Lanza `ExpirationSweepFailedException` | `ERROR` | AWS Lambda reintenta 2 veces y envía a `reservation-expiration-dlq`. Revisar contrato/URL. |
 | Fallo de entrega desde EventBridge (permisos o *throttling*) | No aplica (no invoca el handler) | — | — | `DeadLetterConfig` del target de EventBridge envía el evento a `reservation-expiration-dlq`. |
@@ -174,7 +174,7 @@ A diferencia de una cola de eventos de negocio, los mensajes de `reservation-exp
 
 ### Local (`docker-compose.yml` + `infra/local/localstack/init-aws.sh`)
 - El servicio `lambda-build` compila `lambdas/reservation-expiration/target/reservation-expiration.jar` y lo monta en el contenedor de `localstack`.
-- `init-aws.sh` crea la cola `reservation-expiration-dlq`, despliega la función (`runtime = java21`, `memory-size = 256`, `timeout = 30`, `role = arn:aws:iam::000000000000:role/LabRole`), configura `put-function-event-invoke-config --maximum-retry-attempts 2 --destination-config '{"OnFailure":{"Destination":"<dlq-arn>"}}'`, crea la regla `events put-rule --schedule-expression "rate(1 minute)"` en estado **`DISABLED`**, añade `lambda add-permission` para EventBridge y registra el target con `DeadLetterConfig`.
+- `init-aws.sh` crea la cola `reservation-expiration-dlq`, despliega la función (`runtime = java25`, `memory-size = 256`, `timeout = 30`, `role = arn:aws:iam::000000000000:role/LabRole`), configura `put-function-event-invoke-config --maximum-retry-attempts 2 --destination-config '{"OnFailure":{"Destination":"<dlq-arn>"}}'`, crea la regla `events put-rule --schedule-expression "rate(1 minute)"` en estado **`DISABLED`**, añade `lambda add-permission` para EventBridge y registra el target con `DeadLetterConfig`.
 - Para garantizar que `reservation-expiration-dlq` permanezca **vacía en un arranque normal** aunque `reservations` tarde en compilar o arrancar, `init-aws.sh` espera en segundo plano a que `http://reservations:8080/health` responda `200` y entonces ejecuta `put-rule --state ENABLED` + `put-targets` (requisito de LocalStack 4.14.0 para registrar el *job* en el planificador, ver §4). Así no se produce ningún disparo fallido antes de que `reservations` esté operativo y `docker compose up -d --wait` termina limpio sin contenedores efímeros adicionales.
 
 ### Recursos Terraform requeridos para AWS Academy (A-17)
@@ -191,7 +191,7 @@ Cumpliendo estrictamente `AGENTS.md` §8 (**exclusivamente `data.aws_iam_role.la
 6. **`aws_lambda_function.reservation_expiration`**:
    - `function_name = "reservation-expiration"`
    - `role = data.aws_iam_role.lab_role.arn`
-   - `runtime = "java21"`
+   - `runtime = "java25"`
    - `handler = "com.urbanmove.reservationexpiration.infrastructure.config.ReservationExpirationHandler::handleRequest"`
    - `filename = ".../lambdas/reservation-expiration/target/reservation-expiration.jar"` + `source_code_hash = filebase64sha256(...)`
    - `memory_size = 256`, `timeout = 30`

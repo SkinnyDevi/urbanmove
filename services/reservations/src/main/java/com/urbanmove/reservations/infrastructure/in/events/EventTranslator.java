@@ -3,7 +3,6 @@ package com.urbanmove.reservations.infrastructure.in.events;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.urbanmove.reservations.architecture.model.ParseResult;
 import com.urbanmove.reservations.architecture.model.reservation.ReservationId;
 import com.urbanmove.reservations.architecture.model.reservation.RideId;
 import com.urbanmove.reservations.architecture.model.reservation.UserId;
@@ -14,7 +13,6 @@ import com.urbanmove.reservations.architecture.ports.in.events.ApplyRideFinished
 import com.urbanmove.reservations.architecture.ports.in.events.ApplyRideStarted;
 import java.io.IOException;
 import java.time.Instant;
-import java.time.format.DateTimeParseException;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -27,8 +25,6 @@ public final class EventTranslator {
     private static final String RIDE_FINISHED = "RideFinished";
     private static final String EXPECTED_SOURCE = "urbanmove.rides";
     private static final Pattern SCHEMA_VERSION_PATTERN = Pattern.compile("^1\\.\\d+\\.\\d+$");
-    private static final Pattern CANONICAL_UUID = Pattern.compile(
-            "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
 
     private final ObjectMapper json;
 
@@ -38,26 +34,11 @@ public final class EventTranslator {
     }
 
     /** Evento traducido listo para despacharse al puerto de entrada correspondiente. */
-    public sealed interface TranslatedEvent
-            permits TranslatedEvent.RideStarted, TranslatedEvent.RideFinished {
+    public sealed interface TranslatedEvent {
 
-        record RideStarted(ApplyRideStarted.Command command) implements TranslatedEvent {
-        }
+        record RideStarted(ApplyRideStarted.Command command) implements TranslatedEvent {}
 
-        record RideFinished(ApplyRideFinished.Command command) implements TranslatedEvent {
-        }
-    }
-
-    /** Señala un mensaje JSON corrupto o que incumple el contrato AsyncAPI de los eventos consumidos. */
-    public static final class MalformedEventException extends RuntimeException {
-
-        public MalformedEventException(String message) {
-            super(message);
-        }
-
-        public MalformedEventException(String message, Throwable cause) {
-            super(message, cause);
-        }
+        record RideFinished(ApplyRideFinished.Command command) implements TranslatedEvent {}
     }
 
     public Optional<String> extractCorrelationId(String body) {
@@ -73,12 +54,8 @@ public final class EventTranslator {
             if (correlation == null || !correlation.isTextual()) {
                 return Optional.empty();
             }
-            String trimmed = correlation.asText().trim();
-            if (!CANONICAL_UUID.matcher(trimmed).matches()) {
-                return Optional.empty();
-            }
-            return Optional.of(UUID.fromString(trimmed).toString());
-        } catch (IOException | IllegalArgumentException ignored) {
+            return EventFields.canonicalUuid(correlation.asText().trim()).map(UUID::toString);
+        } catch (IOException _) {
             return Optional.empty();
         }
     }
@@ -87,6 +64,19 @@ public final class EventTranslator {
         if (body == null || body.isBlank()) {
             throw new MalformedEventException("Event body must not be blank");
         }
+        EventFields root = readEnvelope(body);
+        String eventType = root.text("eventType");
+        if (!RIDE_STARTED.equals(eventType) && !RIDE_FINISHED.equals(eventType)) {
+            return Optional.empty();
+        }
+        Envelope envelope = validateEnvelope(root, eventType);
+        if (RIDE_STARTED.equals(eventType)) {
+            return Optional.of(translateRideStarted(envelope));
+        }
+        return Optional.of(translateRideFinished(envelope));
+    }
+
+    private EventFields readEnvelope(String body) {
         JsonNode root;
         try {
             root = json.readTree(body);
@@ -96,65 +86,40 @@ public final class EventTranslator {
         if (root == null || !root.isObject()) {
             throw new MalformedEventException("Event envelope must be a JSON object");
         }
+        return EventFields.ofEnvelope(root);
+    }
 
-        String eventType = requiredText(root, "eventType");
-        if (!RIDE_STARTED.equals(eventType) && !RIDE_FINISHED.equals(eventType)) {
-            return Optional.empty();
-        }
+    private static Envelope validateEnvelope(EventFields root, String eventType) {
+        UUID eventId = root.uuid("eventId");
+        root.instant("timestamp");
+        UUID correlationId = root.uuid("correlationId");
 
-        UUID eventId = parseUuid(requiredText(root, "eventId"), "eventId");
-        parseInstant(requiredText(root, "timestamp"), "timestamp");
-        UUID correlationId = parseUuid(requiredText(root, "correlationId"), "correlationId");
-
-        String schemaVersion = requiredText(root, "schemaVersion");
+        String schemaVersion = root.text("schemaVersion");
         if (!SCHEMA_VERSION_PATTERN.matcher(schemaVersion).matches()) {
             throw new MalformedEventException("Field 'schemaVersion' must match ^1\\.\\d+\\.\\d+$");
         }
 
-        String source = requiredText(root, "source");
+        String source = root.text("source");
         if (!EXPECTED_SOURCE.equals(source)) {
             throw new MalformedEventException(
                     "Invalid source for " + eventType + ": expected '" + EXPECTED_SOURCE + "'");
         }
 
-        JsonNode payload = root.get("payload");
-        if (payload == null || !payload.isObject()) {
-            throw new MalformedEventException("Missing or invalid payload object");
-        }
-
-        if (RIDE_STARTED.equals(eventType)) {
-            return Optional.of(translateRideStarted(eventId, correlationId, payload));
-        }
-        return Optional.of(translateRideFinished(eventId, correlationId, payload));
+        return new Envelope(eventId, correlationId, root.payload());
     }
 
-    private static TranslatedEvent.RideStarted translateRideStarted(
-            UUID eventId, UUID correlationId, JsonNode payload) {
-        RideId rideId = parseDomain(RideId.parse(requiredText(payload, "rideId")), "payload.rideId");
-        VehicleId vehicleId = parseDomain(VehicleId.parse(requiredText(payload, "vehicleId")), "payload.vehicleId");
-        VehicleType vehicleType =
-                parseDomain(VehicleType.parse(requiredText(payload, "vehicleType")), "payload.vehicleType");
-        UserId userId = parseDomain(UserId.parse(requiredText(payload, "userId")), "payload.userId");
-        ZoneId originZoneId =
-                parseDomain(ZoneId.parse(requiredText(payload, "originZoneId")), "payload.originZoneId");
-        Instant startedAt = parseInstant(requiredText(payload, "startedAt"), "payload.startedAt");
-
-        if (!payload.has("reservationId")) {
-            throw new MalformedEventException("Missing required field 'payload.reservationId'");
-        }
-        JsonNode resNode = payload.get("reservationId");
-        Optional<ReservationId> reservationId;
-        if (resNode == null || resNode.isNull()) {
-            reservationId = Optional.empty();
-        } else if (resNode.isTextual()) {
-            reservationId = Optional.of(
-                    parseDomain(ReservationId.parse(resNode.asText()), "payload.reservationId"));
-        } else {
-            throw new MalformedEventException("Field 'payload.reservationId' must be a string or null");
-        }
+    private static TranslatedEvent.RideStarted translateRideStarted(Envelope envelope) {
+        EventFields payload = envelope.payload();
+        RideId rideId = payload.value("rideId", RideId::parse);
+        VehicleId vehicleId = payload.value("vehicleId", VehicleId::parse);
+        VehicleType vehicleType = payload.value("vehicleType", VehicleType::parse);
+        UserId userId = payload.value("userId", UserId::parse);
+        ZoneId originZoneId = payload.value("originZoneId", ZoneId::parse);
+        Instant startedAt = payload.instant("startedAt");
+        Optional<ReservationId> reservationId = payload.nullableValue("reservationId", ReservationId::parse);
 
         return new TranslatedEvent.RideStarted(new ApplyRideStarted.Command(
-                eventId,
+                envelope.eventId(),
                 rideId,
                 vehicleId,
                 vehicleType,
@@ -162,56 +127,25 @@ public final class EventTranslator {
                 reservationId,
                 originZoneId,
                 startedAt,
-                correlationId));
+                envelope.correlationId()));
     }
 
-    private static TranslatedEvent.RideFinished translateRideFinished(
-            UUID eventId, UUID correlationId, JsonNode payload) {
-        RideId rideId = parseDomain(RideId.parse(requiredText(payload, "rideId")), "payload.rideId");
-        VehicleId vehicleId = parseDomain(VehicleId.parse(requiredText(payload, "vehicleId")), "payload.vehicleId");
-        parseDomain(VehicleType.parse(requiredText(payload, "vehicleType")), "payload.vehicleType");
-        parseDomain(UserId.parse(requiredText(payload, "userId")), "payload.userId");
-        parseDomain(ZoneId.parse(requiredText(payload, "originZoneId")), "payload.originZoneId");
-        parseDomain(ZoneId.parse(requiredText(payload, "destinationZoneId")), "payload.destinationZoneId");
-        parseInstant(requiredText(payload, "startedAt"), "payload.startedAt");
-        Instant finishedAt = parseInstant(requiredText(payload, "finishedAt"), "payload.finishedAt");
+    private static TranslatedEvent.RideFinished translateRideFinished(Envelope envelope) {
+        EventFields payload = envelope.payload();
+        RideId rideId = payload.value("rideId", RideId::parse);
+        VehicleId vehicleId = payload.value("vehicleId", VehicleId::parse);
+        payload.value("vehicleType", VehicleType::parse);
+        payload.value("userId", UserId::parse);
+        payload.value("originZoneId", ZoneId::parse);
+        payload.value("destinationZoneId", ZoneId::parse);
+        payload.instant("startedAt");
+        Instant finishedAt = payload.instant("finishedAt");
 
         return new TranslatedEvent.RideFinished(
-                new ApplyRideFinished.Command(eventId, rideId, vehicleId, finishedAt, correlationId));
+                new ApplyRideFinished.Command(
+                        envelope.eventId(), rideId, vehicleId, finishedAt, envelope.correlationId()));
     }
 
-    private static String requiredText(JsonNode node, String field) {
-        JsonNode value = node.get(field);
-        if (value == null || !value.isTextual() || value.asText().isBlank()) {
-            throw new MalformedEventException("Missing or invalid field '" + field + "'");
-        }
-        return value.asText();
-    }
-
-    private static UUID parseUuid(String raw, String field) {
-        if (!CANONICAL_UUID.matcher(raw).matches()) {
-            throw new MalformedEventException("Field '" + field + "' must be a valid UUID");
-        }
-        try {
-            return UUID.fromString(raw);
-        } catch (IllegalArgumentException e) {
-            throw new MalformedEventException("Field '" + field + "' must be a valid UUID", e);
-        }
-    }
-
-    private static Instant parseInstant(String raw, String field) {
-        try {
-            return Instant.parse(raw);
-        } catch (DateTimeParseException e) {
-            throw new MalformedEventException("Field '" + field + "' must be a valid ISO-8601 instant", e);
-        }
-    }
-
-    private static <T> T parseDomain(ParseResult<T> result, String field) {
-        return switch (result) {
-            case ParseResult.Valid<T>(T value) -> value;
-            case ParseResult.Invalid<T>(String reason) ->
-                    throw new MalformedEventException("Invalid field '" + field + "': " + reason);
-        };
-    }
+    /** Datos comunes del sobre ya validados. */
+    private record Envelope(UUID eventId, UUID correlationId, EventFields payload) {}
 }

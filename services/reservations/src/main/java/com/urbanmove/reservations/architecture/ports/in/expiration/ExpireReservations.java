@@ -11,8 +11,7 @@ public interface ExpireReservations {
     Result execute(Command command);
 
     /** Orden de barrido acotado de reservas vencidas. */
-    record Command(Caller caller, int maxBatchSize) {
-    }
+    record Command(Caller caller, int maxBatchSize) {}
 
     /** Resumen del lote procesado junto con las reservas expiradas. */
     record BatchSummary(
@@ -27,12 +26,10 @@ public interface ExpireReservations {
     }
 
     /** Resultado sellado del barrido de expiración. */
-    sealed interface Result permits Result.Completed, Result.Forbidden {
+    sealed interface Result {
 
-        record Completed(BatchSummary summary) implements Result {
-        }
+        record Completed(BatchSummary summary) implements Result {}
 
-        record Forbidden() implements Result {
-        }
+        record Forbidden() implements Result {}
     }
 }

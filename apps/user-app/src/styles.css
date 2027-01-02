@@ -1,0 +1,156 @@
+/* Base de la app: variables, marco y componentes comunes. Pensada primero para el móvil, con tema claro y oscuro.
+   Lo propio de cada feature va en el CSS de su carpeta (src/interfaces/ui/<feature>/). */
+:root {
+  --bg: #f4f6f8;
+  --surface: #ffffff;
+  --text: #1c2430;
+  --muted: #566373;
+  --border: #d9dee4;
+  --control-border: #7d8996;
+  --primary: #0f6e5c;
+  --primary-text: #ffffff;
+  --danger: #b42318;
+  --ok-bg: #e5f4ee;
+  --error-bg: #fdecea;
+  --warn: #9a4f05;
+  --focus: #1d5fd1;
+  --nav-height: 56px;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  color: var(--text);
+  background: var(--bg);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #11161c;
+    --surface: #1a2129;
+    --text: #e6eaee;
+    --muted: #9aa6b2;
+    --border: #2c3640;
+    --control-border: #6d7a87;
+    --primary: #3fb59a;
+    --primary-text: #0b1512;
+    --danger: #f97066;
+    --ok-bg: #173229;
+    --error-bg: #3a1a17;
+    --warn: #f5a524;
+    --focus: #8ab4ff;
+  }
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+/* Al llevar el foco o la vista a algo, que no quede debajo de la navegación fija de abajo. */
+html { scroll-padding-bottom: calc(var(--nav-height) + 1.25rem + env(safe-area-inset-bottom)); }
+/* Ni debajo de los avisos, que se quedan arriba: lo mismo que pueden llegar a ocupar. */
+html:has(.notice) { scroll-padding-top: calc(40vh + 0.5rem); }
+body { margin: 0; background: var(--bg); line-height: 1.45; }
+button, input, select, textarea { font: inherit; }
+a { color: var(--primary); }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+/* El foco va al encabezado al cambiar de pantalla para anunciarla, no porque se pueda pulsar. */
+h1:focus { outline: none; }
+
+/* Marco */
+.topbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 8px 16px; min-height: 56px; background: var(--surface); border-bottom: 1px solid var(--border);
+}
+.brand { font-weight: 700; font-size: 1.1rem; color: var(--text); text-decoration: none; display: inline-flex; align-items: center; min-height: 44px; }
+
+.main-nav {
+  position: fixed; inset: auto 0 0; z-index: 20; background: var(--surface); border-top: 1px solid var(--border);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+/* safe: si los apartados no caben, centrarlos dejaría el primero fuera de la parte que se puede desplazar. */
+.main-nav ul { display: flex; justify-content: safe center; margin: 0; padding: 0; list-style: none; overflow-x: auto; }
+.main-nav li { flex: 1 1 0; min-width: max-content; }
+.main-nav a {
+  display: grid; place-items: center; min-height: var(--nav-height); padding: 0 4px;
+  color: var(--muted); font-size: 0.82rem; text-decoration: none; border-top: 3px solid transparent;
+}
+/* Con un viaje o una reserva hay cinco apartados: así caben en los móviles más estrechos. */
+@media (max-width: 359px) {
+  .main-nav a { font-size: 0.76rem; }
+}
+.main-nav a:focus-visible { outline-offset: -3px; }
+.main-nav a[aria-current] { color: var(--text); font-weight: 600; border-top-color: var(--primary); }
+
+.content { max-width: 960px; margin: 0 auto; padding: 16px 16px calc(var(--nav-height) + 32px + env(safe-area-inset-bottom)); }
+.content > h1 { font-size: 1.35rem; margin: 0 0 14px; }
+
+@media (min-width: 720px) {
+  html { scroll-padding-bottom: 0; }
+  .main-nav { position: static; border-top: 0; border-bottom: 1px solid var(--border); }
+  .main-nav ul { max-width: 960px; margin: 0 auto; padding: 0 8px; justify-content: flex-start; }
+  .main-nav li { flex: 0 0 auto; }
+  .main-nav a { padding: 0 14px; font-size: 0.95rem; border-top: 0; border-bottom: 3px solid transparent; }
+  .main-nav a[aria-current] { border-bottom-color: var(--primary); }
+  .content { padding-bottom: 32px; }
+}
+
+/* Avisos */
+.notices { position: sticky; top: 0; z-index: 10; display: grid; gap: 6px; max-height: 40vh; overflow-y: auto; max-width: 960px; margin: 8px auto 0; padding: 0 16px; }
+.notice { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 6px 6px 6px 12px; border-radius: 8px; border: 1px solid var(--border); }
+.notice span { flex: 1; }
+.notice small { width: 100%; order: 3; padding-bottom: 4px; color: var(--muted); overflow-wrap: anywhere; }
+.notice-ok { background: var(--ok-bg); }
+.notice-error { background: var(--error-bg); }
+
+/* Tarjetas y listas */
+.list { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); margin: 0 0 12px; padding: 0; list-style: none; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+.card header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+.card h2, .card h3 { margin: 0; overflow-wrap: anywhere; min-width: 0; }
+.card h2 { font-size: 1.12rem; }
+.card h3 { font-size: 1rem; }
+/* Con el texto agrandado en un móvil, los nombres no dejarían sitio a sus valores */
+.card dl { display: grid; grid-template-columns: fit-content(45%) 1fr; gap: 4px 12px; margin: 0 0 10px; font-size: 0.94rem; }
+.card dt { color: var(--muted); }
+.card dd { margin: 0; overflow-wrap: anywhere; }
+.badge { font-size: 0.82rem; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); white-space: nowrap; }
+/* Aviso leve en una tarjeta, p. ej. batería baja */
+.badge-warn { color: var(--warn); border-color: currentColor; font-weight: 600; }
+.empty { color: var(--muted); }
+.loading-area { display: grid; gap: 8px; justify-items: start; }
+.loading-area > .list, .loading-area > div { width: 100%; }
+.loading-area [tabindex='-1']:focus:not(:focus-visible) { outline: none; }
+.load-status { color: var(--muted); }
+.load-status small { overflow-wrap: anywhere; }
+.load-error { margin: 0; color: var(--danger); }
+/* Pantalla sin nada que enseñar, con su salida */
+.dead-end { display: grid; gap: 4px; justify-items: start; }
+.dead-end p { margin: 0; }
+.dead-end a { display: inline-flex; align-items: center; min-height: 44px; }
+.dead-end small { color: var(--muted); overflow-wrap: anywhere; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-bottom: 12px; }
+/* En rem: al agrandar el texto, o en un móvil, cada filtro pasa a su línea en vez de cortar la opción elegida */
+.toolbar .field { flex: 1 1 14rem; }
+@media (min-width: 720px) {
+  .toolbar .field { max-width: 20rem; }
+}
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* Formularios y botones: 44 px de alto como mínimo para poder pulsarlos con el dedo */
+.form { display: grid; gap: 14px; max-width: 480px; }
+.field { display: grid; gap: 4px; }
+.field label { font-size: 0.92rem; font-weight: 600; }
+.field input, .field select, .field textarea {
+  width: 100%; min-height: 44px; padding: 9px 10px; border: 1px solid var(--control-border); border-radius: 8px;
+  background: var(--surface); color: var(--text); font-size: 1rem;
+}
+.field .check { display: flex; align-items: center; gap: 10px; }
+.field .check input { flex: none; width: 24px; min-height: 24px; height: 24px; margin: 0; padding: 0; accent-color: var(--primary); }
+.field .check label { flex: 1; display: flex; align-items: center; min-height: 44px; }
+.field [aria-invalid='true'] { border-color: var(--danger); border-width: 2px; }
+.field-error { margin: 0; color: var(--danger); font-size: 0.88rem; }
+.hint { margin: 0; color: var(--muted); font-size: 0.86rem; }
+
+button.primary, button.secondary, button.danger {
+  min-height: 44px; padding: 9px 16px; border-radius: 8px; border: 1px solid transparent; cursor: pointer;
+}
+button.primary { background: var(--primary); color: var(--primary-text); }
+button.secondary { background: transparent; color: var(--text); border-color: var(--control-border); }
+button.danger { background: transparent; color: var(--danger); border-color: var(--danger); }
+button.link { min-width: 44px; min-height: 44px; padding: 4px 8px; background: none; border: 0; color: var(--muted); cursor: pointer; }
+button:disabled, button[aria-disabled='true'] { opacity: 0.55; cursor: progress; }

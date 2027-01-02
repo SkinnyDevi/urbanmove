@@ -1,17 +1,33 @@
 package com.urbanmove.reservations.unit;
 
-import com.urbanmove.reservations.architecture.model.reservation.Reservation;
+import com.urbanmove.reservations.architecture.model.reservation.PageRequest;
+import com.urbanmove.reservations.architecture.model.reservation.ReservationFilter;
 import com.urbanmove.reservations.architecture.model.reservation.ReservationId;
 import com.urbanmove.reservations.architecture.model.reservation.RideId;
 import com.urbanmove.reservations.architecture.model.reservation.UserId;
-import com.urbanmove.reservations.architecture.model.vehicle.VehicleHold;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ActiveReservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.CancelledReservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ConvertedReservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ExpiredReservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.Reservation;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ReservationDetails;
+import com.urbanmove.reservations.architecture.model.reservation.lifecycle.ReservationWindow;
 import com.urbanmove.reservations.architecture.model.vehicle.VehicleId;
+import com.urbanmove.reservations.architecture.model.vehicle.hold.ActiveHold;
+import com.urbanmove.reservations.architecture.model.vehicle.hold.EmptyHold;
+import com.urbanmove.reservations.architecture.model.vehicle.hold.VehicleHold;
+import com.urbanmove.reservations.architecture.ports.in.reservation.ListReservations;
 import com.urbanmove.reservations.architecture.ports.out.Lookup;
 import com.urbanmove.reservations.architecture.ports.out.events.EventDispatcher;
 import com.urbanmove.reservations.architecture.ports.out.persistence.IdempotencyStore;
 import com.urbanmove.reservations.architecture.ports.out.persistence.ProcessedEvents;
 import com.urbanmove.reservations.architecture.ports.out.persistence.ReservationReader;
 import com.urbanmove.reservations.architecture.ports.out.persistence.ReservationWriter;
+import com.urbanmove.reservations.architecture.ports.out.persistence.expiration.ExpirationCandidates;
+import com.urbanmove.reservations.architecture.ports.out.persistence.expiration.ExpirationWriter;
+import com.urbanmove.reservations.architecture.ports.out.persistence.ride.RideEventWriter;
+import com.urbanmove.reservations.architecture.ports.out.persistence.ride.RideStartedEffect;
+import com.urbanmove.reservations.architecture.ports.out.persistence.ride.RideStartedPlan;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -24,12 +40,18 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
-/** Fake transaccional en memoria (Liskov) con las mismas condiciones atómicas que DynamoReservationWriter. */
+/** Fake transaccional en memoria (Liskov) con las mismas condiciones atómicas que los escritores de DynamoDB. */
 public final class InMemoryReservationsStore
-        implements ReservationReader, ReservationWriter, IdempotencyStore, ProcessedEvents {
+        implements ReservationReader,
+                ReservationWriter,
+                ExpirationWriter,
+                ExpirationCandidates,
+                RideEventWriter,
+                IdempotencyStore,
+                ProcessedEvents {
 
     private final Map<ReservationId, Reservation> reservations = new HashMap<>();
-    private final Map<VehicleId, VehicleHold.Active> vehicleHolds = new HashMap<>();
+    private final Map<VehicleId, ActiveHold> vehicleHolds = new HashMap<>();
     private final Map<UserId, UserHold> userHolds = new HashMap<>();
     private final Map<VehicleId, ActiveRideMarker> activeRides = new HashMap<>();
     private final Map<RideId, EndedRideTombstone> endedRides = new HashMap<>();
@@ -99,10 +121,10 @@ public final class InMemoryReservationsStore
     public synchronized void seedReservation(Reservation reservation, boolean withHolds) {
         Reservation truncated = truncateReservation(reservation);
         reservations.put(truncated.reservationId(), truncated);
-        if (withHolds && truncated instanceof Reservation.Active active) {
+        if (withHolds && truncated instanceof ActiveReservation active) {
             vehicleHolds.put(
                     active.vehicleId(),
-                    new VehicleHold.Active(
+                    new ActiveHold(
                             active.vehicleId(), active.reservationId(), active.userId(), active.expiresAt()));
             userHolds.put(
                     active.userId(),
@@ -110,10 +132,10 @@ public final class InMemoryReservationsStore
         }
     }
 
-    public synchronized void seedVehicleHold(VehicleHold.Active hold) {
+    public synchronized void seedVehicleHold(ActiveHold hold) {
         vehicleHolds.put(
                 hold.vehicleId(),
-                new VehicleHold.Active(
+                new ActiveHold(
                         hold.vehicleId(), hold.reservationId(), hold.userId(), ms(hold.expiresAt())));
     }
 
@@ -167,8 +189,8 @@ public final class InMemoryReservationsStore
 
     @Override
     public synchronized VehicleHold findVehicleHold(VehicleId vehicleId) {
-        VehicleHold.Active hold = vehicleHolds.get(vehicleId);
-        return hold == null ? new VehicleHold.Empty(vehicleId) : hold;
+        ActiveHold hold = vehicleHolds.get(vehicleId);
+        return hold == null ? new EmptyHold(vehicleId) : hold;
     }
 
     @Override
@@ -190,11 +212,11 @@ public final class InMemoryReservationsStore
     }
 
     @Override
-    public synchronized ListOutcome list(SearchQuery query) {
+    public synchronized ListOutcome list(ReservationFilter filter, PageRequest page, Instant now) {
         int offset = 0;
-        if (query.cursor().isPresent()) {
+        if (page.cursor().isPresent()) {
             try {
-                offset = Integer.parseInt(query.cursor().get());
+                offset = Integer.parseInt(page.cursor().get());
                 if (offset < 0) {
                     return new ListOutcome.InvalidCursor();
                 }
@@ -204,34 +226,34 @@ public final class InMemoryReservationsStore
         }
 
         List<Reservation> matched = reservations.values().stream()
-                .map(r -> r.projectIfExpired(query.now()))
-                .filter(r -> query.userId().isEmpty() || r.userId().equals(query.userId().get()))
-                .filter(r -> query.vehicleId().isEmpty() || r.vehicleId().equals(query.vehicleId().get()))
-                .filter(r -> query.zoneId().isEmpty() || r.zoneId().equals(query.zoneId().get()))
-                .filter(r -> query.statuses().isEmpty() || query.statuses().contains(stateOf(r)))
+                .map(r -> r.projectIfExpired(now))
+                .filter(r -> filter.userId().isEmpty() || r.userId().equals(filter.userId().get()))
+                .filter(r -> filter.vehicleId().isEmpty() || r.vehicleId().equals(filter.vehicleId().get()))
+                .filter(r -> filter.zoneId().isEmpty() || r.zoneId().equals(filter.zoneId().get()))
+                .filter(r -> filter.states().isEmpty() || filter.states().contains(stateOf(r)))
                 .sorted(Comparator.comparing(Reservation::reservedAt).reversed()
                         .thenComparing(r -> r.reservationId().value(), Comparator.reverseOrder()))
                 .toList();
 
         if (offset >= matched.size()) {
-            return new ListOutcome.Listed(new ReservationPage(List.of(), Optional.empty()));
+            return new ListOutcome.Listed(new ListReservations.Page(List.of(), Optional.empty()));
         }
-        int end = Math.min(offset + query.limit(), matched.size());
+        int end = Math.min(offset + page.limit(), matched.size());
         List<Reservation> slice = matched.subList(offset, end);
         Optional<String> nextCursor = end < matched.size() ? Optional.of(String.valueOf(end)) : Optional.empty();
-        return new ListOutcome.Listed(new ReservationPage(slice, nextCursor));
+        return new ListOutcome.Listed(new ListReservations.Page(slice, nextCursor));
     }
 
     @Override
-    public synchronized ExpirationCandidatePage findExpiredActiveCandidates(
+    public synchronized ExpirationCandidates.CandidatePage findExpiredActiveCandidates(
             Instant upToInclusive, int pageLimit, Optional<String> continuationToken) {
         if (onEachCandidateQuery != null) {
             onEachCandidateQuery.run();
         }
         String afterKey = continuationToken.orElse("");
-        List<Reservation.Active> all = reservations.values().stream()
-                .filter(Reservation.Active.class::isInstance)
-                .map(Reservation.Active.class::cast)
+        List<ActiveReservation> all = reservations.values().stream()
+                .filter(ActiveReservation.class::isInstance)
+                .map(ActiveReservation.class::cast)
                 .filter(a -> !quarantinedHolds.contains(a.reservationId()))
                 .filter(a -> !upToInclusive.isBefore(a.expiresAt()))
                 .filter(a -> afterKey.isEmpty() || expirationSortKey(a).compareTo(afterKey) > 0)
@@ -239,23 +261,23 @@ public final class InMemoryReservationsStore
                 .toList();
 
         if (all.isEmpty()) {
-            return new ExpirationCandidatePage(List.of(), Optional.empty());
+            return new ExpirationCandidates.CandidatePage(List.of(), Optional.empty());
         }
         int end = Math.min(pageLimit, all.size());
-        List<Reservation.Active> slice = all.subList(0, end);
+        List<ActiveReservation> slice = all.subList(0, end);
         Optional<String> next = end < all.size()
                 ? Optional.of(expirationSortKey(slice.get(slice.size() - 1)))
                 : Optional.empty();
-        return new ExpirationCandidatePage(slice, next);
+        return new ExpirationCandidates.CandidatePage(slice, next);
     }
 
-    private static String expirationSortKey(Reservation.Active active) {
+    private static String expirationSortKey(ActiveReservation active) {
         return active.expiresAt().toString() + "#" + active.reservationId().value();
     }
 
     @Override
     public synchronized CreateOutcome create(
-            Reservation.Active reservation,
+            ActiveReservation reservation,
             UUID idempotencyKey,
             IdempotencyRecord idempotencyRecord,
             List<EventDispatcher.OutgoingEvent> events,
@@ -269,7 +291,7 @@ public final class InMemoryReservationsStore
             nextCreateConcurrentConflicts--;
             return new CreateOutcome.ConcurrentConflict();
         }
-        Reservation.Active stored = (Reservation.Active) truncateReservation(reservation);
+        ActiveReservation stored = (ActiveReservation) truncateReservation(reservation);
         // Orden de prioridad §1.5: 4 (IDEMPOTENCY) -> 3 (VEHICLE#RIDE) -> 1 (VEHICLE#HOLD) -> 2 (USER#HOLD)
         if (idempotency.containsKey(idempotencyKey)) {
             return new CreateOutcome.IdempotencyKeyConflict();
@@ -291,7 +313,7 @@ public final class InMemoryReservationsStore
         reservations.put(stored.reservationId(), stored);
         vehicleHolds.put(
                 stored.vehicleId(),
-                new VehicleHold.Active(
+                new ActiveHold(
                         stored.vehicleId(),
                         stored.reservationId(),
                         stored.userId(),
@@ -310,7 +332,7 @@ public final class InMemoryReservationsStore
 
     @Override
     public synchronized CancelOutcome cancel(
-            Reservation.Cancelled cancelled,
+            CancelledReservation cancelled,
             long expectedVersion,
             Instant now,
             UUID idempotencyKey,
@@ -330,12 +352,12 @@ public final class InMemoryReservationsStore
             return new CancelOutcome.IdempotencyKeyConflict();
         }
         Reservation existing = reservations.get(cancelled.reservationId());
-        if (!(existing instanceof Reservation.Active active)
+        if (!(existing instanceof ActiveReservation active)
                 || active.version() != expectedVersion
                 || !active.expiresAt().isAfter(ms(now))) {
             return new CancelOutcome.StateOrVersionConflict();
         }
-        VehicleHold.Active vehHold = vehicleHolds.get(cancelled.vehicleId());
+        ActiveHold vehHold = vehicleHolds.get(cancelled.vehicleId());
         if (vehHold != null && !vehHold.reservationId().equals(cancelled.reservationId())) {
             return new CancelOutcome.StateOrVersionConflict();
         }
@@ -354,7 +376,7 @@ public final class InMemoryReservationsStore
 
     @Override
     public synchronized ExpireOutcome expire(
-            Reservation.Expired expired,
+            ExpiredReservation expired,
             long expectedVersion,
             List<EventDispatcher.OutgoingEvent> events) {
         if (onEachExpire != null) {
@@ -365,10 +387,10 @@ public final class InMemoryReservationsStore
             return new ExpireOutcome.ConcurrentConflict();
         }
         Reservation existing = reservations.get(expired.reservationId());
-        if (!(existing instanceof Reservation.Active active) || active.version() != expectedVersion) {
+        if (!(existing instanceof ActiveReservation active) || active.version() != expectedVersion) {
             return new ExpireOutcome.AlreadyClosedOrModified();
         }
-        VehicleHold.Active vehHold = vehicleHolds.get(expired.vehicleId());
+        ActiveHold vehHold = vehicleHolds.get(expired.vehicleId());
         if (vehHold != null && !vehHold.reservationId().equals(expired.reservationId())) {
             return new ExpireOutcome.BrokenHoldInvariant();
         }
@@ -385,18 +407,18 @@ public final class InMemoryReservationsStore
     }
 
     @Override
-    public synchronized void quarantineBrokenHold(Reservation.Active reservation) {
+    public synchronized void quarantineBrokenHold(ActiveReservation reservation) {
         if (onEachQuarantine != null) {
             onEachQuarantine.run();
         }
         Reservation existing = reservations.get(reservation.reservationId());
-        if (existing instanceof Reservation.Active active && active.version() == reservation.version()) {
+        if (existing instanceof ActiveReservation active && active.version() == reservation.version()) {
             quarantinedHolds.add(reservation.reservationId());
         }
     }
 
     @Override
-    public synchronized RideStartedWriteOutcome applyRideStarted(RideStartedPlan plan) {
+    public synchronized RideEventWriter.RideStartedOutcome applyRideStarted(RideStartedPlan plan) {
         if (beforeNextApplyRideStarted != null) {
             Runnable hook = beforeNextApplyRideStarted;
             beforeNextApplyRideStarted = null;
@@ -404,27 +426,27 @@ public final class InMemoryReservationsStore
         }
         if (nextApplyRideStartedHoldStateConflicts > 0) {
             nextApplyRideStartedHoldStateConflicts--;
-            return new RideStartedWriteOutcome.HoldStateConflict();
+            return new RideEventWriter.RideStartedOutcome.HoldStateConflict();
         }
         // 1. Índice 0: PROCESSED#
         if (processed.contains(plan.eventId())) {
-            return new RideStartedWriteOutcome.Duplicate();
+            return new RideEventWriter.RideStartedOutcome.Duplicate();
         }
         // 2. R2: VEHICLE#RIDE + ConditionCheck RIDE_ENDED#
         if (plan.activeRideWrite().isPresent()) {
-            ActiveRideWrite write = plan.activeRideWrite().get();
+            RideStartedPlan.ActiveRideWrite write = plan.activeRideWrite().get();
             if (endedRides.containsKey(write.rideId())) {
-                return new RideStartedWriteOutcome.ActiveRideMarkerConflict();
+                return new RideEventWriter.RideStartedOutcome.ActiveRideMarkerConflict();
             }
             ActiveRideMarker current = activeRides.get(write.vehicleId());
             if (current != null && !current.startedAt().isBefore(write.startedAt())) {
-                return new RideStartedWriteOutcome.ActiveRideMarkerConflict();
+                return new RideEventWriter.RideStartedOutcome.ActiveRideMarkerConflict();
             }
         }
         // 3. Guarda A1 sobre VEHICLE#HOLD
         if (plan.guardVehicleHoldAbsent().isPresent()
                 && vehicleHolds.containsKey(plan.guardVehicleHoldAbsent().get())) {
-            return new RideStartedWriteOutcome.HoldStateConflict();
+            return new RideEventWriter.RideStartedOutcome.HoldStateConflict();
         }
         // 4. Validación de todos los efectos (todo-o-nada)
         for (RideStartedEffect effect : plan.effects()) {
@@ -445,23 +467,23 @@ public final class InMemoryReservationsStore
                 }
             }
             Reservation current = reservations.get(target.reservationId());
-            if (!(current instanceof Reservation.Active active) || active.version() != expectedVersion) {
-                return new RideStartedWriteOutcome.HoldStateConflict();
+            if (!(current instanceof ActiveReservation active) || active.version() != expectedVersion) {
+                return new RideEventWriter.RideStartedOutcome.HoldStateConflict();
             }
-            VehicleHold.Active vehHold = vehicleHolds.get(target.vehicleId());
+            ActiveHold vehHold = vehicleHolds.get(target.vehicleId());
             if (vehHold != null && !vehHold.reservationId().equals(target.reservationId())) {
-                return new RideStartedWriteOutcome.HoldStateConflict();
+                return new RideEventWriter.RideStartedOutcome.HoldStateConflict();
             }
             UserHold usrHold = userHolds.get(target.userId());
             if (usrHold != null && !usrHold.reservationId().equals(target.reservationId())) {
-                return new RideStartedWriteOutcome.HoldStateConflict();
+                return new RideEventWriter.RideStartedOutcome.HoldStateConflict();
             }
         }
 
         // Commit atómico
         processed.add(plan.eventId());
         if (plan.activeRideWrite().isPresent()) {
-            ActiveRideWrite w = plan.activeRideWrite().get();
+            RideStartedPlan.ActiveRideWrite w = plan.activeRideWrite().get();
             activeRides.put(
                     w.vehicleId(),
                     new ActiveRideMarker(
@@ -492,27 +514,27 @@ public final class InMemoryReservationsStore
                 }
             }
         }
-        return new RideStartedWriteOutcome.Applied();
+        return new RideEventWriter.RideStartedOutcome.Applied();
     }
 
     @Override
-    public synchronized RideFinishedWriteOutcome applyRideFinished(
+    public synchronized RideEventWriter.RideFinishedOutcome applyRideFinished(
             UUID eventId,
             RideId rideId,
             VehicleId vehicleId,
             Instant finishedAt,
             Instant processedAt) {
         if (processed.contains(eventId)) {
-            return new RideFinishedWriteOutcome.Duplicate();
+            return new RideEventWriter.RideFinishedOutcome.Duplicate();
         }
         processed.add(eventId);
         endedRides.put(rideId, new EndedRideTombstone(rideId, vehicleId, ms(finishedAt)));
         ActiveRideMarker current = activeRides.get(vehicleId);
         if (current != null && !current.rideId().equals(rideId)) {
-            return new RideFinishedWriteOutcome.MarkerOwnedByOtherRide();
+            return new RideEventWriter.RideFinishedOutcome.MarkerOwnedByOtherRide();
         }
         activeRides.remove(vehicleId);
-        return new RideFinishedWriteOutcome.MarkerReleasedOrAbsent();
+        return new RideEventWriter.RideFinishedOutcome.MarkerReleasedOrAbsent();
     }
 
     private static Instant ms(Instant instant) {
@@ -520,61 +542,34 @@ public final class InMemoryReservationsStore
     }
 
     private static Reservation truncateReservation(Reservation reservation) {
+        ReservationDetails details = truncateDetails(reservation.details());
         return switch (reservation) {
-            case Reservation.Active a -> new Reservation.Active(
-                    a.reservationId(),
-                    a.vehicleId(),
-                    a.vehicleType(),
-                    a.userId(),
-                    a.zoneId(),
-                    ms(a.reservedAt()),
-                    ms(a.expiresAt()),
-                    a.originCorrelationId(),
-                    a.version());
-            case Reservation.Cancelled c -> new Reservation.Cancelled(
-                    c.reservationId(),
-                    c.vehicleId(),
-                    c.vehicleType(),
-                    c.userId(),
-                    c.zoneId(),
-                    ms(c.reservedAt()),
-                    ms(c.expiresAt()),
-                    c.originCorrelationId(),
-                    c.version(),
-                    ms(c.cancelledAt()),
-                    c.cancellationReason());
-            case Reservation.Expired e -> new Reservation.Expired(
-                    e.reservationId(),
-                    e.vehicleId(),
-                    e.vehicleType(),
-                    e.userId(),
-                    e.zoneId(),
-                    ms(e.reservedAt()),
-                    ms(e.expiresAt()),
-                    e.originCorrelationId(),
-                    e.version(),
-                    ms(e.expiredAt()));
-            case Reservation.Converted v -> new Reservation.Converted(
-                    v.reservationId(),
-                    v.vehicleId(),
-                    v.vehicleType(),
-                    v.userId(),
-                    v.zoneId(),
-                    ms(v.reservedAt()),
-                    ms(v.expiresAt()),
-                    v.originCorrelationId(),
-                    v.version(),
-                    ms(v.convertedAt()),
-                    v.rideId());
+            case ActiveReservation a -> new ActiveReservation(details, a.version());
+            case CancelledReservation c ->
+                    new CancelledReservation(details, c.version(), ms(c.cancelledAt()), c.cancellationReason());
+            case ExpiredReservation e -> new ExpiredReservation(details, e.version(), ms(e.expiredAt()));
+            case ConvertedReservation v ->
+                    new ConvertedReservation(details, v.version(), ms(v.convertedAt()), v.rideId());
         };
     }
 
-    private static StateFilter stateOf(Reservation reservation) {
+    private static ReservationDetails truncateDetails(ReservationDetails details) {
+        return new ReservationDetails(
+                details.reservationId(),
+                details.vehicleId(),
+                details.vehicleType(),
+                details.userId(),
+                details.zoneId(),
+                new ReservationWindow(ms(details.window().reservedAt()), ms(details.window().expiresAt())),
+                details.originCorrelationId());
+    }
+
+    private static ReservationFilter.State stateOf(Reservation reservation) {
         return switch (reservation) {
-            case Reservation.Active ignored -> StateFilter.ACTIVE;
-            case Reservation.Cancelled ignored -> StateFilter.CANCELLED;
-            case Reservation.Expired ignored -> StateFilter.EXPIRED;
-            case Reservation.Converted ignored -> StateFilter.CONVERTED;
+            case ActiveReservation _ -> ReservationFilter.State.ACTIVE;
+            case CancelledReservation _ -> ReservationFilter.State.CANCELLED;
+            case ExpiredReservation _ -> ReservationFilter.State.EXPIRED;
+            case ConvertedReservation _ -> ReservationFilter.State.CONVERTED;
         };
     }
 }

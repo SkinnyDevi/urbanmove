@@ -10,24 +10,16 @@ public interface AvailabilityCatalog {
 
     VehicleCheckResult checkVehicle(VehicleId vehicleId);
 
-    sealed interface VehicleCheckResult
-            permits VehicleCheckResult.Usable,
-                    VehicleCheckResult.NotAvailable,
-                    VehicleCheckResult.NotFound,
-                    VehicleCheckResult.Unavailable {
+    sealed interface VehicleCheckResult {
 
         /** El vehículo está `AVAILABLE` o `RESERVED` e incluye tipo y zona de origen. */
         record Usable(VehicleState state, VehicleType vehicleType, ZoneId zoneId)
-                implements VehicleCheckResult {
-        }
+                implements VehicleCheckResult {}
 
-        record NotAvailable(VehicleState currentState) implements VehicleCheckResult {
-        }
+        record NotAvailable(VehicleState currentState) implements VehicleCheckResult {}
 
-        record NotFound() implements VehicleCheckResult {
-        }
+        record NotFound() implements VehicleCheckResult {}
 
-        record Unavailable() implements VehicleCheckResult {
-        }
+        record Unavailable() implements VehicleCheckResult {}
     }
 }

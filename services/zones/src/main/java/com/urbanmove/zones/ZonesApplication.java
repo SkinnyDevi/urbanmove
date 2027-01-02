@@ -51,7 +51,9 @@ public final class ZonesApplication implements AutoCloseable {
             }
             DynamoZoneRepository repository = new DynamoZoneRepository(dynamo, config.tableName(), Clock.systemUTC());
 
-            new SeedZonesUseCase(JsonZoneSeedSource.fromLocation(config.seedFile(), json), repository).execute();
+            SeedZonesUseCase seed =
+                    new SeedZonesUseCase(JsonZoneSeedSource.fromLocation(config.seedFile(), json), repository);
+            StartupWait.untilDynamoDbAccepts(seed::execute);
             ListZonesUseCase listZones = new ListZonesUseCase(repository);
             GetZoneUseCase getZone = new GetZoneUseCase(repository);
 

@@ -5,11 +5,13 @@ on:
     branches: [main, develop]
     paths:
       - 'apps/**'
+      - 'docs/contracts/**'
       - '.github/workflows/apps.yml'
   pull_request:
     branches: [main, develop]
     paths:
       - 'apps/**'
+      - 'docs/contracts/**'
       - '.github/workflows/apps.yml'
   workflow_dispatch:
 
@@ -29,7 +31,7 @@ jobs:
       apps: ${{ steps.filter.outputs.apps }}
       has_apps: ${{ steps.filter.outputs.has_apps }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -54,6 +56,13 @@ jobs:
               for p in apps_root.iterdir()
               if p.is_dir() and (p / "package.json").is_file()
           )
+
+          # Las apps con tests de contrato leen docs/contracts/: también les afecta un cambio allí
+          contract_apps = {
+              app
+              for app in all_apps
+              if "test:contract" in json.loads((apps_root / app / "package.json").read_text(encoding="utf-8")).get("scripts", {})
+          }
 
           event_name = os.environ.get("EVENT_NAME", "")
           ref_name = os.environ.get("REF_NAME", "")
@@ -88,9 +97,11 @@ jobs:
                   if ".github/workflows/apps.yml" in changed:
                       selected = select_all("apps workflow changed")
                   else:
+                      contracts_changed = any(path.startswith("docs/contracts/") for path in changed)
                       selected = [
                           app for app in all_apps
                           if any(path.startswith(f"apps/{app}/") for path in changed)
+                          or (contracts_changed and app in contract_apps)
                       ]
                       print(f"Selected changed client apps: {selected}")
 
@@ -110,11 +121,11 @@ jobs:
       matrix:
         app: ${{ fromJson(needs.detect.outputs.apps) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '26'
           cache: npm
           cache-dependency-path: apps/${{ matrix.app }}/package-lock.json
 
@@ -135,9 +146,60 @@ jobs:
         working-directory: apps/${{ matrix.app }}
         run: npm test
 
+      - name: Contract tests (if defined)
+        working-directory: apps/${{ matrix.app }}
+        run: |
+          if node -e 'const p=require("./package.json"); process.exit(p.scripts && p.scripts["test:contract"] ? 0 : 1)'; then
+            npm run test:contract
+          else
+            echo "No test:contract script defined; skipping"
+          fi
+
       - name: Build production bundle
         working-directory: apps/${{ matrix.app }}
-        run: npm run build
+        run: |
+          if node -e 'const p=require("./package.json"); process.exit(p.scripts && p.scripts["build:bundle"] ? 0 : 1)'; then
+            npm run build:bundle
+          else
+            npm run build
+          fi
+
+      - name: Check if app has a Dockerfile
+        id: dockerfile
+        working-directory: apps/${{ matrix.app }}
+        run: |
+          if [ -f Dockerfile ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Docker Buildx
+        if: steps.dockerfile.outputs.exists == 'true'
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build app Docker image
+        if: steps.dockerfile.outputs.exists == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: apps/${{ matrix.app }}
+          load: true
+          tags: urbanmove-${{ matrix.app }}:ci
+          cache-from: type=gha,scope=app-${{ matrix.app }}
+          cache-to: type=gha,mode=max,scope=app-${{ matrix.app }}
+
+      - name: Check nginx configuration in built image
+        if: steps.dockerfile.outputs.exists == 'true'
+        working-directory: apps/${{ matrix.app }}
+        env:
+          IMAGE: urbanmove-${{ matrix.app }}:ci
+        run: |
+          # nginx -t falla si no resuelve un nombre fijo de proxy_pass: aquí no hay servicios, así que se le dan sus nombres
+          hosts=()
+          for service in ../../services/*/; do
+            hosts+=(--add-host "$(basename "$service"):127.0.0.1")
+          done
+          docker run --rm "${hosts[@]}" "$IMAGE" nginx -t
 
   apps-gate:
     name: Apps CI Gate

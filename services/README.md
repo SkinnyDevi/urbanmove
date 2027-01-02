@@ -2,7 +2,7 @@
 
 Todos los servicios Java son módulos de este proyecto Maven (`services/pom.xml`), que fija las versiones en un solo sitio.
 
-**Pila:** Java 21 · **Javalin 7** (HTTP) · AWS SDK v2 (DynamoDB, SNS, SQS) · Jackson · Nimbus JOSE (JWT) · Logback.
+**Pila:** Java 25 · **Javalin 7** (HTTP) · AWS SDK v2 (DynamoDB, SNS, SQS) · Jackson · Nimbus JOSE (JWT) · Logback.
 Sin framework de inyección: cada servicio conecta sus piezas a mano en su clase `*Application` (inyección por constructor, `AGENTS.md` 4.2). Así se ve todo el grafo de objetos en un solo método y el arranque tarda menos de un segundo.
 
 ```bash
@@ -137,34 +137,50 @@ Qué hace con cada mensaje:
 
 ## reservations: reservas de vehículos con anti-doble reserva y expiración (bloque A)
 
-`reservations` (puerto local `8093`, contrato [`docs/contracts/openapi/reservations.yaml`](../docs/contracts/openapi/reservations.yaml), arquitectura [`docs/architecture/reservations-rides.md`](../docs/architecture/reservations-rides.md), [ADR-007](../docs/adr/ADR-007-reservas-sin-doble-reserva.md)) gestiona el ciclo de vida de las reservas (`ACTIVE → CANCELLED | EXPIRED | CONVERTED`) con ventana configurable mediante `RESERVATION_TTL_MINUTES` (defecto `15` min; p. ej. `2` min en pruebas de humo) y ventana histórica de listado admin `LIST_HISTORY_DAYS` (defecto `90` días), expiración perezosa en lecturas y comandos, barrido periódico invocado por la Lambda `lambdas/reservation-expiration` (regla EventBridge `rate(1 minute)` → `POST /reservations/expirations` con token `svc-reservation-expiration` y DLQ `reservation-expiration-dlq`; detalle en [`docs/architecture/reservation-expiration.md`](../docs/architecture/reservation-expiration.md)), publicación por outbox en SNS (`VehicleReserved`, `ReservationCancelled`, `ReservationExpired`) y consumo idempotente de `RideStarted` y `RideFinished` desde `reservations-queue` (+ `reservations-dlq`). Sigue la estructura hexagonal de referencia ([ADR-008](../docs/adr/ADR-008-estructura-hexagonal-de-referencia.md)), verificada automáticamente por `ArchitectureBoundariesTest`.
+`reservations` (puerto local `8093`, contrato [`docs/contracts/openapi/reservations.yaml`](../docs/contracts/openapi/reservations.yaml), arquitectura [`docs/architecture/reservations-rides.md`](../docs/architecture/reservations-rides.md), [ADR-007](../docs/adr/ADR-007-reservas-sin-doble-reserva.md)) gestiona el ciclo de vida de las reservas (`ACTIVE → CANCELLED | EXPIRED | CONVERTED`) con ventana configurable mediante `RESERVATION_TTL_MINUTES` (defecto `15` min; p. ej. `2` min en pruebas de humo) y ventana histórica de listado admin `LIST_HISTORY_DAYS` (defecto `90` días), expiración perezosa en lecturas y comandos, barrido periódico invocado por la Lambda `lambdas/reservation-expiration` (regla EventBridge `rate(1 minute)` → `POST /reservations/expirations` con token `svc-reservation-expiration` y DLQ `reservation-expiration-dlq`; detalle en [`docs/architecture/reservation-expiration.md`](../docs/architecture/reservation-expiration.md)), publicación por outbox en SNS (`VehicleReserved`, `ReservationCancelled`, `ReservationExpired`) y consumo idempotente de `RideStarted` y `RideFinished` desde `reservations-queue` (+ `reservations-dlq`). Sigue la estructura hexagonal de referencia ([ADR-008](../docs/adr/ADR-008-estructura-hexagonal-de-referencia.md)), verificada automáticamente por `ArchitectureBoundariesTest`; los límites de tamaño y forma, por `StyleRulesTest`.
 
 | Pieza | Dónde está |
 |---|---|
-| Agregado sellado `Reservation` (`Active` \| `Cancelled` \| `Expired` \| `Converted`), `VehicleHold` (`Active` \| `Empty`) y `CancellationReason` (bloqueo de `SYSTEM_COMPENSATION:` para usuarios) | `architecture/model/reservation/`, `architecture/model/vehicle/` |
+| Agregado sellado `Reservation` (`ActiveReservation` \| `CancelledReservation` \| `ExpiredReservation` \| `ConvertedReservation`), `VehicleHold` (`ActiveHold` \| `EmptyHold`) y `CancellationReason` (bloqueo de `SYSTEM_COMPENSATION:` para usuarios) | `architecture/model/reservation/`, `architecture/model/vehicle/` |
 | Casos de uso (creación con pre-expiración en línea, cancelación, consultas, hold privado, barrido acotado bajo 3 s con cuarentena `BROKEN_HOLDS`) y reglas componibles `RideStartedRule` (Strategy/OCP, R1–R5 + guarda A1) | `architecture/usecases/{reservation,expiration,events}/` |
 | Tabla única `urbanmove-reservations` (`RESERVATION#`, `VEHICLE#HOLD`, `USER#HOLD` sin TTL `expiresAt`, `VEHICLE#RIDE` TTL 24 h, `RIDE_ENDED#` TTL 7 d, `IDEMPOTENCY#` TTL 24 h, `OUTBOX#`, `PROCESSED#`, índices `gsi1`, `gsi2` y `gsi3` diario) | `infrastructure/out/persistence/` |
-| Transacciones atómicas (`TX-CREATE`, `TX-CANCEL`, `TX-EXP`, `TX-RIDE-STARTED`, `TX-RIDE-FINISHED` con respaldo lápida) y reintento acotado ante `TransactionConflict` | `infrastructure/out/persistence/DynamoReservationWriter.java` |
-| Validación síncrona de disponibilidad contra `availability` (timeout 3 s, 3 intentos con *backoff* y *jitter*, propagación de JWT y `X-Correlation-Id`) | `infrastructure/out/availability/HttpAvailabilityCatalog.java` + `infrastructure/http/RequestContextHolder.java` |
+| Transacciones atómicas (`TX-CREATE`, `TX-CANCEL`, `TX-EXP`, `TX-RIDE-STARTED`, `TX-RIDE-FINISHED` con respaldo lápida) y reintento acotado ante `TransactionConflict` | `infrastructure/out/persistence/` (`DynamoReservationWriter`, `DynamoExpirationWriter`, `DynamoRideEventWriter`) + `transaction/TransactionRetrier.java` |
+| Validación síncrona de disponibilidad contra `availability` (timeout 3 s, 3 intentos con *backoff* y *jitter*, propagación de JWT y `X-Correlation-Id`) | `infrastructure/out/availability/HttpAvailabilityCatalog.java` + `infrastructure/http/context/RequestContextHolder.java` |
 | Envelopes `VehicleReserved`, `ReservationCancelled`, `ReservationExpired` y relé de outbox a SNS cada 5 s | `infrastructure/out/events/` (`EventEnvelopes`, `SnsOutboxPublisher`) |
-| Consumidor idempotente de `RideStarted` y `RideFinished` desde `reservations-queue` (long polling, ACK selectivo y derivación a `reservations-dlq`) | `infrastructure/in/events/` (`EventTranslator`, `SqsEventConsumer`) |
+| Consumidor idempotente de `RideStarted` y `RideFinished` desde `reservations-queue` (long polling, ACK selectivo y derivación a `reservations-dlq`) | `infrastructure/in/events/` (`SqsEventConsumer`, `EventTranslator`, `RideEventDispatcher`) |
 | API HTTP Javalin 7, validación acumulada RFC 7807, `TokenVerifier` (`POST /reservations/expirations` acepta rol `admin` incluido `svc-reservation-expiration`) | `infrastructure/in/http/` |
 | Health check operativo en paralelo ($\le 2\text{ s}$; `dynamodb` crítico, `sns`, `sqs` y `availability` no críticos) y composición manual | `infrastructure/health/`, `infrastructure/config/ReservationsApplication.java` |
 
 ## rides: ciclo de vida de viajes y tarificación preliminar (bloque A)
 
-`rides` (puerto local `8094`, contrato [`docs/contracts/openapi/rides.yaml`](../docs/contracts/openapi/rides.yaml), arquitectura [`docs/architecture/reservations-rides.md`](../docs/architecture/reservations-rides.md)) gestiona el ciclo de vida de los viajes (`ACTIVE → FINISHED`), garantiza un único viaje activo por usuario y por vehículo, vincula automáticamente reservas activas del propio usuario al iniciar sin `reservationId`, valida la zona de destino contra `zones`, calcula la duración con `Clock` y el coste preliminar con `RidePricingStrategy` (D6, `BIKE` `0.50 + 0.10/min`, `SCOOTER` `1.00 + 0.17/min`, minutos redondeados hacia arriba `ceil`, `BigDecimal` a 2 decimales `HALF_UP` en `EUR`), permite el cierre administrativo por `admin` y publica `RideStarted` y `RideFinished` en SNS mediante outbox transaccional. Sigue la estructura hexagonal de referencia ([ADR-008](../docs/adr/ADR-008-estructura-hexagonal-de-referencia.md)), verificada automáticamente por `ArchitectureBoundariesTest`.
+`rides` (puerto local `8094`, contrato [`docs/contracts/openapi/rides.yaml`](../docs/contracts/openapi/rides.yaml), arquitectura [`docs/architecture/reservations-rides.md`](../docs/architecture/reservations-rides.md)) gestiona el ciclo de vida de los viajes (`ACTIVE → FINISHED`), garantiza un único viaje activo por usuario y por vehículo, vincula automáticamente reservas activas del propio usuario al iniciar sin `reservationId`, valida la zona de destino contra `zones`, calcula la duración con `Clock` y el coste preliminar con `RidePricingStrategy` (D6, `BIKE` `0.50 + 0.10/min`, `SCOOTER` `1.00 + 0.17/min`, minutos redondeados hacia arriba `ceil`, `BigDecimal` a 2 decimales `HALF_UP` en `EUR`), permite el cierre administrativo por `admin` y publica `RideStarted` y `RideFinished` en SNS mediante outbox transaccional. Sigue la estructura hexagonal de referencia ([ADR-008](../docs/adr/ADR-008-estructura-hexagonal-de-referencia.md)), verificada automáticamente por `ArchitectureBoundariesTest`; los límites de tamaño y forma, por `StyleRulesTest`.
 
 | Pieza | Dónde está |
 |---|---|
-| Agregado sellado `Ride` (`Active` \| `Finished`), estrategia `RidePricingStrategy` + `RidePricingRegistry` (OCP/D6) y value objects (`Money`, `DistanceKm`) | `architecture/model/ride/` |
-| Casos de uso `StartRideUseCase` (idempotencia previa sin llamadas externas, validación de reserva/hold y disponibilidad), `FinishRideUseCase` (dueño o `admin`), `GetRideUseCase` y `ListRidesUseCase` | `architecture/usecases/ride/` |
+| Agregado sellado `Ride` (`ActiveRide` \| `FinishedRide`), con `RideDetails` y `RideCompletion`, y sus eventos | `architecture/model/ride/lifecycle/` |
+| Estrategia `RidePricingStrategy` (OCP/D6), `PerMinutePricingStrategy` con una `PerMinuteTariff` por tipo de vehículo, y `Money` | `architecture/model/ride/pricing/` |
+| Casos de uso `StartRideUseCase` (idempotencia previa sin llamadas externas, validación de reserva/hold y disponibilidad), `FinishRideUseCase` (dueño o `admin`), `GetRideUseCase` y `ListRidesUseCase`; todos rechazan tokens de servicio y releen el estado antes de devolver un conflicto genérico | `architecture/usecases/ride/{start,finish}/`, `architecture/usecases/ride/`, `architecture/usecases/IdempotencyCheck.java` |
 | Tabla única `urbanmove-rides` (`RIDE#`, candados `VEHICLE#RIDE` y `USER#RIDE`, `IDEMPOTENCY#` TTL 24 h, `OUTBOX#`, índices `gsi1` para `STATUS#ACTIVE`/`OUTBOX` y `gsi2` por `USER#`) | `infrastructure/out/persistence/` |
-| Transacciones atómicas (`TX-START`, `TX-FINISH` con bloqueo optimista) y traducción de `CancellationReasons` con reintento ante `TransactionConflict` | `infrastructure/out/persistence/DynamoRideWriter.java` |
-| Clientes HTTP síncronos contra `reservations`, `availability` y `zones` (timeout 3 s, 3 intentos con *backoff* y *jitter* solo en transitorios, propagación de JWT y `X-Correlation-Id`) | `infrastructure/http/HttpDependencyClient.java`, `infrastructure/out/{reservations,availability,zones}/` |
+| Transacciones atómicas (`TX-START`, `TX-FINISH` con bloqueo optimista) y traducción de `CancellationReasons`, con `clientRequestToken` y reintento ante `TransactionConflict` y `TransactionInProgress` | `infrastructure/out/persistence/DynamoRideWriter.java`, `infrastructure/out/persistence/transaction/` |
+| Clientes HTTP síncronos contra `reservations`, `availability` y `zones` (timeout 3 s por intento con cuerpo incluido, plazo total de 5 s, 3 intentos con *backoff* y *jitter* solo en transitorios, propagación de JWT y `X-Correlation-Id`) | `infrastructure/http/client/`, `infrastructure/out/{reservations,availability,zones}/` |
 | Envelopes `RideStarted` y `RideFinished` y relé de outbox a SNS cada 5 s | `infrastructure/out/events/` (`EventEnvelopes`, `SnsOutboxPublisher`) |
-| API HTTP Javalin 7, validación acumulada RFC 7807, `TokenVerifier` y `RideResponse` (`ActiveRide` / `FinishedRide`) | `infrastructure/in/http/` |
+| API HTTP Javalin 7, validación acumulada RFC 7807, `TokenVerifier` y `RideResponse` (`ActiveRide` / `FinishedRide`) | `infrastructure/in/http/{access,parsing,answer}/` |
 | Health check operativo en paralelo ($\le 2\text{ s}$; `dynamodb` crítico, `sns`, `reservations`, `availability` y `zones` no críticos) y composición manual | `infrastructure/health/`, `infrastructure/config/RidesApplication.java` |
+
+## incidents: incidencias y relé a maintenance (bloque A)
+
+`incidents` (puerto local `8095`, contrato [`docs/contracts/openapi/incidents.yaml`](../docs/contracts/openapi/incidents.yaml), arquitectura [`docs/architecture/incidents.md`](../docs/architecture/incidents.md)) guarda las incidencias de los usuarios (`OPEN → IN_PROGRESS → RESOLVED`, o `REJECTED` desde las dos primeras) y pide la orden a `maintenance` en segundo plano, sin que el usuario espere. No publica ni consume eventos y rechaza los tokens de servicio (`svc-*`) con `403`. Sigue la estructura hexagonal de referencia ([ADR-008](../docs/adr/ADR-008-estructura-hexagonal-de-referencia.md)), verificada automáticamente por `ArchitectureBoundariesTest`.
+
+| Pieza | Dónde está |
+|---|---|
+| Jerarquías selladas `Incident` (`Open`, `InProgress`, `Resolved`, `Rejected`) y `MaintenanceRelay` (`Pending`, `Linked`, `Failed`, `NotApplicable`), con sus estados anidados, y `RetryPolicy` del relé (5 intentos, espera exponencial con jitter completo) | `architecture/model/{incident,relay}/` |
+| Casos de uso: reportar, consultar y listar, acciones del técnico y envío de los relés pendientes | `architecture/usecases/{incident,action,relay}/` |
+| Tabla única `urbanmove-incidents` (`INCIDENT#`, `RELAY#`, `IDEMPOTENCY#` con TTL 24 h, `gsi1` por estado y para el relé, `gsi2` por usuario) y transacciones que guardan juntas la incidencia, su relé y la clave de idempotencia | `infrastructure/out/persistence/` |
+| Consulta síncrona del vehículo en `availability` (hasta 3 llamadas de 3 s en un plazo total de 5 s, con el JWT del usuario) | `infrastructure/out/availability/` |
+| Apertura de la orden en `maintenance` con `Idempotency-Key` fija por incidencia y token `svc-incidents`; un `409 active-order-exists` enlaza la orden existente | `infrastructure/out/maintenance/`, `infrastructure/security/ServiceTokenIssuer.java` |
+| Barrido de los relés vencidos cada 5 s | `infrastructure/in/scheduling/RelayScheduler.java` |
+| API HTTP Javalin 7, validación acumulada RFC 7807 y `TokenVerifier` | `infrastructure/in/http/` |
+| Health check en paralelo ($\le 2\text{ s}$; `dynamodb` crítico, `availability` y `maintenance` no críticos) y composición manual | `infrastructure/health/`, `infrastructure/config/IncidentsApplication.java` |
 
 ## Arrancar en local
 
@@ -183,8 +199,11 @@ curl localhost:8091/health      # identity
 curl localhost:8092/health      # profiles
 curl localhost:8093/health      # reservations
 curl localhost:8094/health      # rides
+curl localhost:8095/health      # incidents
 bash infra/local/smoke/user-flow.sh          # flujo de usuario de principio a fin
+bash infra/local/smoke/maintenance-app-flow.sh   # login del técnico y uso a través del nginx de maintenance-app
 bash infra/local/smoke/reservation-flow.sh   # flujo de reservas y expiración automática
+bash infra/local/smoke/incident-flow.sh      # incidencias y relé a maintenance (para y arranca maintenance)
 ```
 
 LocalStack crea al arrancar el tópico `urbanmove-domain-events` y una cola por consumidor, con su DLQ y su filtro por `eventType` (`infra/local/localstack/init-aws.sh`). Para ver los mensajes que recibe una cola:

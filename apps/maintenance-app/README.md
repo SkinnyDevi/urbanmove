@@ -16,20 +16,19 @@ Solo muestra los botones que la máquina de estados permite en cada momento. El 
 
 ## Entrar
 
-Hasta que el bloque A tenga el login de `identity`, se pega un JWT con rol `maintenance`:
+Con el correo y la contraseña de una cuenta de `identity` que tenga el rol `maintenance`. Cualquier otra, también la de un `admin`, no tiene acceso. La app no registra cuentas: nacen con el rol `user` y un administrador se lo cambia (`PUT /users/{userId}/roles`).
 
-```bash
-python tools/dev-token/make_token.py maintenance usr-tecnico-01
-```
+En local hay una cuenta de prueba, `tech@urbanmove.com`. Su contraseña es el valor de `SEED_USERS_PASSWORD` en tu `.env` la primera vez que arranca `identity`; si está vacía, la cuenta no se crea.
 
-El `sub` del token es el técnico (`usr-tecnico-01`). El token se guarda en `sessionStorage`: se borra al cerrar la pestaña. Si un servicio responde 401 o el token caduca, vuelve a la pantalla de entrada.
+La sesión dura lo que el JWT que devuelve `identity` (8 horas). Se guarda solo el token, en `sessionStorage`: sigue ahí al recargar y se borra al salir o al cerrar la pestaña. Si caduca o un servicio responde 401, la app vuelve a la pantalla de entrada y lo explica. La contraseña no se guarda.
 
 ## Cómo habla con los servicios
 
 El navegador solo habla con un origen. nginx (en Docker) o Vite (en desarrollo) reenvían `/api/<servicio>/...` a cada microservicio, así que **no hace falta CORS** en los servicios:
 
 ```
-navegador ──► nginx :8090 ──► /api/maintenance/*  → maintenance:8080
+navegador ──► nginx :8090 ──► /api/identity/*     → identity:8080
+                          ├─► /api/maintenance/*  → maintenance:8080
                           ├─► /api/relocation/*   → relocation:8080
                           ├─► /api/telemetry/*    → telemetry:8080
                           ├─► /api/availability/* → availability:8080
@@ -40,19 +39,19 @@ Lo que cumple de `AGENTS.md`:
 
 - **Timeout de 3 s y reintentos con backoff exponencial y jitter** (6.4): `src/infrastructure/httpClient.ts`. Solo se reintentan los fallos transitorios (red, 408, 429, 5xx).
 - **`X-Correlation-Id`** en cada petición (6.1). Los errores muestran el `correlationId` para buscar la petición en los logs.
-- **`Idempotency-Key`** en cada POST (5.5): `src/application/idempotentActions.ts`. Si una acción falla por la red y el técnico la repite, se reutiliza la misma clave, así que el servicio no la aplica dos veces.
+- **`Idempotency-Key`** en cada POST que cambia algo (5.5): `src/application/idempotentActions.ts`. Si una acción falla por la red y el técnico la repite, se reutiliza la misma clave, así que el servicio no la aplica dos veces. El login no la lleva: su contrato lo declara idempotente por naturaleza.
 - **Errores RFC 7807** (3.1): se leen `type`, `detail`, `errors` y `correlationId`.
 - **Hexagonal** (4): `domain/` (órdenes, máquinas de estados y sesión), `application/` (casos de uso y puertos), `infrastructure/` (HTTP y almacenamiento) e `interfaces/ui/` (vistas). `main.ts` conecta las piezas por constructor.
 - **Sin XSS**: los textos de los servicios siempre se pintan como texto (`src/interfaces/ui/dom.ts`), y nginx manda una `Content-Security-Policy` estricta.
 
 ## Desarrollo
 
-Necesita Node 22. Si no lo tienes instalado, todo funciona con Docker.
+Necesita Node 26. Si no lo tienes instalado, todo funciona con Docker.
 
 ```bash
 cd apps/maintenance-app
 npm install
-npm test            # 40 tests: dominio, casos de uso, cliente HTTP y DOM
+npm test            # 104 tests: dominio, casos de uso, cliente HTTP y pantalla de entrada
 npm run dev         # http://localhost:5173, con los servicios de docker compose en sus puertos
 npm run build       # comprueba los tipos y genera dist/
 ```
@@ -60,10 +59,16 @@ npm run build       # comprueba los tipos y genera dist/
 Sin Node, con Docker:
 
 ```bash
-docker run --rm -v "$PWD/apps/maintenance-app:/app" -w /app node:22.11.0-alpine sh -c "npm ci && npm test"
+docker run --rm -v "$PWD/apps/maintenance-app:/app" -w /app node:26-alpine sh -c "npm ci && npm test"
 ```
 
 La imagen Docker también ejecuta los tests al construirse: si uno falla, la imagen no se crea.
+
+Con `docker compose` levantado, esta prueba entra con la cuenta del técnico y usa los servicios reales a través de nginx:
+
+```bash
+bash infra/local/smoke/maintenance-app-flow.sh
+```
 
 ## En AWS
 

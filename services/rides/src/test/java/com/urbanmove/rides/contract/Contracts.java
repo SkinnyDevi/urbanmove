@@ -58,7 +58,7 @@ public final class Contracts {
         try {
             Path file = Path.of(URI.create(iri)).toAbsolutePath().normalize();
             return file.startsWith(CONTRACTS) && Files.isRegularFile(file) ? Files.readString(file) : null;
-        } catch (IllegalArgumentException | IOException e) {
+        } catch (IllegalArgumentException | IOException _) {
             return null;
         }
     }
@@ -140,7 +140,7 @@ public final class Contracts {
                     errors.isEmpty(),
                     method + " " + path + " " + status + " no cumple el contrato: " + errors
                             + "\nbody: " + response.body());
-        } catch (IOException e) {
+        } catch (IOException _) {
             fail("Respuesta que no es JSON: " + response.body());
         }
     }

@@ -1,0 +1,42 @@
+/** Detalle de algo propio leído por el id que trae la dirección: un viaje o una incidencia. */
+import { ApiError } from '../../../application/apiError';
+import type { RequestOptions } from '../../../application/ports/devicePorts';
+import { h, type Child, type Link } from '../dom';
+import { loadable } from '../loading';
+import { supportCode } from '../notifier';
+import { deadEnd } from '../pieces';
+
+export interface RecordDetail<T> {
+  /** Viene de la dirección, así que no se pide nada hasta comprobar su formato. */
+  id: string;
+  format: RegExp;
+  read(id: string, options: RequestOptions): Promise<T>;
+  render(record: T): Child;
+  /** Qué decir si no existe y si es de otra persona. */
+  texts: { unknown: string; foreign: string };
+  back: { link: Link; label: string };
+  signal: AbortSignal;
+}
+
+/** Que no exista o sea de otra persona es una respuesta definitiva: se explica con una salida, sin ofrecer reintentar. */
+export function recordDetail<T>({ id, format, read, render, texts, back, signal }: RecordDetail<T>): HTMLElement {
+  const absent = (message: string, correlationId?: string) =>
+    deadEnd([h('p', { role: 'alert' }, message), supportCode(correlationId)], back);
+  if (!format.test(id)) {
+    return absent(texts.unknown);
+  }
+  const explainAbsence = (error: unknown) => {
+    if (error instanceof ApiError && error.problem.kind === 'not-found') {
+      return () => absent(texts.unknown, error.correlationId);
+    }
+    if (error instanceof ApiError && error.problem.kind === 'forbidden') {
+      return () => absent(texts.foreign, error.correlationId);
+    }
+    throw error;
+  };
+  return loadable<() => Child>({
+    load: (options) => read(id, options).then((record) => () => render(record), explainAbsence),
+    render: (paint) => paint(),
+    signal,
+  });
+}
