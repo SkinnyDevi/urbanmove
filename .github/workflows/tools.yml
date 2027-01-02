@@ -39,7 +39,7 @@ jobs:
 
       - name: Run Maven tools tests
         working-directory: tools
-        run: mvn -B test
+        run: mvn -T 1C -B test
 
       - name: Upload test reports on failure
         if: failure()

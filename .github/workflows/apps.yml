@@ -157,18 +157,43 @@ jobs:
 
       - name: Build production bundle
         working-directory: apps/${{ matrix.app }}
-        run: npm run build
+        run: |
+          if node -e 'const p=require("./package.json"); process.exit(p.scripts && p.scripts["build:bundle"] ? 0 : 1)'; then
+            npm run build:bundle
+          else
+            npm run build
+          fi
 
-      - name: Build the image and check its nginx configuration (if there is a Dockerfile)
+      - name: Check if app has a Dockerfile
+        id: dockerfile
+        working-directory: apps/${{ matrix.app }}
+        run: |
+          if [ -f Dockerfile ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Docker Buildx
+        if: steps.dockerfile.outputs.exists == 'true'
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build app Docker image
+        if: steps.dockerfile.outputs.exists == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: apps/${{ matrix.app }}
+          load: true
+          tags: urbanmove-${{ matrix.app }}:ci
+          cache-from: type=gha,scope=app-${{ matrix.app }}
+          cache-to: type=gha,mode=max,scope=app-${{ matrix.app }}
+
+      - name: Check nginx configuration in built image
+        if: steps.dockerfile.outputs.exists == 'true'
         working-directory: apps/${{ matrix.app }}
         env:
           IMAGE: urbanmove-${{ matrix.app }}:ci
         run: |
-          if [ ! -f Dockerfile ]; then
-            echo "No Dockerfile; skipping"
-            exit 0
-          fi
-          docker build -t "$IMAGE" .
           # nginx -t falla si no resuelve un nombre fijo de proxy_pass: aquí no hay servicios, así que se le dan sus nombres
           hosts=()
           for service in ../../services/*/; do

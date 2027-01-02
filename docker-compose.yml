@@ -28,7 +28,7 @@ services:
     environment:
       HOME: /tmp
       MAVEN_CONFIG: /tmp/.m2
-    command: ["mvn", "-q", "-B", "-Dmaven.repo.local=/tmp/.m2/repository", "-DskipTests", "package"]
+    command: ["mvn", "-T", "1C", "-q", "-B", "-Dmaven.repo.local=/tmp/.m2/repository", "-DskipTests", "package"]
     volumes:
       - ./lambdas:/build
       - ./docs/contracts/asyncapi/schemas:/docs/contracts/asyncapi/schemas:ro

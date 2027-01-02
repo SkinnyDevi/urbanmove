@@ -128,7 +128,9 @@ jobs:
           distribution: temurin
           java-version: '25'
           cache: maven
-          cache-dependency-path: lambdas/**/pom.xml
+          cache-dependency-path: |
+            lambdas/**/pom.xml
+            tools/**/pom.xml
 
       - name: Build synthetic-generator JAR for ground-truth integration test
         if: matrix.lambda == 'datamarts-builder'

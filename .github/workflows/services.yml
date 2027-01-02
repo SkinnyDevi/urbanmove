@@ -117,6 +117,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - uses: actions/setup-java@v6
+        id: setup-java
         with:
           distribution: temurin
           java-version: '25'
@@ -124,10 +125,11 @@ jobs:
           cache-dependency-path: services/**/pom.xml
 
       - name: Resolve and compile service modules
+        if: steps.setup-java.outputs.cache-hit != 'true'
         working-directory: services
         run: |
           for attempt in 1 2 3; do
-            if mvn -B -Daether.connector.basic.threads=2 -Daether.transport.http.retryHandler.count=5 test-compile; then
+            if mvn -T 1C -B -Daether.connector.basic.threads=2 -Daether.transport.http.retryHandler.count=5 test-compile; then
               exit 0
             fi
             if [ "$attempt" -lt 3 ]; then
