@@ -2,7 +2,7 @@ package com.urbanmove.identity.infrastructure.out.events;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.urbanmove.identity.architecture.model.account.DomainEvent;
+import com.urbanmove.identity.architecture.model.account.lifecycle.DomainEvent;
 import com.urbanmove.identity.architecture.ports.out.events.EventDispatcher;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -32,7 +32,7 @@ public final class EventEnvelopes {
 
     public static String eventType(DomainEvent event) {
         return switch (event) {
-            case DomainEvent.UserRegistered registered -> "UserRegistered";
+            case DomainEvent.UserRegistered _ -> "UserRegistered";
         };
     }
 

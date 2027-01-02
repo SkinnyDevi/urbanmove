@@ -1,26 +1,28 @@
 package com.urbanmove.identity.architecture.model;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
 import com.urbanmove.identity.architecture.model.access.Role;
 import com.urbanmove.identity.architecture.model.access.RoleSet;
-import com.urbanmove.identity.architecture.model.account.DomainEvent;
 import com.urbanmove.identity.architecture.model.account.FullName;
-import com.urbanmove.identity.architecture.model.account.UserAccount;
 import com.urbanmove.identity.architecture.model.account.UserId;
+import com.urbanmove.identity.architecture.model.account.lifecycle.AccountChange;
+import com.urbanmove.identity.architecture.model.account.lifecycle.ActiveAccount;
+import com.urbanmove.identity.architecture.model.account.lifecycle.DeletedAccount;
+import com.urbanmove.identity.architecture.model.account.lifecycle.DomainEvent;
+import com.urbanmove.identity.architecture.model.account.lifecycle.UserAccount;
 import com.urbanmove.identity.architecture.model.credential.EmailAddress;
 import com.urbanmove.identity.architecture.model.credential.PasswordHash;
+import java.time.Instant;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
-
-import java.time.Instant;
-import java.util.stream.Stream;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /** Pruebas unitarias del agregado UserAccount y su máquina de estados sellada. */
 @DisplayName("UserAccount · máquina de estados e invariantes")
@@ -49,11 +51,11 @@ final class UserAccountTest {
 
             switch (action) {
                 case UPDATE_ROLES -> {
-                    TransitionResult<UserAccount.Active, UserAccount.Action> result =
+                    TransitionResult<ActiveAccount, UserAccount.Action> result =
                             initialAccount.replaceRoles(updatedRoles, T1);
                     if ("ACTIVE".equals(expectedOutcome)) {
                         var transitioned = assertInstanceOf(TransitionResult.Transitioned.class, result);
-                        UserAccount.Active updated = assertInstanceOf(UserAccount.Active.class, transitioned.value());
+                        ActiveAccount updated = assertInstanceOf(ActiveAccount.class, transitioned.value());
                         assertEquals(USER_ID, updated.userId());
                         assertEquals(EMAIL, updated.email());
                         assertEquals(PASSWORD_HASH, updated.passwordHash());
@@ -68,11 +70,11 @@ final class UserAccountTest {
                     }
                 }
                 case DELETE_ACCOUNT -> {
-                    TransitionResult<UserAccount.Deleted, UserAccount.Action> result =
+                    TransitionResult<DeletedAccount, UserAccount.Action> result =
                             initialAccount.delete(T1);
                     if ("DELETED".equals(expectedOutcome)) {
                         var transitioned = assertInstanceOf(TransitionResult.Transitioned.class, result);
-                        UserAccount.Deleted deleted = assertInstanceOf(UserAccount.Deleted.class, transitioned.value());
+                        DeletedAccount deleted = assertInstanceOf(DeletedAccount.class, transitioned.value());
                         assertEquals(USER_ID, deleted.userId());
                         assertEquals(initialAccount.roles(), deleted.roles());
                         assertEquals(initialAccount.version() + 1L, deleted.version());
@@ -89,9 +91,9 @@ final class UserAccountTest {
         }
 
         private static Stream<Arguments> transitions() {
-            UserAccount.Active active = new UserAccount.Active(
+            ActiveAccount active = new ActiveAccount(
                     USER_ID, EMAIL, PASSWORD_HASH, RoleSet.of(Role.USER), 1L, T0, T0);
-            UserAccount.Deleted deleted = new UserAccount.Deleted(
+            DeletedAccount deleted = new DeletedAccount(
                     USER_ID, RoleSet.of(Role.USER), 2L, T0, T0.plusSeconds(60), T0.plusSeconds(60));
             return Stream.of(
                     Arguments.of("ACTIVE", UserAccount.Action.UPDATE_ROLES, "ACTIVE", active),
@@ -110,10 +112,10 @@ final class UserAccountTest {
         void registerCreatesActiveAccountAndRecordsUserRegisteredEvent() {
             RoleSet roles = RoleSet.of(Role.USER, Role.ADMIN);
 
-            UserAccount.Registered registered = UserAccount.register(
+            AccountChange registered = ActiveAccount.register(
                     USER_ID, EMAIL, PASSWORD_HASH, FULL_NAME, roles, T0);
 
-            UserAccount.Active account = registered.account();
+            ActiveAccount account = registered.account();
             assertEquals(USER_ID, account.userId());
             assertEquals(EMAIL, account.email());
             assertEquals(PASSWORD_HASH, account.passwordHash());
@@ -137,11 +139,11 @@ final class UserAccountTest {
         void activeEnforcesVersionAndTimestampInvariants() {
             assertThrows(
                     IllegalArgumentException.class,
-                    () -> new UserAccount.Active(
+                    () -> new ActiveAccount(
                             USER_ID, EMAIL, PASSWORD_HASH, RoleSet.of(Role.USER), 0L, T0, T0));
             assertThrows(
                     IllegalArgumentException.class,
-                    () -> new UserAccount.Active(
+                    () -> new ActiveAccount(
                             USER_ID, EMAIL, PASSWORD_HASH, RoleSet.of(Role.USER), 1L, T1, T0));
         }
 
@@ -150,22 +152,22 @@ final class UserAccountTest {
         void deletedEnforcesVersionAndTimestampInvariants() {
             assertThrows(
                     IllegalArgumentException.class,
-                    () -> new UserAccount.Deleted(
+                    () -> new DeletedAccount(
                             USER_ID, RoleSet.of(Role.USER), 0L, T0, T0, T0));
             assertThrows(
                     IllegalArgumentException.class,
-                    () -> new UserAccount.Deleted(
+                    () -> new DeletedAccount(
                             USER_ID, RoleSet.of(Role.USER), 1L, T1, T0, T1));
             assertThrows(
                     IllegalArgumentException.class,
-                    () -> new UserAccount.Deleted(
+                    () -> new DeletedAccount(
                             USER_ID, RoleSet.of(Role.USER), 1L, T1, T1, T0));
         }
 
         @Test
         @DisplayName("Las transiciones de Active rechazan un instante anterior a createdAt")
         void activeTransitionsRejectTimestampBeforeCreatedAt() {
-            UserAccount.Active active = new UserAccount.Active(
+            ActiveAccount active = new ActiveAccount(
                     USER_ID, EMAIL, PASSWORD_HASH, RoleSet.of(Role.USER), 1L, T1, T1);
 
             assertThrows(

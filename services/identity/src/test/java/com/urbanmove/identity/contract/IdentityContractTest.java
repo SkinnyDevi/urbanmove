@@ -12,6 +12,7 @@ import java.net.http.HttpResponse;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -151,18 +152,7 @@ class IdentityContractTest extends IdentityApiTestSupport {
     void lastAdminConflictsMatchContract() {
         String table = "urbanmove-identity-last-admin-ct-" + UUID.randomUUID().toString().substring(0, 8);
         String seedPassword = "DemoSeedPassword2026!";
-        ServiceConfig seededConfig = new ServiceConfig(
-                "identity-service",
-                0,
-                REGION,
-                ENDPOINT,
-                table,
-                true,
-                TOPIC_ARN,
-                3600,
-                TEST_JWT_SECRET,
-                "classpath:seed/users.json",
-                seedPassword);
+        ServiceConfig seededConfig = configFor(table, true, TOPIC_ARN, Optional.of(seedPassword));
 
         try (IdentityApplication seededApp = IdentityApplication.start(seededConfig)) {
             int port = seededApp.port();

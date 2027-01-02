@@ -1,83 +1,75 @@
 package com.urbanmove.identity.architecture.usecases.seeding;
 
-import com.urbanmove.identity.architecture.model.account.UserAccount;
-import com.urbanmove.identity.architecture.model.credential.PasswordHash;
+import com.urbanmove.identity.architecture.model.account.lifecycle.UserAccount;
 import com.urbanmove.identity.architecture.ports.in.seeding.SeedUsers;
 import com.urbanmove.identity.architecture.ports.out.Lookup;
 import com.urbanmove.identity.architecture.ports.out.events.EventDispatcher;
 import com.urbanmove.identity.architecture.ports.out.persistence.UserReader;
-import com.urbanmove.identity.architecture.ports.out.persistence.UserWriter;
-import com.urbanmove.identity.architecture.ports.out.security.PasswordHasher;
+import com.urbanmove.identity.architecture.ports.out.persistence.writing.SeedUserWriter;
 import com.urbanmove.identity.architecture.ports.out.seeding.UserSeedSource;
-
-import java.time.Clock;
+import com.urbanmove.identity.architecture.usecases.RegistrationPreparer;
 import java.util.List;
 import java.util.Objects;
-import java.util.UUID;
-import java.util.function.Supplier;
 
 /** Caso de uso: sembrar de forma idempotente las cuentas iniciales de demostración. */
 public final class SeedUsersUseCase implements SeedUsers {
 
     private final UserSeedSource userSeedSource;
     private final UserReader userReader;
-    private final UserWriter userWriter;
-    private final PasswordHasher passwordHasher;
+    private final RegistrationPreparer preparer;
+    private final SeedUserWriter seedUserWriter;
     private final EventDispatcher eventDispatcher;
-    private final Supplier<UUID> eventIdGenerator;
-    private final Clock clock;
 
     public SeedUsersUseCase(
             UserSeedSource userSeedSource,
             UserReader userReader,
-            UserWriter userWriter,
-            PasswordHasher passwordHasher,
-            EventDispatcher eventDispatcher,
-            Supplier<UUID> eventIdGenerator,
-            Clock clock) {
+            RegistrationPreparer preparer,
+            SeedUserWriter seedUserWriter,
+            EventDispatcher eventDispatcher) {
         this.userSeedSource = Objects.requireNonNull(userSeedSource, "userSeedSource");
         this.userReader = Objects.requireNonNull(userReader, "userReader");
-        this.userWriter = Objects.requireNonNull(userWriter, "userWriter");
-        this.passwordHasher = Objects.requireNonNull(passwordHasher, "passwordHasher");
+        this.preparer = Objects.requireNonNull(preparer, "preparer");
+        this.seedUserWriter = Objects.requireNonNull(seedUserWriter, "seedUserWriter");
         this.eventDispatcher = Objects.requireNonNull(eventDispatcher, "eventDispatcher");
-        this.eventIdGenerator = Objects.requireNonNull(eventIdGenerator, "eventIdGenerator");
-        this.clock = Objects.requireNonNull(clock, "clock");
     }
 
     @Override
     public Result execute(Command command) {
+        List<UserSeedSource.SeedUser> seedUsers = userSeedSource.load();
         int created = 0;
-        int skipped = 0;
-
-        for (UserSeedSource.SeedUser seedUser : userSeedSource.load()) {
-            if (userReader.findById(seedUser.userId()) instanceof Lookup.Found<UserAccount>) {
-                skipped++;
-                continue;
-            }
-
-            PasswordHash passwordHash = passwordHasher.hash(command.seedPassword());
-            UserAccount.Registered registered = UserAccount.register(
-                    seedUser.userId(),
-                    seedUser.email(),
-                    passwordHash,
-                    seedUser.fullName(),
-                    seedUser.roles(),
-                    clock.instant());
-
-            List<EventDispatcher.OutgoingEvent> outgoingEvents = registered.events().stream()
-                    .map(event -> new EventDispatcher.OutgoingEvent(
-                            eventIdGenerator.get(), command.correlationId(), event))
-                    .toList();
-
-            switch (userWriter.createSeeded(registered.account(), outgoingEvents)) {
-                case UserWriter.CreateSeededOutcome.Created createdOutcome -> {
-                    eventDispatcher.dispatch(outgoingEvents);
-                    created++;
-                }
-                case UserWriter.CreateSeededOutcome.AlreadyExists existing -> skipped++;
+        for (UserSeedSource.SeedUser seedUser : seedUsers) {
+            if (seed(seedUser, command)) {
+                created++;
             }
         }
+        return new Result(created, seedUsers.size() - created);
+    }
 
-        return new Result(created, skipped);
+    /** {@code false} si la cuenta o su correo ya existían. */
+    private boolean seed(UserSeedSource.SeedUser seedUser, Command command) {
+        return switch (userReader.findById(seedUser.userId())) {
+            case Lookup.Found<UserAccount> _ -> false;
+            case Lookup.NotFound<UserAccount> _ -> create(prepare(seedUser, command));
+        };
+    }
+
+    private RegistrationPreparer.Prepared prepare(UserSeedSource.SeedUser seedUser, Command command) {
+        return preparer.prepare(
+                seedUser.userId(),
+                seedUser.email(),
+                seedUser.fullName(),
+                command.seedPassword(),
+                seedUser.roles(),
+                command.correlationId());
+    }
+
+    private boolean create(RegistrationPreparer.Prepared prepared) {
+        return switch (seedUserWriter.createSeeded(prepared.account(), prepared.events())) {
+            case SeedUserWriter.CreateSeededOutcome.Created _ -> {
+                eventDispatcher.dispatch(prepared.events());
+                yield true;
+            }
+            case SeedUserWriter.CreateSeededOutcome.AlreadyExists _ -> false;
+        };
     }
 }

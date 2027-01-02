@@ -4,12 +4,11 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.classic.spi.IThrowableProxy;
 import ch.qos.logback.classic.spi.ThrowableProxyUtil;
 import ch.qos.logback.core.encoder.EncoderBase;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
-import java.util.LinkedHashMap;
-import java.util.Map;
+import java.util.Objects;
 import org.slf4j.event.KeyValuePair;
 
 /** Codificador de logs JSON estructurados con timestamp, level, service, correlationId, message y context. */
@@ -17,7 +16,6 @@ public final class JsonLogEncoder extends EncoderBase<ILoggingEvent> {
 
     public static final String CORRELATION_ID = "correlationId";
 
-    private static final ObjectMapper JSON = new ObjectMapper();
     private static final byte[] NO_BYTES = new byte[0];
 
     private String service = "unknown-service";
@@ -28,34 +26,29 @@ public final class JsonLogEncoder extends EncoderBase<ILoggingEvent> {
 
     @Override
     public byte[] encode(ILoggingEvent event) {
-        Map<String, Object> line = new LinkedHashMap<>();
-        line.put("timestamp", Instant.ofEpochMilli(event.getTimeStamp()).toString());
-        line.put("level", event.getLevel().toString());
-        line.put("service", service);
+        ObjectNode line = JsonNodeFactory.instance.objectNode()
+                .put("timestamp", Instant.ofEpochMilli(event.getTimeStamp()).toString())
+                .put("level", event.getLevel().toString())
+                .put("service", service);
         String correlationId = event.getMDCPropertyMap().get(CORRELATION_ID);
         if (correlationId != null) {
             line.put(CORRELATION_ID, correlationId);
         }
-        line.put("message", event.getFormattedMessage());
-        line.put("logger", event.getLoggerName());
-        Map<String, Object> context = context(event);
+        line.put("message", event.getFormattedMessage())
+                .put("logger", event.getLoggerName());
+        ObjectNode context = contextOf(event);
         if (!context.isEmpty()) {
-            line.put("context", context);
+            line.set("context", context);
         }
         IThrowableProxy throwable = event.getThrowableProxy();
         if (throwable != null) {
             line.put("error", ThrowableProxyUtil.asString(throwable));
         }
-        try {
-            return (JSON.writeValueAsString(line) + "\n").getBytes(StandardCharsets.UTF_8);
-        } catch (JsonProcessingException e) {
-            return ("{\"level\":\"ERROR\",\"service\":\"" + service
-                    + "\",\"message\":\"Unserializable log event\"}\n").getBytes(StandardCharsets.UTF_8);
-        }
+        return (line + "\n").getBytes(StandardCharsets.UTF_8);
     }
 
-    private static Map<String, Object> context(ILoggingEvent event) {
-        Map<String, Object> context = new LinkedHashMap<>();
+    private static ObjectNode contextOf(ILoggingEvent event) {
+        ObjectNode context = JsonNodeFactory.instance.objectNode();
         event.getMDCPropertyMap().forEach((key, value) -> {
             if (!CORRELATION_ID.equals(key)) {
                 context.put(key, value);
@@ -63,12 +56,18 @@ public final class JsonLogEncoder extends EncoderBase<ILoggingEvent> {
         });
         if (event.getKeyValuePairs() != null) {
             for (KeyValuePair pair : event.getKeyValuePairs()) {
-                Object value = pair.value;
-                boolean plain = value == null || value instanceof Number || value instanceof Boolean;
-                context.put(pair.key, plain ? value : String.valueOf(value));
+                putValue(context, pair.key, pair.value);
             }
         }
         return context;
+    }
+
+    private static void putValue(ObjectNode context, String key, Object value) {
+        if (value instanceof Number || value instanceof Boolean) {
+            context.putPOJO(key, value);
+        } else {
+            context.put(key, Objects.toString(value, null));
+        }
     }
 
     @Override

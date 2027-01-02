@@ -9,20 +9,14 @@ public record FullName(String value) {
     public static final int MAX_LENGTH = 120;
 
     public FullName {
-        switch (normalizeAndValidate(value)) {
-            case ParseResult.Valid<String> valid -> value = valid.value();
-            case ParseResult.Invalid<String> invalid ->
-                    throw new IllegalArgumentException("Invalid fullName: " + invalid.reason());
-        }
+        value = normalizeAndValidate(value).orThrow("fullName");
     }
 
     public static ParseResult<FullName> parse(String raw) {
-        return switch (normalizeAndValidate(raw)) {
-            case ParseResult.Valid<String> valid -> new ParseResult.Valid<>(new FullName(valid.value()));
-            case ParseResult.Invalid<String> invalid -> new ParseResult.Invalid<>(invalid.reason());
-        };
+        return normalizeAndValidate(raw).map(FullName::new);
     }
 
+    /** El máximo se comprueba antes de recortar: el contrato lo aplica al texto recibido. */
     private static ParseResult<String> normalizeAndValidate(String raw) {
         if (raw == null) {
             return new ParseResult.Invalid<>("must not be blank");

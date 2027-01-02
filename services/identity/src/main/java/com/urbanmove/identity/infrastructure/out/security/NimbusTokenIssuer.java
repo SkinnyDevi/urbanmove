@@ -7,10 +7,12 @@ import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.crypto.MACSigner;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
-import com.urbanmove.identity.architecture.model.account.UserAccount;
+import com.urbanmove.identity.architecture.model.account.lifecycle.ActiveAccount;
+import com.urbanmove.identity.architecture.ports.in.authentication.AccessToken;
 import com.urbanmove.identity.architecture.ports.out.security.TokenIssuer;
 import com.urbanmove.identity.infrastructure.security.JwtSecretPolicy;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Date;
 
 /** Emisor de JWT HS256 compatible con `tools/dev-token/make_token.py` y los verificadores del resto de servicios. */
@@ -36,28 +38,31 @@ public final class NimbusTokenIssuer implements TokenIssuer {
     }
 
     @Override
-    public IssuedToken issue(UserAccount.Active account, Instant issuedAt) {
-        long iatSeconds = issuedAt.getEpochSecond();
-        Date iat = Date.from(Instant.ofEpochSecond(iatSeconds));
-        Date exp = Date.from(Instant.ofEpochSecond(iatSeconds + expiresInSeconds));
+    public AccessToken issue(ActiveAccount account, Instant issuedAt) {
+        return new AccessToken(sign(claimsOf(account, issuedAt)), TOKEN_TYPE, expiresInSeconds);
+    }
 
+    /** El JWT guarda segundos enteros. */
+    private JWTClaimsSet claimsOf(ActiveAccount account, Instant issuedAt) {
+        Instant issued = issuedAt.truncatedTo(ChronoUnit.SECONDS);
+        return new JWTClaimsSet.Builder()
+                .subject(account.userId().value())
+                .claim("roles", account.roles().toValues())
+                .issueTime(Date.from(issued))
+                .expirationTime(Date.from(issued.plusSeconds(expiresInSeconds)))
+                .build();
+    }
+
+    private String sign(JWTClaimsSet claims) {
         JWSHeader header = new JWSHeader.Builder(JWSAlgorithm.HS256)
                 .type(JOSEObjectType.JWT)
                 .build();
-
-        JWTClaimsSet claims = new JWTClaimsSet.Builder()
-                .subject(account.userId().value())
-                .claim("roles", account.roles().toValues())
-                .issueTime(iat)
-                .expirationTime(exp)
-                .build();
-
         SignedJWT jwt = new SignedJWT(header, claims);
         try {
             jwt.sign(new MACSigner(secretBytes));
         } catch (JOSEException e) {
             throw new IllegalStateException("Failed to sign JWT", e);
         }
-        return new IssuedToken(jwt.serialize(), TOKEN_TYPE, expiresInSeconds);
+        return jwt.serialize();
     }
 }

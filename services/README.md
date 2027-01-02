@@ -109,11 +109,11 @@ Qué hace con cada mensaje:
 
 ## identity: cuentas de acceso, autenticación y roles (bloque A)
 
-`identity` (puerto local `8091`, contrato [`docs/contracts/openapi/identity.yaml`](../docs/contracts/openapi/identity.yaml), arquitectura [`docs/architecture/identity.md`](../docs/architecture/identity.md)) gestiona el registro, inicio de sesión, baja lógica y administración de roles (`user`, `maintenance`, `admin`). Es el servicio de referencia de la estructura hexagonal definida en [ADR-008](../docs/adr/ADR-008-estructura-hexagonal-de-referencia.md) (`architecture/{model, ports, usecases}` + `infrastructure/{in, out, health, config}`, verificada automáticamente por `ArchitectureBoundariesTest`). No almacena datos de perfil (propiedad de `profiles`) y publica `UserRegistered` en SNS mediante outbox transaccional.
+`identity` (puerto local `8091`, contrato [`docs/contracts/openapi/identity.yaml`](../docs/contracts/openapi/identity.yaml), arquitectura [`docs/architecture/identity.md`](../docs/architecture/identity.md)) gestiona el registro, inicio de sesión, baja lógica y administración de roles (`user`, `maintenance`, `admin`). Es el servicio de referencia de la estructura hexagonal definida en [ADR-008](../docs/adr/ADR-008-estructura-hexagonal-de-referencia.md) (`architecture/{model, ports, usecases}` + `infrastructure/{in, out, health, config}`, verificada automáticamente por `ArchitectureBoundariesTest`; los límites de tamaño y forma, por `StyleRulesTest`). No almacena datos de perfil (propiedad de `profiles`) y publica `UserRegistered` en SNS mediante outbox transaccional.
 
 | Pieza | Dónde está |
 |---|---|
-| Agregado sellado `UserAccount` (`Active` \| `Deleted`) y `Caller` (`Human` \| `Service`) | `architecture/model/account/`, `architecture/model/access/` |
+| Agregado sellado `UserAccount` (`ActiveAccount` \| `DeletedAccount`) y `Caller` (`Human` \| `Service`) | `architecture/model/account/lifecycle/`, `architecture/model/access/` |
 | Puertos de entrada/salida y casos de uso (registro idempotente, login anti-enumeración, baja lógica, roles, siembra) | `architecture/ports/{in,out}/`, `architecture/usecases/` |
 | Tabla única `urbanmove-identity` (`USER#`, `EMAIL#`, `META#ACTIVE_ADMINS`, `IDEMPOTENCY#` con TTL 24 h, `OUTBOX#`, `gsi1`) | `infrastructure/out/persistence/` |
 | PBKDF2-HMAC-SHA512 ($\ge 210\,000$ iteraciones, OWASP, `verifyDummy`) y emisión JWT HS256 (8 h) | `infrastructure/out/security/` |

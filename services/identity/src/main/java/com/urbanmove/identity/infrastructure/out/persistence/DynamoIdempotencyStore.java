@@ -1,7 +1,8 @@
 package com.urbanmove.identity.infrastructure.out.persistence;
 
 import static com.urbanmove.identity.infrastructure.out.persistence.IdentityTable.PK;
-import static com.urbanmove.identity.infrastructure.out.persistence.UserItems.s;
+import static com.urbanmove.identity.infrastructure.out.persistence.item.AttributeValues.requiredString;
+import static com.urbanmove.identity.infrastructure.out.persistence.item.AttributeValues.s;
 
 import com.urbanmove.identity.architecture.model.account.UserId;
 import com.urbanmove.identity.architecture.ports.out.Lookup;
@@ -26,23 +27,15 @@ public final class DynamoIdempotencyStore implements IdempotencyStore {
     @Override
     public Lookup<IdempotencyRecord> find(UUID idempotencyKey) {
         Map<String, AttributeValue> item = dynamo.getItem(r -> r.tableName(table)
-                .consistentRead(true)
-                .key(Map.of(PK, s(IdentityTable.idempotencyKey(idempotencyKey.toString())))))
+                        .consistentRead(true)
+                        .key(Map.of(PK, s(IdentityTable.idempotencyKey(idempotencyKey.toString())))))
                 .item();
-        if (item == null || item.isEmpty()) {
+        if (item.isEmpty()) {
             return new Lookup.NotFound<>();
         }
         return new Lookup.Found<>(new IdempotencyRecord(
                 requiredString(item, "operation"),
                 requiredString(item, "fingerprint"),
                 new UserId(requiredString(item, "resourceId"))));
-    }
-
-    private static String requiredString(Map<String, AttributeValue> item, String name) {
-        AttributeValue value = item.get(name);
-        if (value == null || value.s() == null) {
-            throw new IllegalStateException("Missing string attribute '" + name + "' in idempotency record");
-        }
-        return value.s();
     }
 }

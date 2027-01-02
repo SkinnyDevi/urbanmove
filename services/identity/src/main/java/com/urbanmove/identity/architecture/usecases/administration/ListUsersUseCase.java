@@ -2,7 +2,6 @@ package com.urbanmove.identity.architecture.usecases.administration;
 
 import com.urbanmove.identity.architecture.ports.in.administration.ListUsers;
 import com.urbanmove.identity.architecture.ports.out.persistence.UserReader;
-
 import java.util.Objects;
 
 /** Caso de uso: listar cuentas registradas solo para administradores humanos. */
@@ -19,22 +18,9 @@ public final class ListUsersUseCase implements ListUsers {
         if (!query.caller().isHumanAdmin()) {
             return new Result.Forbidden();
         }
-        UserReader.SearchQuery searchQuery = new UserReader.SearchQuery(
-                query.role(),
-                query.status().map(ListUsersUseCase::toStateFilter),
-                query.limit(),
-                query.cursor());
-        return switch (userReader.list(searchQuery)) {
-            case UserReader.ListOutcome.Listed(UserReader.UserPage page) ->
-                    new Result.Listed(new Page(page.items(), page.nextCursor()));
-            case UserReader.ListOutcome.InvalidCursor invalid -> new Result.InvalidCursor();
-        };
-    }
-
-    private static UserReader.StateFilter toStateFilter(AccountStateFilter filter) {
-        return switch (filter) {
-            case ACTIVE -> UserReader.StateFilter.ACTIVE;
-            case DELETED -> UserReader.StateFilter.DELETED;
+        return switch (userReader.list(query.filter(), query.page())) {
+            case UserReader.ListOutcome.Listed(var page) -> new Result.Listed(page);
+            case UserReader.ListOutcome.InvalidCursor _ -> new Result.InvalidCursor();
         };
     }
 }

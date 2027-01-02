@@ -6,16 +6,11 @@ import com.urbanmove.identity.architecture.model.ParseResult;
 public record PasswordHash(String value) {
 
     public PasswordHash {
-        if (validate(value) instanceof ParseResult.Invalid<String> invalid) {
-            throw new IllegalArgumentException("Invalid password hash: " + invalid.reason());
-        }
+        validate(value).orThrow("password hash");
     }
 
     public static ParseResult<PasswordHash> parse(String raw) {
-        return switch (validate(raw)) {
-            case ParseResult.Valid<String> valid -> new ParseResult.Valid<>(new PasswordHash(valid.value()));
-            case ParseResult.Invalid<String> invalid -> new ParseResult.Invalid<>(invalid.reason());
-        };
+        return validate(raw).map(PasswordHash::new);
     }
 
     @Override

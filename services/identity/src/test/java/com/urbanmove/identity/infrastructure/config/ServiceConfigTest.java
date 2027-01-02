@@ -22,14 +22,14 @@ final class ServiceConfigTest {
 
         assertEquals("identity-service", config.serviceName());
         assertEquals(8080, config.port());
-        assertEquals("us-east-1", config.awsRegion());
-        assertEquals(Optional.empty(), config.endpoint());
-        assertEquals("urbanmove-identity", config.dynamoTable());
-        assertFalse(config.createTable());
-        assertEquals(TOPIC_ARN, config.eventsTopicArn());
+        assertEquals("us-east-1", config.aws().region());
+        assertEquals(Optional.empty(), config.aws().endpoint());
+        assertEquals("urbanmove-identity", config.aws().dynamoTable());
+        assertFalse(config.aws().createTable());
+        assertEquals(TOPIC_ARN, config.aws().eventsTopicArn());
         assertEquals(5, config.outboxRelaySeconds());
-        assertEquals("classpath:seed/users.json", config.seedUsersFile());
-        assertEquals(Optional.empty(), config.seedPassword());
+        assertEquals("classpath:seed/users.json", config.seed().seedUsersFile());
+        assertEquals(Optional.empty(), config.seed().seedUsersPassword());
     }
 
     @Test
@@ -86,5 +86,45 @@ final class ServiceConfigTest {
         assertTrue(rendered.contains("jwtSecret=REDACTED"));
         assertTrue(rendered.contains("seedUsersPassword=REDACTED"));
         assertTrue(rendered.contains("outboxRelaySeconds=5"));
+
+        assertEquals(
+                "SeedConfig[seedUsersFile=classpath:seed/users.json, seedUsersPassword=REDACTED]",
+                config.seed().toString());
+        assertEquals(
+                "SeedConfig[seedUsersFile=users.json, seedUsersPassword=<none>]",
+                new SeedConfig("users.json", Optional.empty()).toString());
+    }
+
+    @Test
+    void blankVariablesCountAsMissingAndTextIsTrimmed() {
+        ServiceConfig config = ServiceConfig.fromEnvironment(Map.of(
+                "EVENTS_TOPIC_ARN", TOPIC_ARN,
+                "JWT_SECRET", VALID_SECRET,
+                "PORT", " 9090 ",
+                "AWS_REGION", " eu-west-1 ",
+                "AWS_ENDPOINT_URL", "  ",
+                "DYNAMODB_TABLE", " ",
+                "DYNAMODB_CREATE_TABLE", " true ",
+                "SEED_USERS_PASSWORD", " "));
+
+        assertEquals(9090, config.port());
+        assertEquals("eu-west-1", config.aws().region());
+        assertEquals(Optional.empty(), config.aws().endpoint());
+        assertEquals("urbanmove-identity", config.aws().dynamoTable());
+        assertTrue(config.aws().createTable());
+        assertEquals(Optional.empty(), config.seed().seedUsersPassword());
+        assertThrows(IllegalStateException.class, () -> ServiceConfig.fromEnvironment(Map.of(
+                "EVENTS_TOPIC_ARN", " ",
+                "JWT_SECRET", VALID_SECRET)));
+    }
+
+    @Test
+    void rejectsPortsThatAreNotNumbersOrAreOutOfRange() {
+        for (String port : new String[] {"http", "-1", "65536"}) {
+            assertThrows(IllegalArgumentException.class, () -> ServiceConfig.fromEnvironment(Map.of(
+                    "EVENTS_TOPIC_ARN", TOPIC_ARN,
+                    "JWT_SECRET", VALID_SECRET,
+                    "PORT", port)), port);
+        }
     }
 }

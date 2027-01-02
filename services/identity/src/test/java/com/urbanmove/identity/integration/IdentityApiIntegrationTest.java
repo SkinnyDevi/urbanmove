@@ -17,15 +17,20 @@ import com.urbanmove.identity.architecture.model.account.UserId;
 import com.urbanmove.identity.architecture.model.credential.EmailAddress;
 import com.urbanmove.identity.architecture.model.credential.NewPassword;
 import com.urbanmove.identity.architecture.ports.in.account.RegisterUser;
+import com.urbanmove.identity.architecture.usecases.IdempotencyCheck;
+import com.urbanmove.identity.architecture.usecases.RegistrationPreparer;
 import com.urbanmove.identity.architecture.usecases.account.RegisterUserUseCase;
 import com.urbanmove.identity.infrastructure.aws.AwsClients;
 import com.urbanmove.identity.infrastructure.config.IdentityApplication;
 import com.urbanmove.identity.infrastructure.config.ServiceConfig;
 import com.urbanmove.identity.infrastructure.out.events.EventEnvelopes;
+import com.urbanmove.identity.infrastructure.out.events.OutboxRelay;
+import com.urbanmove.identity.infrastructure.out.events.OutboxStore;
 import com.urbanmove.identity.infrastructure.out.events.SnsOutboxPublisher;
 import com.urbanmove.identity.infrastructure.out.persistence.DynamoIdempotencyStore;
 import com.urbanmove.identity.infrastructure.out.persistence.DynamoUserReader;
-import com.urbanmove.identity.infrastructure.out.persistence.DynamoUserWriter;
+import com.urbanmove.identity.infrastructure.out.persistence.transaction.TransactionItems;
+import com.urbanmove.identity.infrastructure.out.persistence.writing.DynamoUserRegistrationWriter;
 import com.urbanmove.identity.infrastructure.out.security.Pbkdf2PasswordHasher;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
@@ -35,6 +40,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -75,18 +81,7 @@ class IdentityApiIntegrationTest extends IdentityApiTestSupport {
         @Test
         void healthStays200UpEvenWhenNonCriticalSnsCheckIsDown() {
             String missingTopic = TOPIC_ARN.replace("urbanmove-domain-events", "missing-health-topic");
-            ServiceConfig degradedConfig = new ServiceConfig(
-                    "identity-service",
-                    0,
-                    REGION,
-                    ENDPOINT,
-                    TABLE,
-                    false,
-                    missingTopic,
-                    3600,
-                    TEST_JWT_SECRET,
-                    "classpath:seed/users.json",
-                    null);
+            ServiceConfig degradedConfig = configFor(TABLE, false, missingTopic, Optional.empty());
 
             try (IdentityApplication degradedApp = IdentityApplication.start(degradedConfig)) {
                 HttpResponse<String> response = requestOnPort(
@@ -501,23 +496,22 @@ class IdentityApiIntegrationTest extends IdentityApiTestSupport {
         String email = uniqueEmail("outbox-recover");
         String userId = "usr-outbox-" + UUID.randomUUID().toString().substring(0, 8);
         SdkHttpClient http = AwsClients.httpClient();
-        try (DynamoDbClient dynamo = AwsClients.dynamoDb(CONFIG.awsRegion(), CONFIG.endpoint(), http);
-             SnsClient sns = AwsClients.sns(CONFIG.awsRegion(), CONFIG.endpoint(), http)) {
+        try (DynamoDbClient dynamo = AwsClients.dynamoDb(CONFIG.aws().region(), CONFIG.aws().endpoint(), http);
+             SnsClient sns = AwsClients.sns(CONFIG.aws().region(), CONFIG.aws().endpoint(), http)) {
             DynamoUserReader reader = new DynamoUserReader(dynamo, TABLE);
-            DynamoUserWriter writer = new DynamoUserWriter(dynamo, TABLE, new EventEnvelopes(JSON), Clock.systemUTC());
+            DynamoUserRegistrationWriter writer = new DynamoUserRegistrationWriter(
+                    dynamo, new TransactionItems(TABLE, new EventEnvelopes(JSON), Clock.systemUTC()));
             DynamoIdempotencyStore idempotency = new DynamoIdempotencyStore(dynamo, TABLE);
             String missingTopic = TOPIC_ARN.replace("urbanmove-domain-events", "topic-that-does-not-exist");
-            SnsOutboxPublisher brokenBus = new SnsOutboxPublisher(dynamo, sns, TABLE, missingTopic);
+            OutboxStore outbox = new OutboxStore(dynamo, TABLE);
+            SnsOutboxPublisher brokenBus = new SnsOutboxPublisher(outbox, sns, missingTopic);
 
             RegisterUserUseCase withBrokenBus = new RegisterUserUseCase(
-                    reader,
+                    new IdempotencyCheck(idempotency, reader),
+                    new RegistrationPreparer(new Pbkdf2PasswordHasher(), UUID::randomUUID, Clock.systemUTC()),
                     writer,
-                    idempotency,
-                    new Pbkdf2PasswordHasher(),
                     brokenBus,
-                    () -> new UserId(userId),
-                    UUID::randomUUID,
-                    Clock.systemUTC());
+                    () -> new UserId(userId));
 
             RegisterUser.Result result = withBrokenBus.execute(new RegisterUser.Command(
                     new EmailAddress(email),
@@ -527,7 +521,7 @@ class IdentityApiIntegrationTest extends IdentityApiTestSupport {
                     UUID.randomUUID()));
 
             assertTrue(result instanceof RegisterUser.Result.Created, "la cuenta se persiste aunque SNS falle");
-            assertEquals(0, brokenBus.relayPending(), "con el bus caído no se publica nada");
+            assertEquals(0, new OutboxRelay(outbox, brokenBus).relayPending(), "con el bus caído no se publica nada");
             assertTrue(eventsSoFar(userId).isEmpty(), "el evento sigue pendiente en el outbox");
         } finally {
             http.close();
@@ -548,18 +542,7 @@ class IdentityApiIntegrationTest extends IdentityApiTestSupport {
             String seedTable = "urbanmove-identity-seed-" + UUID.randomUUID().toString().substring(0, 8);
             String seedPassword = "DemoSeedPassword2026!";
 
-            ServiceConfig withSeed = new ServiceConfig(
-                    "identity-service",
-                    0,
-                    REGION,
-                    ENDPOINT,
-                    seedTable,
-                    true,
-                    TOPIC_ARN,
-                    3600,
-                    TEST_JWT_SECRET,
-                    "classpath:seed/users.json",
-                    seedPassword);
+            ServiceConfig withSeed = configFor(seedTable, true, TOPIC_ARN, Optional.of(seedPassword));
 
             int beforeUser = eventsSoFar("usr-demo-user").size();
             int beforeTech = eventsSoFar("usr-demo-tech").size();
@@ -598,18 +581,7 @@ class IdentityApiIntegrationTest extends IdentityApiTestSupport {
 
             // Sin SEED_USERS_PASSWORD: omite la siembra limpiamente.
             String noSeedTable = "urbanmove-identity-noseed-" + UUID.randomUUID().toString().substring(0, 8);
-            ServiceConfig withoutSeed = new ServiceConfig(
-                    "identity-service",
-                    0,
-                    REGION,
-                    ENDPOINT,
-                    noSeedTable,
-                    true,
-                    TOPIC_ARN,
-                    3600,
-                    TEST_JWT_SECRET,
-                    "classpath:seed/users.json",
-                    null);
+            ServiceConfig withoutSeed = configFor(noSeedTable, true, TOPIC_ARN, Optional.empty());
             try (IdentityApplication noSeedApp = IdentityApplication.start(withoutSeed)) {
                 HttpResponse<String> list = requestOnPort(
                         noSeedApp.port(), "GET", "/users", "Bearer " + ADMIN, null, null, null);
@@ -626,18 +598,7 @@ class IdentityApiIntegrationTest extends IdentityApiTestSupport {
         void preventsDemotingOrDeletingLastAdminAndProtectsConcurrentMutualDemotion() throws Exception {
             String table = "urbanmove-identity-last-admin-it-" + UUID.randomUUID().toString().substring(0, 8);
             String seedPassword = "DemoSeedPassword2026!";
-            ServiceConfig seededConfig = new ServiceConfig(
-                    "identity-service",
-                    0,
-                    REGION,
-                    ENDPOINT,
-                    table,
-                    true,
-                    TOPIC_ARN,
-                    3600,
-                    TEST_JWT_SECRET,
-                    "classpath:seed/users.json",
-                    seedPassword);
+            ServiceConfig seededConfig = configFor(table, true, TOPIC_ARN, Optional.of(seedPassword));
 
             try (IdentityApplication seededApp = IdentityApplication.start(seededConfig)) {
                 int port = seededApp.port();

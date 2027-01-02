@@ -1,13 +1,9 @@
 package com.urbanmove.identity.architecture.ports.out;
 
 /** Resultado sellado de una búsqueda por clave en un puerto de lectura. */
-public sealed interface Lookup<T> permits Lookup.Found, Lookup.NotFound {
+public sealed interface Lookup<T> {
 
-    /** Elemento encontrado para la clave solicitada. */
-    record Found<T>(T value) implements Lookup<T> {
-    }
+    record Found<T>(T value) implements Lookup<T> {}
 
-    /** Ausencia de elemento para la clave solicitada. */
-    record NotFound<T>() implements Lookup<T> {
-    }
+    record NotFound<T>() implements Lookup<T> {}
 }

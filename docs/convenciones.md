@@ -108,6 +108,16 @@ Las líneas son **solo de código**: no cuentan `package`, `import`, comentarios
 | Ficheros de `infrastructure/` | — | 200 (se extraen 1 o 2 colaboradores con sentido) |
 | Métodos de `infrastructure/` | > 20 | 35 (única excepción: un `switch` plano de correspondencia uno a uno) |
 
+Cumplir los límites no basta: una clase corta también puede hacer demasiado. En cada revisión se pregunta además:
+
+1. ¿Se puede describir la clase en una frase sin usar "y"?
+2. ¿Habla con más de un sistema externo (DynamoDB, SNS, otro servicio…)?
+3. ¿Mezcla formato con lógica, o esquema con operaciones?
+4. ¿Hay valores centinela (`-1`, `null`, cadena vacía) o ramas que nunca se ejecutan?
+5. ¿Otro caso de uso repite los mismos pasos?
+
+Son criterios para detectar responsabilidades mezcladas, no una excusa para crear envoltorios de menos de 15 líneas ni para romper las fronteras entre paquetes: a veces la respuesta correcta es dejarlo como está.
+
 `<Servicio>Application.start` se lee como un índice: la composición se reparte en métodos privados con nombre (`createPersistence`, `createUseCases`, `startHttpServer`…).
 
 **Jerarquías selladas:**
@@ -129,7 +139,7 @@ Las líneas son **solo de código**: no cuentan `package`, `import`, comentarios
 
 **Tests:** las cinco carpetas `architecture/`, `contract/`, `infrastructure/`, `integration/` y `unit/`, con *suites* cohesivas (orientativamente 20–30 ficheros), sin borrar casos límite, de concurrencia ni de contrato.
 
-Los límites duros y la forma de las jerarquías selladas los comprueba `StyleRulesTest`. Cada servicio lo incorpora cuando se limpia; hoy lo tienen `incidents`, `rides` y `reservations`.
+Los límites duros y la forma de las jerarquías selladas los comprueba `StyleRulesTest`. Cada servicio lo incorpora cuando se limpia; hoy lo tienen `incidents`, `rides`, `reservations` e `identity`.
 
 ---
 
@@ -196,7 +206,7 @@ Los límites duros y la forma de las jerarquías selladas los comprueba `StyleRu
 
 - **Una tabla por servicio** (`urbanmove-<servicio>`), `PAY_PER_REQUEST` ([ADR-005](adr/ADR-005-dynamodb-y-outbox.md)). Nunca se comparte ni se consulta la tabla de otro servicio ([ADR-001](adr/ADR-001-base-de-datos-por-servicio.md); AGENTS 1.1.2).
 - **Tabla única con prefijos** en `pk` (`ORDER#`, `IDEMPOTENCY#`, `OUTBOX#`, `PROCESSED#`, candados `…#ACTIVE`) y un índice disperso `gsi1` (`gsi1pk`, `gsi1sk`) para listados por estado y para el outbox. El TTL va en `expiresAt`.
-- **El diseño de la tabla está en una clase**: `<Servicio>Table` con las constantes, las funciones de clave (`orderKey(id)`, `outboxKey(id)`…) y `createIfMissing`.
+- **El diseño de la tabla está en una clase**: `<Servicio>Table` con las constantes, las funciones de clave (`orderKey(id)`, `outboxKey(id)`…) y `createIfMissing`. En `identity`, `createIfMissing` está aparte, en `IdentityTableSetup`, para que `IdentityTable` contenga solo el esquema.
 - **Escrituras de negocio con `TransactWriteItems`** y condiciones. El índice del elemento que falla en `TransactionCanceledException` se traduce a una excepción de aplicación concreta.
 - **Lecturas por id consistentes** (`consistentRead(true)`); las del GSI son eventuales, y eso se documenta.
 - En AWS las tablas las crea Terraform; en local, el propio servicio con `DYNAMODB_CREATE_TABLE=true`.
